@@ -15,7 +15,7 @@ jinja2>=3.1.6,<4.0.0  # Flask transitive, but imported directly (TemplateNotFoun
 # plugin store installs.
 
 # Image processing
-Pillow>=12.2.0,<13.0.0
+Pillow>=13.0.0,<14.0.0
 
 # System monitoring
 psutil>=6.0.0,<7.0.0
