@@ -30,6 +30,11 @@ passes, the image32 read path returns every pixel correctly, and the live panel
 runs normally on 13.0.0. Wheels exist for Bookworm and Trixie, 64-bit (PyPI)
 and 32-bit (piwheels), so nothing compiles on the Pi.
 
+`scripts/install_dependencies_apt.py` now passes each package's full range from
+`web_interface/requirements.txt` to pip (`Pillow>=13.0.0,<14.0.0`, not `Pillow`).
+Before, its pip fallback used the bare name, so pip could install a version
+below the floor or above the cap and still report success.
+
 ### Changed: the legacy Vegas hooks are removed in 3.10.0, not 3.9.0
 `BasePlugin.get_supported_vegas_modes()`, `get_vegas_segment_width()`, the
 `vegas_panel_count` setting and the SCROLL / FIXED_SEGMENT distinction were
