@@ -84,10 +84,16 @@ def install_via_pip(package_name: str) -> Tuple[bool, str]:
     """
     # pip knows PIL as Pillow; the others are asked for by their own name.
     package_name = _dist_name(package_name)
-    print(f"Installing {package_name} via pip...")
+    # Ask pip for the whole range from web_interface/requirements.txt
+    # (e.g. "Pillow>=13.0.0,<14.0.0"), not the bare name. With a bare name,
+    # --prefer-binary may pick an older wheel below the floor, or the newest
+    # release above the cap, and still report success. With the range, pip
+    # refuses anything outside it and the failure path below records it.
+    requirement = package_name + REQUIREMENT_SPECS.get(package_name.lower(), '')
+    print(f"Installing {requirement} via pip...")
     success, output = _run([
         sys.executable, '-m', 'pip', 'install',
-        '--break-system-packages', '--prefer-binary', '--ignore-installed', package_name
+        '--break-system-packages', '--prefer-binary', '--ignore-installed', requirement
     ])
     if success:
         print(f"Successfully installed {package_name} via pip")
@@ -155,6 +161,28 @@ def _minimum_version(package_name: str) -> tuple:
 # Minimum versions that must be met for an already-installed package to count
 # as satisfied.
 MIN_VERSIONS = _requirement_floors()
+
+
+def _requirement_specs(path: Path = REQUIREMENTS_FILE) -> Dict[str, str]:
+    """The full version range for each package in a requirements file, keyed by
+    lower-cased name: ``{"pillow": ">=13.0.0,<14.0.0"}``. Comments, extras and
+    environment markers are dropped; a package with no range is left out."""
+    specs: Dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return specs
+    for line in lines:
+        line = line.split('#', 1)[0].split(';', 1)[0].strip()
+        match = re.match(r'([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*([<>=!~].*)$', line)
+        if match:
+            specs[match.group(1).lower()] = re.sub(r'\s+', '', match.group(2))
+    return specs
+
+
+# Version ranges passed to pip, so it can't install outside what the
+# requirements file allows (see install_via_pip).
+REQUIREMENT_SPECS = _requirement_specs()
 
 
 def _installed_version_tuple(dist_name: str) -> tuple:

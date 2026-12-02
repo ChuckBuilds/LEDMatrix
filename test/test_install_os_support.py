@@ -389,4 +389,21 @@ class TestAptFallbackRespectsThePins:
         calls = []
         monkeypatch.setattr(mod, "_run", lambda cmd: calls.append(cmd) or (True, ""))
         assert mod.install_via_pip("PIL") == (True, "")
-        assert calls[0][-1] == "Pillow"
+        assert calls[0][-1].startswith("Pillow")
+
+    def test_pip_is_given_the_whole_range_from_the_requirements(self, monkeypatch):
+        """A bare name lets pip pick a wheel below the floor or above the cap."""
+        mod = _load_apt_installer()
+        calls = []
+        monkeypatch.setattr(mod, "_run", lambda cmd: calls.append(cmd) or (True, ""))
+        mod.install_via_pip("PIL")
+        assert calls[0][-1] == "Pillow" + mod.REQUIREMENT_SPECS["pillow"]
+        assert mod.REQUIREMENT_SPECS["pillow"].startswith(">=") and ",<" in mod.REQUIREMENT_SPECS["pillow"]
+        mod.install_via_pip("psutil")
+        assert calls[1][-1] == "psutil>=6.0.0,<7.0.0"
+
+    def test_specs_drop_comments_extras_and_markers(self, tmp_path):
+        mod = _load_apt_installer()
+        req = tmp_path / "r.txt"
+        req.write_text("# c\nwerkzeug>=3.1.6,<4.0.0  # why\nflask[async] >= 3.1 ; python_version>'3'\nbare\n")
+        assert mod._requirement_specs(req) == {"werkzeug": ">=3.1.6,<4.0.0", "flask": ">=3.1"}
