@@ -77,14 +77,20 @@ class SavedRepositoriesManager:
         """Get all saved repositories."""
         return self.repositories.copy()
     
-    def add(self, repo_url: str, name: Optional[str] = None) -> bool:
+    def add(self, repo_url: str, name: Optional[str] = None,
+            repo_type: Optional[str] = None) -> bool:
         """
         Add a repository to saved list.
-        
+
         Args:
             repo_url: GitHub repository URL
             name: Optional friendly name for the repository
-            
+            repo_type: "registry" or "single" when the caller checked the
+                repository (does it have a plugins.json?). Without it the type
+                is guessed from the URL, which misses registries not named
+                like ledmatrix-plugins; the store corrects such a guess the
+                first time it finds the plugins.json (see set_type).
+
         Returns:
             True if added successfully
         """
@@ -104,11 +110,14 @@ class SavedRepositoriesManager:
             else:
                 name = repo_url
 
+        if repo_type not in ('registry', 'single'):
+            repo_type = 'registry' if 'plugins.json' in repo_url or 'ledmatrix-plugins' in repo_url.lower() else 'single'
+
         # Add repository
         self.repositories.append({
             'url': repo_url,
             'name': name,
-            'type': 'registry' if 'plugins.json' in repo_url or 'ledmatrix-plugins' in repo_url.lower() else 'single'
+            'type': repo_type
         })
 
         if not self._save_repositories():
@@ -149,6 +158,32 @@ class SavedRepositoriesManager:
         repo_url = normalize_repo_url(repo_url)
         return any(r.get('url') == repo_url for r in self.repositories)
     
+    def set_type(self, repo_url: str, repo_type: str) -> bool:
+        """Correct a saved repository's ``type`` ("registry" or "single").
+
+        Returns True if the stored type now says ``repo_type``. Unchanged in
+        memory when the save fails, as add() and remove() are.
+        """
+        if repo_type not in ('registry', 'single'):
+            return False
+        repo_url = normalize_repo_url(repo_url)
+        for repo in self.repositories:
+            if repo.get('url') != repo_url:
+                continue
+            if repo.get('type') == repo_type:
+                return True
+            previous = repo.get('type')
+            repo['type'] = repo_type
+            if not self._save_repositories():
+                if previous is None:
+                    repo.pop('type', None)
+                else:
+                    repo['type'] = previous
+                return False
+            self.logger.info(f"Saved repository {repo_url} is a {repo_type}")
+            return True
+        return False
+
     def get_registry_repositories(self) -> List[Dict[str, str]]:
         """Get only registry-style repositories."""
         return [r for r in self.repositories if r.get('type') == 'registry']

@@ -48,6 +48,12 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
     # would delete — an empty id resolves to the plugins root itself.
     _PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
+    # The web app's SavedRepositoriesManager, set after construction
+    # (web_interface/app.py). With it, installs and non-git updates fall back
+    # to the user's saved registries for a plugin the official registry
+    # does not list. Class-level so stubs built without __init__ have it.
+    saved_repositories_manager = None
+
     @staticmethod
     def is_plugin_entry(entry) -> bool:
         """Whether a registry entry is a plugin core can install.
@@ -92,6 +98,11 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
         self.commit_cache_timeout = 1800
         self.manifest_cache = {}  # Cache for GitHub manifest fetches: {key: (timestamp, data)}
         self.manifest_cache_timeout = 1800
+        # Saved repositories' plugins.json: {repo_url: (timestamp, registry or None)}.
+        # None records "not a registry" (or unreachable) so a saved single-
+        # plugin repo is not re-probed on every store listing. Same lifetime
+        # as the official registry cache; see _fetch_saved_registry.
+        self._saved_registry_cache: Dict[str, Tuple[float, Optional[Dict]]] = {}
         self.github_token = self._load_github_token()
         self._token_validation_cache = {}  # Cache for token validation results: {token: (is_valid, timestamp, error_message)}
         self._token_validation_cache_timeout = 300  # 5 minutes cache for token validation

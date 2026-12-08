@@ -1,0 +1,362 @@
+"""Plugins from the user's saved registries install and update, not only the
+official registry's.
+
+Before this, a plugin listed by a saved registry (a third-party monorepo with
+its own plugins.json) could be browsed and installed from the custom-registry
+panel, but:
+
+- update_plugin looked only in the official registry, so a non-git install of
+  it failed with "not found in registry", every time;
+- nothing recorded where a URL install came from, so there was nowhere else
+  to look;
+- a saved repo's "registry" type was guessed from its URL, so a registry not
+  named like ``ledmatrix-plugins`` (``someone/someone-ledmatrixplugins``) was
+  saved as "single" and the store listing skipped it.
+"""
+
+import json
+import subprocess
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.plugin_system import store_update
+from src.plugin_system.saved_repositories import SavedRepositoriesManager
+from src.plugin_system.store_manager import PluginStoreManager
+from test._api_v3_test_helpers import api_v3_client, api_v3_module  # noqa: F401
+
+CUSTOM_REPO = "https://github.com/someone/someone-ledmatrixplugins"
+OTHER_REPO = "https://github.com/someone/single-plugin"
+
+
+def entry(plugin_id="ketchup", version="1.2.2", **extra):
+    return {"id": plugin_id, "name": plugin_id.title(), "repo": CUSTOM_REPO,
+            "branch": "main", "plugin_path": f"plugins/{plugin_id}",
+            "latest_version": version, **extra}
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    plugins_dir = tmp_path / "plugin-repos"
+    plugins_dir.mkdir()
+    store = PluginStoreManager(
+        plugins_dir=str(plugins_dir),
+        uninstalled_registry_path=str(tmp_path / "uninstalled.json"))
+
+    saved = SavedRepositoriesManager(config_path=str(tmp_path / "saved.json"))
+    saved.add(CUSTOM_REPO)   # guessed "single": the name has no "ledmatrix-plugins"
+    saved.add(OTHER_REPO)
+    store.saved_repositories_manager = saved
+
+    # No network: an empty official registry, one custom registry, and no
+    # GitHub metadata.
+    store.registries = {CUSTOM_REPO: {"plugins": [entry()]}}
+    store.registry_fetches = []
+
+    def fetch_registry_from_url(url):
+        store.registry_fetches.append(url)
+        return store.registries.get(url)
+
+    monkeypatch.setattr(store, "fetch_registry", lambda *a, **k: {"plugins": []})
+    monkeypatch.setattr(store, "fetch_registry_from_url", fetch_registry_from_url)
+    monkeypatch.setattr(store, "_get_github_repo_info", lambda *a, **k: {})
+    monkeypatch.setattr(store, "_get_latest_commit_info", lambda *a, **k: None)
+    monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: None)
+    monkeypatch.setattr(store, "_install_dependencies", lambda *a, **k: True)
+    return store
+
+
+def install_dir(store, plugin_id="ketchup", version="1.2.1", origin=None):
+    path = store.plugins_dir / plugin_id
+    path.mkdir()
+    (path / "manifest.json").write_text(json.dumps(
+        {"id": plugin_id, "name": "K", "version": version}))
+    if origin is not None:
+        (path / ".plugin_metadata.json").write_text(json.dumps(origin))
+    return path
+
+
+# ── looking a plugin up ───────────────────────────────────────────────────────
+
+class TestLookup:
+    def test_only_when_asked(self, store):
+        """Every other caller keeps the official-registry-only answer."""
+        assert store.get_plugin_info("ketchup") is None
+        assert store.registry_fetches == []
+
+    def test_found_in_a_saved_registry_and_marked(self, store):
+        info = store.get_plugin_info("ketchup", include_saved_repos=True)
+        assert info["repo"] == CUSTOM_REPO
+        assert info["plugin_path"] == "plugins/ketchup"
+        assert info["_source"] == "custom_repository"
+        assert info["_repository_url"] == CUSTOM_REPO
+
+    def test_the_official_registry_wins(self, store, monkeypatch):
+        official = {"id": "ketchup", "repo": "https://github.com/official/plugins"}
+        monkeypatch.setattr(store, "fetch_registry", lambda *a, **k: {"plugins": [official]})
+        info = store.get_plugin_info("ketchup", include_saved_repos=True)
+        assert info["repo"] == "https://github.com/official/plugins"
+        assert store.registry_fetches == []
+
+    def test_an_entry_without_repo_gets_the_registry_url(self, store):
+        store.registries[CUSTOM_REPO] = {"plugins": [{"id": "ketchup", "plugin_path": "plugins/ketchup"}]}
+        assert store.get_plugin_info("ketchup", include_saved_repos=True)["repo"] == CUSTOM_REPO
+
+    def test_a_non_plugin_entry_is_not_offered(self, store):
+        store.registries[CUSTOM_REPO] = {"plugins": [entry(type="skin")]}
+        assert store.get_plugin_info("ketchup", include_saved_repos=True) is None
+
+    def test_a_misguessed_type_is_corrected(self, store):
+        store.get_plugin_info("ketchup", include_saved_repos=True)
+        types = {r["url"]: r["type"] for r in store.saved_repositories_manager.get_all()}
+        assert types == {CUSTOM_REPO: "registry", OTHER_REPO: "single"}
+        # ...and saved, not just in memory.
+        reloaded = SavedRepositoriesManager(config_path=str(store.saved_repositories_manager.config_path))
+        assert {r["url"]: r["type"] for r in reloaded.get_all()}[CUSTOM_REPO] == "registry"
+
+    def test_registries_and_misses_are_cached(self, store):
+        """A single-plugin repo has no plugins.json: without caching the miss,
+        every store listing would re-probe it."""
+        store.get_plugin_info("ketchup", include_saved_repos=True)
+        store.get_plugin_info("nope", include_saved_repos=True)
+        assert sorted(store.registry_fetches) == sorted([CUSTOM_REPO, OTHER_REPO])
+        store.get_plugin_info("nope", include_saved_repos=True, force_refresh=True)
+        assert len(store.registry_fetches) == 4
+
+    def test_no_saved_repositories_manager(self, store):
+        store.saved_repositories_manager = None
+        assert store.get_plugin_info("ketchup", include_saved_repos=True) is None
+
+
+class TestSearch:
+    def test_lists_a_registry_saved_as_single(self, store):
+        plugins = store.search_plugins(fetch_commit_info=False,
+                                       saved_repositories_manager=store.saved_repositories_manager)
+        assert [(p["id"], p["_source"]) for p in plugins] == [("ketchup", "custom_repository")]
+
+    def test_does_not_grow_the_cached_official_registry(self, store, monkeypatch):
+        """The custom entries were appended to the cached official list itself,
+        so each listing added another copy until the cache expired."""
+        official = {"plugins": [{"id": "clock", "repo": "https://github.com/official/plugins"}]}
+        monkeypatch.setattr(store, "fetch_registry", lambda *a, **k: official)
+        for _ in range(3):
+            plugins = store.search_plugins(fetch_commit_info=False,
+                                           saved_repositories_manager=store.saved_repositories_manager)
+        assert [p["id"] for p in plugins] == ["clock", "ketchup"]
+        assert official["plugins"] == [{"id": "clock", "repo": "https://github.com/official/plugins"}]
+        assert "_source" not in store.registries[CUSTOM_REPO]["plugins"][0]
+
+
+# ── installing ────────────────────────────────────────────────────────────────
+
+def fake_monorepo_download(version="1.2.2"):
+    def _install_from_monorepo(download_url, subpath, target):
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "manifest.json").write_text(json.dumps({
+            "id": "ketchup", "name": "K", "class_name": "K",
+            "display_modes": ["k"], "version": version}))
+        return True
+    return _install_from_monorepo
+
+
+class TestInstall:
+    def test_install_finds_a_saved_registry_plugin_and_records_its_origin(self, store, monkeypatch):
+        monkeypatch.setattr(store, "_install_from_monorepo", fake_monorepo_download())
+        assert store.install_plugin("ketchup") is True
+        origin = json.loads((store.plugins_dir / "ketchup" / ".plugin_metadata.json").read_text())
+        assert origin == {"install_type": "url", "repo_url": CUSTOM_REPO,
+                          "plugin_path": "plugins/ketchup", "branch": "main"}
+
+    def test_an_official_install_records_nothing(self, store, monkeypatch):
+        official = dict(entry(), repo="https://github.com/official/plugins")
+        monkeypatch.setattr(store, "fetch_registry", lambda *a, **k: {"plugins": [official]})
+        monkeypatch.setattr(store, "_install_from_monorepo", fake_monorepo_download())
+        assert store.install_plugin("ketchup") is True
+        assert not (store.plugins_dir / "ketchup" / ".plugin_metadata.json").exists()
+
+    def test_install_from_url_records_a_monorepo_subdirectory(self, store, monkeypatch):
+        monkeypatch.setattr(store, "_install_from_monorepo", fake_monorepo_download())
+        result = store.install_from_url(CUSTOM_REPO, plugin_path="plugins/ketchup", branch="main")
+        assert result["success"], result
+        origin = json.loads((store.plugins_dir / "ketchup" / ".plugin_metadata.json").read_text())
+        assert origin["repo_url"] == CUSTOM_REPO and origin["plugin_path"] == "plugins/ketchup"
+
+    def test_install_from_url_records_nothing_for_a_git_checkout(self, store, monkeypatch):
+        def clone(repo_url, target, branches):
+            fake_monorepo_download()(None, None, target)
+            (target / ".git").mkdir()
+            return "main"
+        monkeypatch.setattr(store, "_install_via_git", clone)
+        assert store.install_from_url(OTHER_REPO)["success"]
+        assert not (store.plugins_dir / "ketchup" / ".plugin_metadata.json").exists()
+
+
+# ── updating ──────────────────────────────────────────────────────────────────
+
+class TestUpdateFromSavedRegistry:
+    """A non-git install with no recorded origin -- every install made before
+    this change -- is found through the saved registries."""
+
+    def test_a_newer_version_is_reinstalled(self, store, monkeypatch):
+        install_dir(store, version="1.2.1")
+        calls = []
+        monkeypatch.setattr(store, "_reinstall_with_rollback",
+                            lambda pid, path: calls.append(pid) or True)
+        assert store.update_plugin("ketchup") is True
+        assert calls == ["ketchup"]
+
+    def test_the_same_version_is_left_alone(self, store, monkeypatch):
+        install_dir(store, version="1.2.2")
+        monkeypatch.setattr(store, "_reinstall_with_rollback",
+                            MagicMock(side_effect=AssertionError("reinstalled")))
+        assert store.update_plugin("ketchup") is True
+
+    def test_end_to_end_the_reinstall_comes_from_the_saved_registry(self, store, monkeypatch):
+        install_dir(store, version="1.2.1")
+        monkeypatch.setattr(store, "_install_from_monorepo", fake_monorepo_download("1.2.2"))
+        assert store.update_plugin("ketchup") is True
+        manifest = json.loads((store.plugins_dir / "ketchup" / "manifest.json").read_text())
+        assert manifest["version"] == "1.2.2"
+        # ...and from now on it knows where it came from.
+        assert (store.plugins_dir / "ketchup" / ".plugin_metadata.json").exists()
+
+    def test_still_fails_when_no_registry_lists_it(self, store, monkeypatch):
+        install_dir(store, plugin_id="unknown")
+        assert store.update_plugin("unknown") is False
+
+
+class TestUpdateFromOrigin:
+    ORIGIN = {"install_type": "url", "repo_url": CUSTOM_REPO,
+              "plugin_path": "plugins/ketchup", "branch": "dev"}
+
+    def _remote(self, store, monkeypatch, manifest):
+        asked = []
+
+        def fetch(repo_url, branch, path, force_refresh=False):
+            asked.append((repo_url, branch, path))
+            return manifest
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", fetch)
+        return asked
+
+    def test_a_newer_remote_is_installed_from_the_recorded_place(self, store, monkeypatch):
+        install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        asked = self._remote(store, monkeypatch, {"version": "1.3.0"})
+        calls = []
+        monkeypatch.setattr(store, "install_from_url",
+                            lambda *a, **k: calls.append((a, k)) or {"success": True})
+        assert store.update_plugin("ketchup") is True
+        assert asked == [(CUSTOM_REPO, "dev", "plugins/ketchup/manifest.json")]
+        assert calls == [((CUSTOM_REPO,), {"plugin_id": "ketchup",
+                                           "plugin_path": "plugins/ketchup", "branch": "dev"})]
+
+    @pytest.mark.parametrize("remote", ["1.2.1", "v1.2.1", "1.0.0"])
+    def test_an_equal_or_older_remote_is_nothing_to_do(self, store, monkeypatch, remote):
+        install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        self._remote(store, monkeypatch, {"version": remote})
+        monkeypatch.setattr(store, "install_from_url",
+                            MagicMock(side_effect=AssertionError("reinstalled")))
+        assert store.update_plugin("ketchup") is True
+
+    def test_an_unreadable_remote_fails_and_leaves_the_install(self, store, monkeypatch):
+        install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        self._remote(store, monkeypatch, None)
+        monkeypatch.setattr(store, "install_from_url",
+                            MagicMock(side_effect=AssertionError("reinstalled")))
+        assert store.update_plugin("ketchup") is False
+        assert (store.plugins_dir / "ketchup" / "manifest.json").exists()
+
+    def test_the_origin_beats_an_official_plugin_of_the_same_id(self, store, monkeypatch):
+        """It says where this install actually came from."""
+        official = dict(entry(version="9.9.9"), repo="https://github.com/official/plugins")
+        monkeypatch.setattr(store, "fetch_registry", lambda *a, **k: {"plugins": [official]})
+        install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        self._remote(store, monkeypatch, {"version": "1.2.1"})
+        monkeypatch.setattr(store, "_reinstall_with_rollback",
+                            MagicMock(side_effect=AssertionError("used the official registry")))
+        assert store.update_plugin("ketchup") is True
+
+    def test_a_failed_install_is_reported(self, store, monkeypatch):
+        install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        self._remote(store, monkeypatch, {"version": "1.3.0"})
+        monkeypatch.setattr(store, "install_from_url",
+                            lambda *a, **k: {"success": False, "error": "download failed"})
+        assert store.update_plugin("ketchup") is False
+
+    def test_a_bundled_plugin_is_still_left_to_ledmatrix(self, store, monkeypatch):
+        install_dir(store, origin={"install_type": "bundled"})
+        monkeypatch.setattr(store, "install_from_url",
+                            MagicMock(side_effect=AssertionError("reinstalled")))
+        assert store.update_plugin("ketchup") is True
+
+
+def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
+    """A clone of the plugin's own repo, also listed by a saved monorepo, would
+    otherwise hit the "remote differs from registry" migration and be
+    reinstalled from the monorepo. Saved registries are not asked at all."""
+    install_dir(store)
+    monkeypatch.setattr(store, "_get_local_git_info", lambda path: {
+        "branch": "main", "sha": "abc1234", "remote_url": "https://github.com/someone/ketchup"})
+    lookups = []
+    real = store.get_plugin_info
+    monkeypatch.setattr(store, "get_plugin_info",
+                        lambda *a, **k: lookups.append(k) or real(*a, **k))
+
+    def no_git(*a, **k):
+        raise subprocess.TimeoutExpired(cmd=a[0], timeout=1)
+    monkeypatch.setattr(store_update.subprocess, "run", no_git)
+
+    store.update_plugin("ketchup")
+    assert lookups and not any(k.get("include_saved_repos") for k in lookups)
+    assert store.registry_fetches == []
+
+
+# ── saved repositories ────────────────────────────────────────────────────────
+
+class TestSavedRepositoryType:
+    def test_a_checked_type_overrides_the_guess(self, tmp_path):
+        saved = SavedRepositoriesManager(config_path=str(tmp_path / "saved.json"))
+        assert saved.add(CUSTOM_REPO, repo_type="registry")
+        assert saved.get_all()[0]["type"] == "registry"
+
+    def test_without_one_the_url_guess_stands(self, tmp_path):
+        saved = SavedRepositoriesManager(config_path=str(tmp_path / "saved.json"))
+        saved.add(CUSTOM_REPO, repo_type="bogus")
+        saved.add("https://github.com/x/ledmatrix-plugins")
+        assert [r["type"] for r in saved.get_all()] == ["single", "registry"]
+
+    def test_set_type_rolls_back_when_the_save_fails(self, tmp_path, monkeypatch):
+        saved = SavedRepositoriesManager(config_path=str(tmp_path / "saved.json"))
+        saved.add(CUSTOM_REPO)
+        monkeypatch.setattr(saved, "_save_repositories", lambda: False)
+        assert saved.set_type(CUSTOM_REPO, "registry") is False
+        assert saved.get_all()[0]["type"] == "single"
+
+    def test_set_type_of_an_unknown_repo(self, tmp_path):
+        saved = SavedRepositoriesManager(config_path=str(tmp_path / "saved.json"))
+        assert saved.set_type(CUSTOM_REPO, "registry") is False
+
+    def test_saving_through_the_api_checks_for_a_plugins_json(self, api_v3_client, api_v3_module):
+        api = api_v3_module.api_v3
+        api.plugin_store_manager.fetch_registry_from_url.return_value = {"plugins": []}
+        api.saved_repositories_manager.add.return_value = True
+        api.saved_repositories_manager.get_all.return_value = []
+
+        response = api_v3_client.post("/api/v3/plugins/saved-repositories",
+                                       json={"repo_url": CUSTOM_REPO})
+
+        assert response.status_code == 200, response.get_json()
+        api.saved_repositories_manager.add.assert_called_once_with(
+            CUSTOM_REPO, None, repo_type="registry")
+
+    def test_saving_through_the_api_survives_an_unreachable_repo(self, api_v3_client, api_v3_module):
+        api = api_v3_module.api_v3
+        api.plugin_store_manager.fetch_registry_from_url.side_effect = OSError("offline")
+        api.saved_repositories_manager.add.return_value = True
+        api.saved_repositories_manager.get_all.return_value = []
+
+        response = api_v3_client.post("/api/v3/plugins/saved-repositories",
+                                       json={"repo_url": CUSTOM_REPO})
+
+        assert response.status_code == 200
+        api.saved_repositories_manager.add.assert_called_once_with(
+            CUSTOM_REPO, None, repo_type=None)

@@ -8,7 +8,7 @@ methods reach shared state and helpers through ``self``.
 import json
 import subprocess  # nosec B404 - list-form argv only, no shell  # nosemgrep
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 from src.plugin_system.plugin_dirs import BACKUP_MARKER
 from src.plugin_system.plugin_local_files import (
     KNOWN_STATE_PATTERNS, is_known_state_file,
@@ -316,6 +316,59 @@ class _UpdateMixin:
             self._restore_backup(plugin_id, plugin_path, backup_path, "Reinstall")
             return False
 
+    def _update_from_origin(self, plugin_id: str, plugin_path: Path, origin: Dict[str, Any]) -> bool:
+        """Update a non-git plugin from the repository its install recorded.
+
+        ``origin`` is the plugin's .plugin_metadata.json with ``install_type``
+        "url" (written by install_from_url and by installs from a saved
+        registry). The remote manifest's version decides, by the same
+        comparator as the registry path, so an equal or older remote is
+        "nothing to do" and never a downgrade. The reinstall goes through
+        install_from_url, which keeps the installed copy aside until the new
+        one is in place and refuses a version this core cannot run.
+        """
+        repo_url = origin.get('repo_url')
+        subpath = (origin.get('plugin_path') or '').strip('/')
+        branch = origin.get('branch') or 'main'
+        manifest_rel = f"{subpath}/manifest.json" if subpath else "manifest.json"
+
+        remote_manifest = self._fetch_manifest_from_github(
+            repo_url, branch, manifest_rel, force_refresh=True)
+        if not remote_manifest:
+            self.logger.error(
+                f"Cannot update {plugin_id}: could not read {manifest_rel} on branch "
+                f"{branch} of {repo_url}, where it was installed from")
+            return False
+
+        from src.plugin_system.compatibility import is_update_available
+        remote_version = remote_manifest.get('version', '')
+        local_version = ''
+        try:
+            with open(plugin_path / "manifest.json", 'r', encoding='utf-8') as f:
+                local_version = json.load(f).get('version', '')
+        except (OSError, ValueError, AttributeError) as e:
+            # No readable manifest: reinstall, as the registry path does.
+            self.logger.debug(f"Could not read the installed manifest of {plugin_id}: {e}")
+        if local_version and not is_update_available(local_version, remote_version):
+            self.logger.info(
+                f"Plugin {plugin_id} already at latest version "
+                f"(installed {local_version}, {repo_url} has {remote_version or 'no version'})")
+            return True
+
+        self.logger.info(
+            f"Updating {plugin_id} from {repo_url}"
+            + (f" ({subpath})" if subpath else "")
+            + f": {local_version or 'unknown'} -> {remote_version or 'unknown'}")
+        # The directory name, not the manifest id: install_from_url replaces
+        # plugins_dir/<plugin_id>, and that must be this install.
+        result = self.install_from_url(
+            repo_url, plugin_id=plugin_path.name,
+            plugin_path=subpath or None, branch=branch)
+        if result.get('success'):
+            return True
+        self.logger.error(f"Failed to update {plugin_id} from {repo_url}: {result.get('error')}")
+        return False
+
     def update_plugin(self, plugin_id: str) -> bool:
         """
         Update a plugin to the latest commit on its upstream branch.
@@ -334,6 +387,7 @@ class _UpdateMixin:
             # Check if this is a bundled/unmanaged plugin (no registry entry, no git remote)
             # These are plugins shipped with LEDMatrix itself and updated via LEDMatrix updates.
             metadata_path = plugin_path / ".plugin_metadata.json"
+            origin = None  # where a non-git URL / saved-registry install came from
             if metadata_path.exists():
                 try:
                     with open(metadata_path, 'r', encoding='utf-8') as f:
@@ -341,7 +395,9 @@ class _UpdateMixin:
                     if metadata.get('install_type') == 'bundled':
                         self.logger.info(f"Plugin {plugin_id} is a bundled plugin; updates are delivered via LEDMatrix itself")
                         return True
-                except (OSError, ValueError) as e:
+                    if metadata.get('install_type') == 'url' and metadata.get('repo_url'):
+                        origin = metadata
+                except (OSError, ValueError, AttributeError) as e:
                     self.logger.debug(f"[PluginStore] Could not read metadata for {plugin_id} at {metadata_path}: {e}")
 
             # First check if it's a git repository - if so, we can update directly
@@ -679,16 +735,26 @@ class _UpdateMixin:
                 except (OSError, subprocess.SubprocessError) as e:
                     self.logger.debug(f"Could not get git remote URL: {e}")
             
-            # Try registry-based update
+            # Installed from a URL or a saved registry: update from that
+            # repository. Ahead of the registries, which may not list it at
+            # all, or may list a different plugin under the same id.
+            if origin and not repo_url:
+                return self._update_from_origin(plugin_id, plugin_path, origin)
+
+            # Try registry-based update: the official registry, then the
+            # user's saved registries (an install from one before origins
+            # were recorded has only this to go on).
             self.logger.info(f"Plugin {plugin_id} is not a git repository, checking registry...")
             self.fetch_registry(force_refresh=True)
-            plugin_info_remote = self.get_plugin_info(plugin_id, fetch_latest_from_github=True, force_refresh=True)
+            plugin_info_remote = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                                      force_refresh=True, include_saved_repos=True)
 
             # If not found, try without 'ledmatrix-' prefix (monorepo migration)
             registry_id = plugin_id
             if not plugin_info_remote and plugin_id.startswith('ledmatrix-'):
                 alt_id = plugin_id[len('ledmatrix-'):]
-                plugin_info_remote = self.get_plugin_info(alt_id, fetch_latest_from_github=True, force_refresh=True)
+                plugin_info_remote = self.get_plugin_info(alt_id, fetch_latest_from_github=True,
+                                                          force_refresh=True, include_saved_repos=True)
                 if plugin_info_remote:
                     registry_id = alt_id
                     self.logger.info(f"Plugin {plugin_id} found in registry as {alt_id}")

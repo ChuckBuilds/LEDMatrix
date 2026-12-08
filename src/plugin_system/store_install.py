@@ -22,6 +22,11 @@ from src.plugin_system.plugin_loader import (
     contained_plugin_dir, requirements_to_install,
 )
 from src.plugin_system.plugin_dirs import BACKUP_MARKER
+
+#: Per-plugin install record. ``install_type`` "bundled" marks a plugin
+#: shipped with LEDMatrix; "url" records a non-git install's source
+#: (repo_url, plugin_path, branch) so update_plugin can find it again.
+ORIGIN_METADATA_FILE = '.plugin_metadata.json'
 from src.plugin_system.plugin_local_files import carry_over_local_files
 from src.plugin_system.repo_urls import (
     USER_AGENT, github_api_headers, github_owner_repo, normalize_repo_url,
@@ -205,7 +210,11 @@ class _InstallMixin:
         # record on success even if the manifest renames the directory below.
         requested_id = plugin_id
 
-        plugin_info = self.get_plugin_info(plugin_id, fetch_latest_from_github=True, force_refresh=True)
+        # The official registry first, then the user's saved registries: a
+        # plugin listed only in a saved registry is shown by the store, so its
+        # Install (and the reinstall a non-git update does) must find it too.
+        plugin_info = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                           force_refresh=True, include_saved_repos=True)
         if not plugin_info:
             self.logger.error(f"Plugin not found in registry: {plugin_id}")
             return False
@@ -386,6 +395,12 @@ class _InstallMixin:
 
             if not self._install_dependencies(plugin_path):
                 self.logger.warning(f"Some dependencies may not have installed correctly for {plugin_id}")
+
+            # A saved registry's plugin records where it came from, so it
+            # keeps updating if that repository is later removed from the
+            # saved list. A git checkout needs no record: it updates by pull.
+            if plugin_info.get('_source') == 'custom_repository' and not (plugin_path / '.git').exists():
+                self._write_origin_metadata(plugin_path, repo_url, plugin_subpath, branch_used)
 
             branch_display = branch_used or plugin_info.get('branch') or plugin_info.get('default_branch', 'unknown')
             self.logger.info(f"Successfully installed plugin: {plugin_id} (branch {branch_display})")
@@ -575,7 +590,14 @@ class _InstallMixin:
 
             # Install dependencies
             self._install_dependencies(final_path)
-            
+
+            # Not a git checkout (a monorepo subdirectory or an archive
+            # download): nothing else records where this came from, and
+            # without it update_plugin can only look in the official registry,
+            # which does not list a plugin installed from a URL.
+            if not (final_path / '.git').exists():
+                self._write_origin_metadata(final_path, repo_url, plugin_path, branch_used)
+
             branch_info = f" (branch: {branch_used})" if branch_used else ""
             self.logger.info(f"Successfully installed plugin from URL: {plugin_id}{branch_info}")
             # User deliberately (re)installed this plugin -- clear any persistent
@@ -612,6 +634,28 @@ class _InstallMixin:
             # Cleanup temp directory if it still exists
             if temp_dir and temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def _write_origin_metadata(self, plugin_dir: Path, repo_url: str,
+                               plugin_subpath: Optional[str], branch: Optional[str]) -> None:
+        """Record where a non-git install came from, in .plugin_metadata.json.
+
+        ``install_type: "url"`` is what update_plugin looks for to update the
+        plugin from this repository instead of the registries. Best effort: a
+        failed write costs only that, and is logged.
+        """
+        metadata = {
+            'install_type': 'url',
+            'repo_url': repo_url,
+            'plugin_path': plugin_subpath or '',
+            'branch': branch or 'main',
+        }
+        try:
+            with open(Path(plugin_dir) / ORIGIN_METADATA_FILE, 'w', encoding='utf-8') as f:
+                json.dump(metadata, f, indent=2)
+        except OSError as e:
+            self.logger.warning(
+                f"Could not record install source for {Path(plugin_dir).name}; "
+                f"updates will rely on the registries: {e}")
 
     def _detect_class_name(self, manager_file: Path) -> Optional[str]:
         """
