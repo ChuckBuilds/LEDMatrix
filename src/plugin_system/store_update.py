@@ -361,11 +361,18 @@ class _UpdateMixin:
             + f": {local_version or 'unknown'} -> {remote_version or 'unknown'}")
         # The directory name, not the manifest id: install_from_url replaces
         # plugins_dir/<plugin_id>, and that must be this install.
+        # branch_only: the versions compared above are that branch's, so a
+        # fallback to main/master could install an older release.
         result = self.install_from_url(
             repo_url, plugin_id=plugin_path.name,
-            plugin_path=subpath or None, branch=branch)
+            plugin_path=subpath or None, branch=branch, branch_only=True)
         if result.get('success'):
             return True
+        if result.get('refused'):
+            # The compatibility gate, not a failed download: recorded under the
+            # id the route asks about, so it answers 409 with the reason, as it
+            # does for a registry update. The installed copy is untouched.
+            self._note_refusal(plugin_id, result.get('error') or 'incompatible with this LEDMatrix version')
         self.logger.error(f"Failed to update {plugin_id} from {repo_url}: {result.get('error')}")
         return False
 

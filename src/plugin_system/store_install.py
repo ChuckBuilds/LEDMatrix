@@ -124,6 +124,17 @@ class _InstallMixin:
             except Exception as e:  # noqa: BLE001 - proceed as before without proof
                 self.logger.debug("Registry fetch before installing %s failed: %s", plugin_id, e)
             found = self._resolve_installed(plugin_id, dirs)
+        if found is None and self.saved_repositories_manager is not None:
+            # A saved registry's plugin may be installed under one of its
+            # aliases. Unproven, that copy is neither set aside nor safe from
+            # the manifest-id rename, which deletes it -- and a refusal after
+            # that leaves no plugin. The install fetches these registries
+            # anyway; fetching first puts their proof in the cache.
+            try:
+                self._find_in_saved_registries(plugin_id)
+            except Exception as e:  # noqa: BLE001 - proceed as before without proof
+                self.logger.debug("Saved-registry lookup before installing %s failed: %s", plugin_id, e)
+            found = self._resolve_installed(plugin_id, dirs)
         return found
 
     def _set_aside(self, plugin_path: Path, backup_path: Path) -> Optional[str]:
@@ -415,7 +426,8 @@ class _InstallMixin:
                 self._safe_remove_directory(plugin_path)
             return False
 
-    def install_from_url(self, repo_url: str, plugin_id: str = None, plugin_path: str = None, branch: Optional[str] = None) -> Dict[str, Any]:
+    def install_from_url(self, repo_url: str, plugin_id: str = None, plugin_path: str = None,
+                         branch: Optional[str] = None, branch_only: bool = False) -> Dict[str, Any]:
         """
         Install a plugin directly from a GitHub URL.
         This allows users to install custom/unverified plugins.
@@ -431,9 +443,14 @@ class _InstallMixin:
             branch: Optional branch name to install from. If provided, this branch will be
                    prioritized. If not provided or branch doesn't exist, falls back to
                    default branch logic (main, then master).
-            
+            branch_only: Install from ``branch`` or not at all -- no main /
+                   master fallback. An update from a recorded origin uses it:
+                   it compared versions on that branch, and a fallback could
+                   install another branch's older release.
+
         Returns:
-            Dict with status and plugin_id or error message
+            Dict with status and plugin_id or error message. A failure the
+            compatibility gate decided also carries ``refused: True``.
         """
         branch_info = f" (branch: {branch})" if branch else ""
         self.logger.info(f"Installing plugin from custom URL: {repo_url}{branch_info}" + (f" (subpath: {plugin_path})" if plugin_path else ""))
@@ -446,8 +463,11 @@ class _InstallMixin:
             temp_dir = Path(tempfile.mkdtemp(prefix='ledmatrix_plugin_'))
             
             # Build branch candidates list - prioritize user-specified branch
-            branch_candidates = self._distinct_sequence([branch, 'main', 'master']) if branch else ['main', 'master']
-            
+            if branch and branch_only:
+                branch_candidates = [branch]
+            else:
+                branch_candidates = self._distinct_sequence([branch, 'main', 'master']) if branch else ['main', 'master']
+
             # For monorepo installations, download and extract subdirectory
             if plugin_path:
                 branch_used = None
@@ -534,7 +554,7 @@ class _InstallMixin:
                 self.logger.error(
                     "Refusing to install %s from %s: %s",
                     plugin_id, repo_url, reason)
-                return {'success': False, 'error': reason}
+                return {'success': False, 'error': reason, 'refused': True}
 
             # Validate version fields consistency (warnings only, not required)
             validation_errors = self._validate_manifest_version_fields(manifest)
@@ -553,7 +573,17 @@ class _InstallMixin:
                 with open(manifest_path, 'w', encoding='utf-8') as f:
                     json.dump(manifest, f, indent=2)
                 self.logger.info(f"Added missing entry_point field to {plugin_id} manifest (defaulted to manager.py)")
-            
+
+            # Not a git checkout (a monorepo subdirectory or an archive
+            # download): nothing else records where this came from, and
+            # without it update_plugin can only look in the official registry,
+            # which does not list a plugin installed from a URL. Written into
+            # the staged tree, so the record moves into place with the files
+            # it describes -- written after the move, it could land on a
+            # concurrent reinstall's copy instead.
+            if not (temp_dir / '.git').exists():
+                self._write_origin_metadata(temp_dir, repo_url, plugin_path, branch_used)
+
             # The directory is named for the caller's plugin_id when one was
             # given (update_plugin passes the installed id), else for the
             # manifest's id -- so it can differ from the manifest id, which
@@ -590,13 +620,6 @@ class _InstallMixin:
 
             # Install dependencies
             self._install_dependencies(final_path)
-
-            # Not a git checkout (a monorepo subdirectory or an archive
-            # download): nothing else records where this came from, and
-            # without it update_plugin can only look in the official registry,
-            # which does not list a plugin installed from a URL.
-            if not (final_path / '.git').exists():
-                self._write_origin_metadata(final_path, repo_url, plugin_path, branch_used)
 
             branch_info = f" (branch: {branch_used})" if branch_used else ""
             self.logger.info(f"Successfully installed plugin from URL: {plugin_id}{branch_info}")

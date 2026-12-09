@@ -456,6 +456,20 @@ class _RegistryMixin:
         cache[repo_url] = (time.time(), registry)
         return registry
 
+    @staticmethod
+    def _registry_entries(registry: Any) -> List[Dict]:
+        """A fetched registry's plugin entries, the well-formed ones only.
+
+        A saved registry is third-party JSON: ``plugins`` may not be a list,
+        and an entry may be null or a string. Dropped here, so one malformed
+        registry or entry can't raise out of the store listing and hide every
+        other repository's plugins.
+        """
+        plugins = registry.get('plugins') if isinstance(registry, dict) else None
+        if not isinstance(plugins, list):
+            return []
+        return [p for p in plugins if isinstance(p, dict)]
+
     def _saved_registries(self, saved_repositories_manager=None,
                           force_refresh: bool = False) -> List[tuple]:
         """``(repo_info, registry)`` for each saved repository with a plugins.json.
@@ -496,7 +510,7 @@ class _RegistryMixin:
         ``repo`` when the entry leaves it out.
         """
         for repo_info, registry in self._saved_registries(force_refresh=force_refresh):
-            entry = self._match_registry_entry(registry.get('plugins', []) or [], plugin_id)
+            entry = self._match_registry_entry(self._registry_entries(registry), plugin_id)
             if entry is None or not self.is_plugin_entry(entry):
                 continue
             entry = dict(entry)
@@ -620,7 +634,7 @@ class _RegistryMixin:
             plugins = list(plugins)
             for repo_info, custom_registry in self._saved_registries(saved_repositories_manager):
                 repo_url = repo_info.get('url')
-                for plugin in custom_registry.get('plugins', []) or []:
+                for plugin in self._registry_entries(custom_registry):
                     # Mark these as from custom repository
                     plugin = dict(plugin)
                     plugin['_source'] = 'custom_repository'
@@ -1044,6 +1058,13 @@ class _RegistryMixin:
         if isinstance(plugins, list) and isinstance(plugin_id, str):
             entry = self._match_registry_entry(
                 [p for p in plugins if isinstance(p, dict)], plugin_id)
+        if entry is None and isinstance(plugin_id, str):
+            # A saved registry's entry proves its aliases just as an official
+            # one does -- from those already fetched only, still no network.
+            for _fetched_at, saved in self.__dict__.get('_saved_registry_cache', {}).values():
+                entry = self._match_registry_entry(self._registry_entries(saved), plugin_id)
+                if entry is not None:
+                    break
         if entry is not None:
             ids.append(entry.get('id'))
             ids.extend(alternate_ids(entry))

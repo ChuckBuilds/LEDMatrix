@@ -20,7 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.plugin_system import store_update
+from src.plugin_system import compatibility, store_update
 from src.plugin_system.saved_repositories import SavedRepositoriesManager
 from src.plugin_system.store_manager import PluginStoreManager
 from test._api_v3_test_helpers import api_v3_client, api_v3_module  # noqa: F401
@@ -246,8 +246,8 @@ class TestUpdateFromOrigin:
                             lambda *a, **k: calls.append((a, k)) or {"success": True})
         assert store.update_plugin("ketchup") is True
         assert asked == [(CUSTOM_REPO, "dev", "plugins/ketchup/manifest.json")]
-        assert calls == [((CUSTOM_REPO,), {"plugin_id": "ketchup",
-                                           "plugin_path": "plugins/ketchup", "branch": "dev"})]
+        assert calls == [((CUSTOM_REPO,), {"plugin_id": "ketchup", "plugin_path": "plugins/ketchup",
+                                           "branch": "dev", "branch_only": True})]
 
     @pytest.mark.parametrize("remote", ["1.2.1", "v1.2.1", "1.0.0"])
     def test_an_equal_or_older_remote_is_nothing_to_do(self, store, monkeypatch, remote):
@@ -287,6 +287,101 @@ class TestUpdateFromOrigin:
         monkeypatch.setattr(store, "install_from_url",
                             MagicMock(side_effect=AssertionError("reinstalled")))
         assert store.update_plugin("ketchup") is True
+
+
+class TestReviewFollowUps:
+    """Regressions from review of the first version of this change."""
+
+    @pytest.fixture(autouse=True)
+    def _core_version(self, monkeypatch):
+        # A trustworthy core, so the compatibility gate decides on evidence.
+        monkeypatch.setattr(compatibility, "current_core_version", lambda: "3.9.0")
+
+    def test_a_malformed_registry_or_entry_hides_nothing_else(self, store):
+        """A null entry used to raise out of search_plugins, losing every
+        repository's plugins; a non-list "plugins" likewise."""
+        store.registries[CUSTOM_REPO] = {"plugins": [None, "junk", entry()]}
+        store.registries[OTHER_REPO] = {"plugins": {"not": "a list"}}
+        plugins = store.search_plugins(fetch_commit_info=False,
+                                       saved_repositories_manager=store.saved_repositories_manager)
+        assert [p["id"] for p in plugins] == ["ketchup"]
+        assert store.get_plugin_info("ketchup", include_saved_repos=True)["id"] == "ketchup"
+
+    def test_an_alias_install_survives_a_refused_reinstall(self, store, monkeypatch):
+        """Installed under the saved entry's alias, the copy was not found,
+        so not set aside -- and the manifest-id rename deleted it before the
+        compatibility gate refused the download."""
+        store.registries[CUSTOM_REPO] = {"plugins": [
+            entry("custom-clock", aliases=["ledmatrix-custom-clock"])]}
+        installed = install_dir(store, plugin_id="ledmatrix-custom-clock", version="1.0.0")
+
+        def download(url, subpath, target):
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "manifest.json").write_text(json.dumps({
+                "id": "ledmatrix-custom-clock", "name": "C", "class_name": "C",
+                "display_modes": ["c"], "version": "2.0.0",
+                "compatible_versions": ["1.0.0 - 1.9.9"]}))
+            return True
+        monkeypatch.setattr(store, "_install_from_monorepo", download)
+
+        assert store.install_plugin("custom-clock") is False
+        assert json.loads((installed / "manifest.json").read_text())["version"] == "1.0.0"
+
+    def test_the_origin_record_is_staged_with_the_files(self, store, monkeypatch):
+        """Written after the move (and the lock), a concurrent reinstall's
+        copy could get this install's record."""
+        seen = {}
+        real_move = __import__("shutil").move
+
+        def move(src, dst):
+            seen["staged"] = (__import__("pathlib").Path(src) / ".plugin_metadata.json").exists()
+            return real_move(src, dst)
+        monkeypatch.setattr("src.plugin_system.store_install.shutil.move", move)
+        monkeypatch.setattr(store, "_install_from_monorepo", fake_monorepo_download())
+
+        assert store.install_from_url(CUSTOM_REPO, plugin_path="plugins/ketchup")["success"]
+        assert seen == {"staged": True}
+
+    def test_an_origin_update_stays_on_its_branch(self, store, monkeypatch):
+        install_dir(store, version="1.2.1", origin=TestUpdateFromOrigin.ORIGIN)
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: {"version": "1.3.0"})
+        tried = []
+
+        def download(url, subpath, target):
+            tried.append(url.rsplit("/", 1)[-1])
+            return False  # the recorded branch's download fails
+        monkeypatch.setattr(store, "_install_from_monorepo", download)
+
+        assert store.update_plugin("ketchup") is False
+        assert tried == ["dev.zip"]  # never main.zip / master.zip
+        assert json.loads((store.plugins_dir / "ketchup" / "manifest.json").read_text())["version"] == "1.2.1"
+
+    def test_an_incompatible_origin_update_is_a_refusal(self, store, monkeypatch):
+        install_dir(store, version="1.2.1", origin=TestUpdateFromOrigin.ORIGIN)
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: {"version": "1.3.0"})
+        monkeypatch.setattr(store, "install_from_url", lambda *a, **k: {
+            "success": False, "error": "needs LEDMatrix 999.0.0", "refused": True})
+        assert store.update_plugin("ketchup") is False
+        assert store.pop_refusal("ketchup") == "needs LEDMatrix 999.0.0"
+
+    def test_a_failed_download_is_not_a_refusal(self, store, monkeypatch):
+        install_dir(store, version="1.2.1", origin=TestUpdateFromOrigin.ORIGIN)
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: {"version": "1.3.0"})
+        monkeypatch.setattr(store, "install_from_url",
+                            lambda *a, **k: {"success": False, "error": "download failed"})
+        assert store.update_plugin("ketchup") is False
+        assert store.pop_refusal("ketchup") is None
+
+    def test_install_from_url_flags_a_compatibility_refusal(self, store, monkeypatch):
+        def download(url, subpath, target):
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "manifest.json").write_text(json.dumps({
+                "id": "ketchup", "name": "K", "class_name": "K", "display_modes": ["k"],
+                "compatible_versions": ["1.0.0 - 1.9.9"]}))
+            return True
+        monkeypatch.setattr(store, "_install_from_monorepo", download)
+        result = store.install_from_url(CUSTOM_REPO, plugin_path="plugins/ketchup")
+        assert result["success"] is False and result["refused"] is True
 
 
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):

@@ -479,6 +479,16 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
             found = self._resolve_installed(plugin_id, search_dirs)
             if found is not None:
                 return found
+        if fetch and self.saved_repositories_manager is not None:
+            # A saved registry's aliases prove an install too; fetching puts
+            # them in the cache `_installed_id_candidates` reads.
+            try:
+                self._find_in_saved_registries(plugin_id)
+            except Exception as e:  # noqa: BLE001 - fall through to "not found"
+                self.logger.debug("Saved-registry lookup for %s failed: %s", plugin_id, e)
+            found = self._resolve_installed(plugin_id, search_dirs)
+            if found is not None:
+                return found
         if folder is not None:
             self.logger.warning(
                 "Plugin %s not found. %s may be it, but nothing in the plugin "
