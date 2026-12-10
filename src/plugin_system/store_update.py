@@ -342,30 +342,44 @@ class _UpdateMixin:
 
         from src.plugin_system.compatibility import is_update_available
         remote_version = remote_manifest.get('version', '')
-        local_version = ''
-        try:
-            with open(plugin_path / "manifest.json", 'r', encoding='utf-8') as f:
-                local_version = json.load(f).get('version', '')
-        except (OSError, ValueError, AttributeError) as e:
-            # No readable manifest: reinstall, as the registry path does.
-            self.logger.debug(f"Could not read the installed manifest of {plugin_id}: {e}")
-        if local_version and not is_update_available(local_version, remote_version):
-            self.logger.info(
-                f"Plugin {plugin_id} already at latest version "
-                f"(installed {local_version}, {repo_url} has {remote_version or 'no version'})")
-            return True
 
-        self.logger.info(
-            f"Updating {plugin_id} from {repo_url}"
-            + (f" ({subpath})" if subpath else "")
-            + f": {local_version or 'unknown'} -> {remote_version or 'unknown'}")
         # As _reinstall_with_rollback does: the install found -- wherever it
         # lives, plugins_dir or a legacy search directory -- is set aside
         # first, carries its local files into the new copy on success, and
         # comes back on failure. Left to install_from_url, only a copy at
         # plugins_dir/<name> would be protected; one elsewhere would be
         # duplicated and its local files left behind.
-        with self._get_reinstall_lock(plugin_id):
+        #
+        # Locked on the directory, not the id asked for: aliases of one
+        # install (``clock`` / ``ledmatrix-clock``) must serialize, and it is
+        # also the key install_from_url locks on (the lock is reentrant).
+        with self._get_reinstall_lock(plugin_path.name):
+            # Re-checked under the lock: a concurrent update of the same
+            # install may have moved it, or already brought it up to date,
+            # while this one waited. (A missing manifest alone still
+            # reinstalls, as the registry path does.)
+            if not plugin_path.is_dir():
+                self.logger.error(
+                    f"Not updating {plugin_id}: {plugin_path} changed while "
+                    f"waiting for another update of it; try again")
+                return False
+            local_version = ''
+            try:
+                with open(plugin_path / "manifest.json", 'r', encoding='utf-8') as f:
+                    local_version = json.load(f).get('version', '')
+            except (OSError, ValueError, AttributeError) as e:
+                # No readable version: reinstall, as the registry path does.
+                self.logger.debug(f"Could not read the installed manifest of {plugin_id}: {e}")
+            if local_version and not is_update_available(local_version, remote_version):
+                self.logger.info(
+                    f"Plugin {plugin_id} already at latest version "
+                    f"(installed {local_version}, {repo_url} has {remote_version or 'no version'})")
+                return True
+
+            self.logger.info(
+                f"Updating {plugin_id} from {repo_url}"
+                + (f" ({subpath})" if subpath else "")
+                + f": {local_version or 'unknown'} -> {remote_version or 'unknown'}")
             backup_path = plugin_path.with_name(
                 f"{plugin_path.name}{BACKUP_MARKER}migrating")
             problem = self._set_aside(plugin_path, backup_path)

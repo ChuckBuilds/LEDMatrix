@@ -21,16 +21,20 @@ from src.common.permission_utils import (
 from src.plugin_system.plugin_loader import (
     contained_plugin_dir, requirements_to_install,
 )
-from src.plugin_system.plugin_dirs import BACKUP_MARKER
+from src.plugin_system.plugin_dirs import BACKUP_MARKER, resolve_plugin_dir
+from src.plugin_system.plugin_local_files import carry_over_local_files
+from src.plugin_system.repo_urls import (
+    USER_AGENT, github_api_headers, github_owner_repo, normalize_repo_url,
+)
+from src.plugin_system.store_registry import alternate_ids
 
 #: Per-plugin install record. ``install_type`` "bundled" marks a plugin
 #: shipped with LEDMatrix; "url" records a non-git install's source
 #: (repo_url, plugin_path, branch) so update_plugin can find it again.
 ORIGIN_METADATA_FILE = '.plugin_metadata.json'
-from src.plugin_system.plugin_local_files import carry_over_local_files
-from src.plugin_system.repo_urls import (
-    USER_AGENT, github_api_headers, github_owner_repo, normalize_repo_url,
-)
+
+#: _install_plugin_impl's "no entry given": look the plugin up itself.
+_LOOK_UP = object()
 
 
 class _InstallMixin:
@@ -68,6 +72,20 @@ class _InstallMixin:
             self.logger.error(f"Refusing to install invalid plugin id: {plugin_id!r}")
             return False
 
+        # With saved registries in play, the entry is resolved once, here,
+        # and that one entry both picks the copy to protect and is installed:
+        # looked up again inside _install_plugin_impl, a saved registry that
+        # was unreachable a moment ago could answer with a different release
+        # (other aliases, another plugin_path) than the one whose installed
+        # copy was set aside. Official-only stores keep the single lookup in
+        # _install_plugin_impl.
+        impl_kwargs: Dict[str, Any] = {}
+        entry = None
+        if self.saved_repositories_manager is not None:
+            entry = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                         force_refresh=True, include_saved_repos=True)
+            impl_kwargs['plugin_info'] = entry
+
         with self._get_reinstall_lock(plugin_id):
             # The copy to protect is wherever this plugin is installed, not
             # necessarily plugins_dir/<id>: asked for the registry id
@@ -76,9 +94,9 @@ class _InstallMixin:
             # and _install_plugin_impl then deleted `ledmatrix-weather/` to
             # make room for the download -- so a refusal after that point
             # (the post-download compatibility gate) left no plugin at all.
-            plugin_path = self._existing_install(plugin_id) or self.plugins_dir / plugin_id
+            plugin_path = self._existing_install(plugin_id, entry) or self.plugins_dir / plugin_id
             if not plugin_path.exists():
-                return self._install_plugin_impl(plugin_id, branch)
+                return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
             backup_path = plugin_path.with_name(
                 f"{plugin_path.name}{BACKUP_MARKER}preinstall")
@@ -89,10 +107,10 @@ class _InstallMixin:
                 # a new failure mode for a direct install.
                 self.logger.warning(
                     "Installing %s without a rollback net: %s", plugin_id, problem)
-                return self._install_plugin_impl(plugin_id, branch)
+                return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
             try:
-                installed = self._install_plugin_impl(plugin_id, branch)
+                installed = self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
             except Exception:
                 self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
                 raise
@@ -100,15 +118,20 @@ class _InstallMixin:
             if installed:
                 self._discard_backup(
                     plugin_id, backup_path, "install",
-                    new_path=self._existing_install(plugin_id) or plugin_path)
+                    new_path=self._existing_install(plugin_id, entry) or plugin_path)
                 return True
 
             self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
             return False
 
-    def _existing_install(self, plugin_id: str) -> Optional[Path]:
+    def _existing_install(self, plugin_id: str,
+                          entry: Optional[Dict[str, Any]] = None) -> Optional[Path]:
         """The installed copy of ``plugin_id`` in plugins_dir, by the id or an
         alias the registry proves (`_installed_id_candidates`).
+
+        With ``entry`` -- the registry entry the install will use -- that
+        entry alone proves the other ids (its id, ``aliases``, ``plugin_path``
+        name), whatever the caches would say now.
 
         When nothing matches but a ``ledmatrix-<id>`` folder exists and no
         registry is loaded yet, the registry is fetched first -- the install
@@ -116,6 +139,14 @@ class _InstallMixin:
         protected nor trusted: the download may be renamed onto it.
         """
         dirs = [self.plugins_dir]
+        if entry is not None:
+            for candidate in dict.fromkeys(
+                    i for i in (plugin_id, entry.get('id'), *alternate_ids(entry))
+                    if isinstance(i, str) and i):
+                found = resolve_plugin_dir(candidate, dirs, prefix=False, case_insensitive=False)
+                if found is not None:
+                    return found
+            return None
         found = self._resolve_installed(plugin_id, dirs)
         if (found is None and not getattr(self, 'registry_cache', None)
                 and self._unproven_prefix_folder(plugin_id, dirs) is not None):
@@ -203,16 +234,20 @@ class _InstallMixin:
                 "install is preserved there — rename it back manually.",
                 plugin_id, backup_path, e)
 
-    def _install_plugin_impl(self, plugin_id: str, branch: Optional[str] = None) -> bool:
+    def _install_plugin_impl(self, plugin_id: str, branch: Optional[str] = None,
+                             plugin_info: Any = _LOOK_UP) -> bool:
         """
         Install a plugin from the official registry. Always installs the latest commit
         from the repository's default branch (or specified branch).
-        
+
         Args:
             plugin_id: Plugin identifier
             branch: Optional branch name to install from. If provided, this branch will be
                    prioritized. If not provided or branch doesn't exist, falls back to
                    default branch logic.
+            plugin_info: The registry entry install_plugin already resolved
+                   (None: it found none). Installed as given, not looked up
+                   again, so it is the entry whose installed copy was set aside.
         """
         branch_info = f" (branch: {branch})" if branch else " (latest branch head)"
         self.logger.info(f"Installing plugin: {plugin_id}{branch_info}")
@@ -224,8 +259,9 @@ class _InstallMixin:
         # The official registry first, then the user's saved registries: a
         # plugin listed only in a saved registry is shown by the store, so its
         # Install (and the reinstall a non-git update does) must find it too.
-        plugin_info = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
-                                           force_refresh=True, include_saved_repos=True)
+        if plugin_info is _LOOK_UP:
+            plugin_info = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                               force_refresh=True, include_saved_repos=True)
         if not plugin_info:
             self.logger.error(f"Plugin not found in registry: {plugin_id}")
             return False

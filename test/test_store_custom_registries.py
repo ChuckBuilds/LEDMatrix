@@ -456,6 +456,81 @@ class TestSecondReview:
         assert [p.name for p in store.plugins_dir.iterdir()] == ["ketchup"]
 
 
+class TestThirdReview:
+    """Regressions from the third review round."""
+
+    ORIGIN = TestSecondReview.ORIGIN
+
+    def test_install_uses_the_entry_it_protected(self, store, monkeypatch):
+        """The entry is resolved once: a second lookup inside the install
+        could get another answer (here, a registry whose next reply moves
+        the plugin) than the one whose installed copy was set aside."""
+        monkeypatch.setattr(compatibility, "current_core_version", lambda: "3.9.0")
+        replies = iter([
+            {"plugins": [entry("clock", aliases=["old-clock"])]},
+            {"plugins": [entry("clock", plugin_path="plugins/moved")]},
+        ])
+        monkeypatch.setattr(store, "fetch_registry_from_url",
+                            lambda url: next(replies) if url == CUSTOM_REPO else None)
+        installed = install_dir(store, plugin_id="old-clock", version="1.0.0")
+        subpaths = []
+
+        def download(url, subpath, target):
+            subpaths.append(subpath)
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "manifest.json").write_text(json.dumps({
+                "id": "old-clock", "name": "C", "class_name": "C", "display_modes": ["c"],
+                "compatible_versions": ["1.0.0 - 1.9.9"]}))  # refused after download
+            return True
+        monkeypatch.setattr(store, "_install_from_monorepo", download)
+
+        assert store.install_plugin("clock") is False
+        assert subpaths == ["plugins/clock"]  # the entry that was protected
+        assert json.loads((installed / "manifest.json").read_text())["version"] == "1.0.0"
+
+    def _locks(self, store, monkeypatch, on_acquire=None):
+        keys = []
+        real = store._get_reinstall_lock
+
+        def lock(key):
+            keys.append(key)
+            if on_acquire is not None and len(keys) == 1:
+                on_acquire()
+            return real(key)
+        monkeypatch.setattr(store, "_get_reinstall_lock", lock)
+        return keys
+
+    def _remote(self, store, monkeypatch, version="1.3.0"):
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: {"version": version})
+
+    def test_aliases_of_one_install_share_its_lock(self, store, monkeypatch):
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["ledmatrix-clock"])]}
+        install_dir(store, plugin_id="ledmatrix-clock", version="1.3.0", origin=self.ORIGIN)
+        self._remote(store, monkeypatch)
+        keys = self._locks(store, monkeypatch)
+        assert store.update_plugin("clock") is True
+        assert keys[0] == "ledmatrix-clock"
+
+    def test_an_install_moved_while_waiting_is_not_updated(self, store, monkeypatch):
+        path = install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        self._remote(store, monkeypatch)
+        self._locks(store, monkeypatch, on_acquire=lambda: path.rename(path.with_name("elsewhere")))
+        monkeypatch.setattr(store, "install_from_url",
+                            MagicMock(side_effect=AssertionError("installed")))
+        assert store.update_plugin("ketchup") is False
+
+    def test_an_install_updated_while_waiting_is_left_alone(self, store, monkeypatch):
+        path = install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        self._remote(store, monkeypatch)
+
+        def concurrent_update():
+            (path / "manifest.json").write_text(json.dumps({"id": "ketchup", "version": "1.3.0"}))
+        self._locks(store, monkeypatch, on_acquire=concurrent_update)
+        monkeypatch.setattr(store, "install_from_url",
+                            MagicMock(side_effect=AssertionError("installed twice")))
+        assert store.update_plugin("ketchup") is True
+
+
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
     """A clone of the plugin's own repo, also listed by a saved monorepo, would
     otherwise hit the "remote differs from registry" migration and be
