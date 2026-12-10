@@ -359,19 +359,42 @@ class _UpdateMixin:
             f"Updating {plugin_id} from {repo_url}"
             + (f" ({subpath})" if subpath else "")
             + f": {local_version or 'unknown'} -> {remote_version or 'unknown'}")
-        # The directory name, not the manifest id: install_from_url replaces
-        # plugins_dir/<plugin_id>, and that must be this install.
-        # branch_only: the versions compared above are that branch's, so a
-        # fallback to main/master could install an older release.
-        result = self.install_from_url(
-            repo_url, plugin_id=plugin_path.name,
-            plugin_path=subpath or None, branch=branch, branch_only=True)
-        if result.get('success'):
-            return True
+        # As _reinstall_with_rollback does: the install found -- wherever it
+        # lives, plugins_dir or a legacy search directory -- is set aside
+        # first, carries its local files into the new copy on success, and
+        # comes back on failure. Left to install_from_url, only a copy at
+        # plugins_dir/<name> would be protected; one elsewhere would be
+        # duplicated and its local files left behind.
+        with self._get_reinstall_lock(plugin_id):
+            backup_path = plugin_path.with_name(
+                f"{plugin_path.name}{BACKUP_MARKER}migrating")
+            problem = self._set_aside(plugin_path, backup_path)
+            if problem:
+                self.logger.error(
+                    "Not updating %s: %s; the installed version is left in place",
+                    plugin_id, problem)
+                return False
+            try:
+                # The directory name, not the manifest id, so the new copy
+                # keeps this install's name. branch_only: the versions
+                # compared above are that branch's, so a fallback to
+                # main/master could install an older release.
+                result = self.install_from_url(
+                    repo_url, plugin_id=plugin_path.name,
+                    plugin_path=subpath or None, branch=branch, branch_only=True)
+            except Exception as e:  # noqa: BLE001 - restore below, whatever went wrong
+                result = {'success': False, 'error': str(e)}
+            if result.get('success'):
+                self._discard_backup(
+                    plugin_id, backup_path, "update",
+                    new_path=self.plugins_dir / plugin_path.name)
+                return True
+            self._restore_backup(plugin_id, plugin_path, backup_path, "Update")
+
         if result.get('refused'):
             # The compatibility gate, not a failed download: recorded under the
             # id the route asks about, so it answers 409 with the reason, as it
-            # does for a registry update. The installed copy is untouched.
+            # does for a registry update. The installed copy was restored.
             self._note_refusal(plugin_id, result.get('error') or 'incompatible with this LEDMatrix version')
         self.logger.error(f"Failed to update {plugin_id} from {repo_url}: {result.get('error')}")
         return False

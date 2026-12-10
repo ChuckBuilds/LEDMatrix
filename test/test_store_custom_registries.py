@@ -384,6 +384,78 @@ class TestReviewFollowUps:
         assert result["success"] is False and result["refused"] is True
 
 
+class TestSecondReview:
+    """Regressions from the second review round."""
+
+    ORIGIN = {"install_type": "url", "repo_url": CUSTOM_REPO,
+              "plugin_path": "plugins/ketchup", "branch": "main"}
+
+    def test_a_removed_repository_proves_no_alias(self, store):
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["my-clock"])]}
+        store.get_plugin_info("clock", include_saved_repos=True)  # cached now
+        assert "my-clock" in store._installed_id_candidates("clock")
+        store.saved_repositories_manager.remove(CUSTOM_REPO)
+        assert "my-clock" not in store._installed_id_candidates("clock")
+
+    def test_aliases_come_from_the_first_saved_registry(self, store):
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["first"])]}
+        store.registries[OTHER_REPO] = {"plugins": [entry("clock", aliases=["second"])]}
+        # Fetched in the opposite order to the saved list.
+        store._fetch_saved_registry(OTHER_REPO)
+        store._fetch_saved_registry(CUSTOM_REPO)
+        candidates = store._installed_id_candidates("clock")
+        assert "first" in candidates and "second" not in candidates
+
+    def _new_release(self, store, monkeypatch, succeed=True):
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: {"version": "1.3.0"})
+
+        def install_from_url(repo_url, plugin_id=None, plugin_path=None, branch=None, branch_only=False):
+            if not succeed:
+                return {"success": False, "error": "download failed"}
+            new = store.plugins_dir / plugin_id
+            new.mkdir()
+            (new / "manifest.json").write_text(json.dumps({"id": plugin_id, "version": "1.3.0"}))
+            return {"success": True, "plugin_id": plugin_id}
+        monkeypatch.setattr(store, "install_from_url", install_from_url)
+
+    def test_an_update_keeps_the_plugins_local_files(self, store, monkeypatch):
+        old = install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        (old / "token.json").write_text("secret")
+        self._new_release(store, monkeypatch)
+
+        assert store.update_plugin("ketchup") is True
+        new = store.plugins_dir / "ketchup"
+        assert json.loads((new / "manifest.json").read_text())["version"] == "1.3.0"
+        assert (new / "token.json").read_text() == "secret"
+        assert [p.name for p in store.plugins_dir.iterdir()] == ["ketchup"]  # no backup left
+
+    def test_an_install_in_the_legacy_folder_is_replaced_not_duplicated(self, store, monkeypatch):
+        """Found in the sibling plugins/ folder, it used to get a second copy
+        in plugins_dir, the old one left in place with its local files."""
+        legacy = store.plugins_dir.parent / "plugins"
+        legacy.mkdir()
+        old = legacy / "ketchup"
+        old.mkdir()
+        (old / "manifest.json").write_text(json.dumps({"id": "ketchup", "version": "1.2.1"}))
+        (old / ".plugin_metadata.json").write_text(json.dumps(self.ORIGIN))
+        (old / "token.json").write_text("secret")
+        self._new_release(store, monkeypatch)
+
+        assert store.update_plugin("ketchup") is True
+        assert (store.plugins_dir / "ketchup" / "token.json").read_text() == "secret"
+        assert list(legacy.iterdir()) == []
+
+    def test_a_failed_update_restores_the_install_where_it_was(self, store, monkeypatch):
+        old = install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        (old / "token.json").write_text("secret")
+        self._new_release(store, monkeypatch, succeed=False)
+
+        assert store.update_plugin("ketchup") is False
+        assert json.loads((old / "manifest.json").read_text())["version"] == "1.2.1"
+        assert (old / "token.json").read_text() == "secret"
+        assert [p.name for p in store.plugins_dir.iterdir()] == ["ketchup"]
+
+
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
     """A clone of the plugin's own repo, also listed by a saved monorepo, would
     otherwise hit the "remote differs from registry" migration and be

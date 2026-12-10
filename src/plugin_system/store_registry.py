@@ -1058,11 +1058,18 @@ class _RegistryMixin:
         if isinstance(plugins, list) and isinstance(plugin_id, str):
             entry = self._match_registry_entry(
                 [p for p in plugins if isinstance(p, dict)], plugin_id)
-        if entry is None and isinstance(plugin_id, str):
+        manager = self.saved_repositories_manager
+        if entry is None and isinstance(plugin_id, str) and manager is not None:
             # A saved registry's entry proves its aliases just as an official
             # one does -- from those already fetched only, still no network.
-            for _fetched_at, saved in self.__dict__.get('_saved_registry_cache', {}).values():
-                entry = self._match_registry_entry(self._registry_entries(saved), plugin_id)
+            # Walked in the saved list's order, and only the repositories
+            # still on it: a removed one's cache entry proves nothing.
+            cache = self.__dict__.get('_saved_registry_cache', {})
+            for repo_info in manager.get_all():
+                cached = cache.get(repo_info.get('url'))
+                if cached is None:
+                    continue
+                entry = self._match_registry_entry(self._registry_entries(cached[1]), plugin_id)
                 if entry is not None:
                     break
         if entry is not None:
