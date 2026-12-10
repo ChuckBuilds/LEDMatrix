@@ -86,7 +86,13 @@ class _InstallMixin:
                                          force_refresh=True, include_saved_repos=True)
             impl_kwargs['plugin_info'] = entry
 
-        with self._get_reinstall_lock(plugin_id):
+        # Locked on the installed directory's name, not the id asked for, as
+        # update_plugin's origin path is: aliases of one install (`weather` /
+        # `ledmatrix-weather`) must serialize with each other and with an
+        # update of it. Nothing installed: the id, which names the new copy.
+        found = self._existing_install(plugin_id, entry)
+        lock_key = found.name if found is not None else plugin_id
+        with self._get_reinstall_lock(lock_key):
             # The copy to protect is wherever this plugin is installed, not
             # necessarily plugins_dir/<id>: asked for the registry id
             # `weather`, the install lives in `ledmatrix-weather/`, the
@@ -94,7 +100,15 @@ class _InstallMixin:
             # and _install_plugin_impl then deleted `ledmatrix-weather/` to
             # make room for the download -- so a refusal after that point
             # (the post-download compatibility gate) left no plugin at all.
-            plugin_path = self._existing_install(plugin_id, entry) or self.plugins_dir / plugin_id
+            found = self._existing_install(plugin_id, entry)
+            if found is not None and found.name != lock_key:
+                # Moved or installed under another name while this waited;
+                # its lock is not the one held.
+                self.logger.error(
+                    f"Not installing {plugin_id}: {found} changed while waiting "
+                    f"for another install or update of it; try again")
+                return False
+            plugin_path = found or self.plugins_dir / plugin_id
             if not plugin_path.exists():
                 return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 

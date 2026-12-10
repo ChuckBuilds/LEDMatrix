@@ -530,6 +530,26 @@ class TestThirdReview:
                             MagicMock(side_effect=AssertionError("installed twice")))
         assert store.update_plugin("ketchup") is True
 
+    def test_an_install_of_an_alias_takes_the_updates_lock(self, store, monkeypatch):
+        """install_plugin("clock") and an origin update of ledmatrix-clock/
+        replace the same directory, so they must hold the same lock."""
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["ledmatrix-clock"])]}
+        install_dir(store, plugin_id="ledmatrix-clock", version="1.2.1")
+        keys = self._locks(store, monkeypatch)
+        monkeypatch.setattr(store, "_install_plugin_impl", MagicMock(return_value=False))
+        assert store.install_plugin("clock") is False
+        assert keys[0] == "ledmatrix-clock"
+        assert (store.plugins_dir / "ledmatrix-clock" / "manifest.json").exists()
+
+    def test_an_install_renamed_while_waiting_is_not_touched(self, store, monkeypatch):
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["ledmatrix-clock"])]}
+        path = install_dir(store, plugin_id="ledmatrix-clock", version="1.2.1")
+        self._locks(store, monkeypatch, on_acquire=lambda: path.rename(path.with_name("clock")))
+        monkeypatch.setattr(store, "_install_plugin_impl",
+                            MagicMock(side_effect=AssertionError("installed")))
+        assert store.install_plugin("clock") is False
+        assert (store.plugins_dir / "clock" / "manifest.json").exists()
+
 
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
     """A clone of the plugin's own repo, also listed by a saved monorepo, would

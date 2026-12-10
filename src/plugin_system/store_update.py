@@ -351,8 +351,9 @@ class _UpdateMixin:
         # duplicated and its local files left behind.
         #
         # Locked on the directory, not the id asked for: aliases of one
-        # install (``clock`` / ``ledmatrix-clock``) must serialize, and it is
-        # also the key install_from_url locks on (the lock is reentrant).
+        # install (``clock`` / ``ledmatrix-clock``) must serialize. It is the
+        # key install_plugin locks an existing install on, and the key
+        # install_from_url locks on here (the lock is reentrant).
         with self._get_reinstall_lock(plugin_path.name):
             # Re-checked under the lock: a concurrent update of the same
             # install may have moved it, or already brought it up to date,
