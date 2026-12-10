@@ -13,6 +13,7 @@ import subprocess  # nosec B404 - list-form argv only, no shell  # nosemgrep
 import shutil
 import zipfile
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import List, Dict, Optional, Any
 from src.common.permission_utils import (
@@ -86,57 +87,70 @@ class _InstallMixin:
                                          force_refresh=True, include_saved_repos=True)
             impl_kwargs['plugin_info'] = entry
 
-        # Locked on the installed directory's name, not the id asked for, as
-        # update_plugin's origin path is: aliases of one install (`weather` /
-        # `ledmatrix-weather`) must serialize with each other and with an
-        # update of it. Nothing installed: the id, which names the new copy.
-        found = self._existing_install(plugin_id, entry)
-        lock_key = found.name if found is not None else plugin_id
-        with self._get_reinstall_lock(lock_key):
-            # The copy to protect is wherever this plugin is installed, not
-            # necessarily plugins_dir/<id>: asked for the registry id
-            # `weather`, the install lives in `ledmatrix-weather/`, the
-            # manifest's id. Backing up only `weather/` protected nothing,
-            # and _install_plugin_impl then deleted `ledmatrix-weather/` to
-            # make room for the download -- so a refusal after that point
-            # (the post-download compatibility gate) left no plugin at all.
+        # Locked on the id asked for -- stable while the install is set
+        # aside, so two installs of one id always serialize -- and on the
+        # installed directory's name, the key update_plugin's origin path
+        # locks on, so aliases of one install (`weather` /
+        # `ledmatrix-weather`) serialize with each other and with an update
+        # of it. Taken in sorted order so two installs can't deadlock.
+        for _attempt in range(3):
             found = self._existing_install(plugin_id, entry)
-            if found is not None and found.name != lock_key:
-                # Moved or installed under another name while this waited;
-                # its lock is not the one held.
-                self.logger.error(
-                    f"Not installing {plugin_id}: {found} changed while waiting "
-                    f"for another install or update of it; try again")
-                return False
-            plugin_path = found or self.plugins_dir / plugin_id
-            if not plugin_path.exists():
-                return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
+            lock_keys = sorted({plugin_id} | ({found.name} if found is not None else set()))
+            with ExitStack() as held:
+                for key in lock_keys:
+                    held.enter_context(self._get_reinstall_lock(key))
+                # The copy to protect is wherever this plugin is installed, not
+                # necessarily plugins_dir/<id>: asked for the registry id
+                # `weather`, the install lives in `ledmatrix-weather/`, the
+                # manifest's id. Backing up only `weather/` protected nothing,
+                # and _install_plugin_impl then deleted `ledmatrix-weather/` to
+                # make room for the download -- so a refusal after that point
+                # (the post-download compatibility gate) left no plugin at all.
+                found = self._existing_install(plugin_id, entry)
+                if found is not None and found.name not in lock_keys:
+                    # Moved, restored or installed under another name while
+                    # this waited (a concurrent install set it aside): its
+                    # lock is not held, so take the locks again.
+                    continue
+                return self._install_with_rollback(plugin_id, branch, entry, found, impl_kwargs)
+        self.logger.error(
+            f"Not installing {plugin_id}: its installed copy kept changing while "
+            f"waiting for other installs or updates of it; try again")
+        return False
 
-            backup_path = plugin_path.with_name(
-                f"{plugin_path.name}{BACKUP_MARKER}preinstall")
-            problem = self._set_aside(plugin_path, backup_path)
-            if problem:
-                # Can't stage a safety net. Attempting the install anyway is
-                # what callers got before the net existed; refusing would be
-                # a new failure mode for a direct install.
-                self.logger.warning(
-                    "Installing %s without a rollback net: %s", plugin_id, problem)
-                return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
+    def _install_with_rollback(self, plugin_id: str, branch: Optional[str],
+                               entry: Optional[Dict[str, Any]], found: Optional[Path],
+                               impl_kwargs: Dict[str, Any]) -> bool:
+        """install_plugin's set-aside / install / restore, under its locks."""
+        plugin_path = found or self.plugins_dir / plugin_id
+        if not plugin_path.exists():
+            return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
-            try:
-                installed = self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
-            except Exception:
-                self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
-                raise
+        backup_path = plugin_path.with_name(
+            f"{plugin_path.name}{BACKUP_MARKER}preinstall")
+        problem = self._set_aside(plugin_path, backup_path)
+        if problem:
+            # Can't stage a safety net. Attempting the install anyway is
+            # what callers got before the net existed; refusing would be
+            # a new failure mode for a direct install.
+            self.logger.warning(
+                "Installing %s without a rollback net: %s", plugin_id, problem)
+            return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
-            if installed:
-                self._discard_backup(
-                    plugin_id, backup_path, "install",
-                    new_path=self._existing_install(plugin_id, entry) or plugin_path)
-                return True
-
+        try:
+            installed = self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
+        except Exception:
             self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
-            return False
+            raise
+
+        if installed:
+            self._discard_backup(
+                plugin_id, backup_path, "install",
+                new_path=self._existing_install(plugin_id, entry) or plugin_path)
+            return True
+
+        self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
+        return False
 
     def _existing_install(self, plugin_id: str,
                           entry: Optional[Dict[str, Any]] = None) -> Optional[Path]:
@@ -533,7 +547,9 @@ class _InstallMixin:
                         'error': f'Failed to download or extract plugin from monorepo subdirectory: {plugin_path}'
                     }
             else:
-                branch_used = self._install_via_git(repo_url, temp_dir, branch_candidates)
+                # Strict: no last-resort clone of the default branch either.
+                strict = {'default_branch': False} if branch_only and branch else {}
+                branch_used = self._install_via_git(repo_url, temp_dir, branch_candidates, **strict)
                 if branch_used is not None:
                     self.logger.info(f"Cloned via git (branch: {branch_used})")
                 else:
@@ -761,12 +777,14 @@ class _InstallMixin:
             self.logger.warning(f"Error detecting class name from {manager_file}: {e}")
             return None
 
-    def _install_via_git(self, repo_url: str, target_path: Path, branches: Optional[List[str]] = None) -> Optional[str]:
+    def _install_via_git(self, repo_url: str, target_path: Path, branches: Optional[List[str]] = None,
+                         default_branch: bool = True) -> Optional[str]:
         """Clone a repository into ``target_path``.
 
         Tries each of ``branches`` (default ``main``, ``master``), then the
         repository's own default branch, so a repository whose only branch
-        is e.g. ``develop`` still installs.
+        is e.g. ``develop`` still installs. ``default_branch=False`` skips
+        that last try, for a caller that must get one of ``branches``.
 
         Returns:
             The branch that was cloned, or None when every clone failed and
@@ -796,6 +814,10 @@ class _InstallMixin:
                 self.logger.debug(f"Git clone failed for branch {try_branch}: {e}")
                 if target_path.exists():
                     self._safe_remove_directory(target_path)
+
+        if not default_branch:
+            self.logger.error(f"Git clone failed for branch(es) {branches_to_try}: {last_error}")
+            return None
 
         # Try default branch (Git's configured default) as last resort
         try:

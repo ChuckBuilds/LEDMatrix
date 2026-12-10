@@ -16,11 +16,12 @@ panel, but:
 
 import json
 import subprocess
+import threading
 from unittest.mock import MagicMock
 
 import pytest
 
-from src.plugin_system import compatibility, store_update
+from src.plugin_system import compatibility, store_install, store_update
 from src.plugin_system.saved_repositories import SavedRepositoriesManager
 from src.plugin_system.store_manager import PluginStoreManager
 from test._api_v3_test_helpers import api_v3_client, api_v3_module  # noqa: F401
@@ -538,17 +539,66 @@ class TestThirdReview:
         keys = self._locks(store, monkeypatch)
         monkeypatch.setattr(store, "_install_plugin_impl", MagicMock(return_value=False))
         assert store.install_plugin("clock") is False
-        assert keys[0] == "ledmatrix-clock"
+        assert keys[:2] == ["clock", "ledmatrix-clock"]
         assert (store.plugins_dir / "ledmatrix-clock" / "manifest.json").exists()
 
-    def test_an_install_renamed_while_waiting_is_not_touched(self, store, monkeypatch):
-        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["ledmatrix-clock"])]}
+    def test_an_install_renamed_while_waiting_is_relocked_under_its_new_name(self, store, monkeypatch):
+        store.registries[CUSTOM_REPO] = {
+            "plugins": [entry("clock", aliases=["ledmatrix-clock", "old-clock"])]}
         path = install_dir(store, plugin_id="ledmatrix-clock", version="1.2.1")
-        self._locks(store, monkeypatch, on_acquire=lambda: path.rename(path.with_name("clock")))
-        monkeypatch.setattr(store, "_install_plugin_impl",
-                            MagicMock(side_effect=AssertionError("installed")))
+        keys = self._locks(store, monkeypatch,
+                           on_acquire=lambda: path.rename(path.with_name("old-clock")))
+        impl = MagicMock(return_value=False)
+        monkeypatch.setattr(store, "_install_plugin_impl", impl)
         assert store.install_plugin("clock") is False
-        assert (store.plugins_dir / "clock" / "manifest.json").exists()
+        assert "old-clock" in keys and impl.call_count == 1
+        assert (store.plugins_dir / "old-clock" / "manifest.json").exists()  # restored
+
+    def test_installs_of_one_id_serialize_while_its_copy_is_set_aside(self, store):
+        """The first install sets ledmatrix-clock/ aside; a second install of
+        `clock` then finds nothing installed, and must still wait for it."""
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock", aliases=["ledmatrix-clock"])]}
+        install_dir(store, plugin_id="ledmatrix-clock", version="1.2.1")
+        inside, release, calls = threading.Event(), threading.Event(), []
+
+        def impl(plugin_id, branch=None, **kwargs):
+            calls.append(plugin_id)
+            if len(calls) == 1:
+                inside.set()
+                release.wait(10)
+            return False
+        store._install_plugin_impl = impl
+
+        first = threading.Thread(target=store.install_plugin, args=("clock",))
+        first.start()
+        assert inside.wait(10)
+        second = threading.Thread(target=store.install_plugin, args=("clock",))
+        second.start()
+        second.join(0.5)
+        assert calls == ["clock"]  # still waiting on the first
+        release.set()
+        first.join(10)
+        second.join(10)
+        assert len(calls) == 2
+        assert (store.plugins_dir / "ledmatrix-clock" / "manifest.json").exists()
+
+    def test_a_strict_branch_clone_never_falls_back_to_the_default(self, store, monkeypatch):
+        cloned = []
+
+        def run(cmd, **kwargs):
+            cloned.append(cmd)
+            raise subprocess.CalledProcessError(128, cmd)
+        monkeypatch.setattr(store_install.subprocess, "run", run)
+        monkeypatch.setattr(store, "_install_via_download", lambda *a, **k: False)
+
+        result = store.install_from_url("https://github.com/x/clock", plugin_id="clock",
+                                        branch="release", branch_only=True)
+        assert result["success"] is False
+        assert all("--branch" in cmd for cmd in cloned) and cloned
+
+        cloned.clear()
+        store.install_from_url("https://github.com/x/clock", plugin_id="clock")
+        assert any("--branch" not in cmd for cmd in cloned)  # ordinary installs keep it
 
 
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
