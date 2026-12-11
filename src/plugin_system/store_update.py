@@ -7,8 +7,9 @@ methods reach shared state and helpers through ``self``.
 
 import json
 import subprocess  # nosec B404 - list-form argv only, no shell  # nosemgrep
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 from src.plugin_system.plugin_dirs import BACKUP_MARKER
 from src.plugin_system.plugin_local_files import (
     KNOWN_STATE_PATTERNS, is_known_state_file,
@@ -298,6 +299,7 @@ class _UpdateMixin:
                     plugin_id, problem)
                 return False
 
+            self._installed_dirs.pop(plugin_id, None)
             try:
                 installed = self.install_plugin(plugin_id)
             except Exception as e:
@@ -306,15 +308,137 @@ class _UpdateMixin:
 
             if installed:
                 # install_plugin may land the new copy under the manifest id
-                # rather than the old directory name.
-                self._discard_backup(
-                    plugin_id, backup_path, "update",
-                    new_path=self._existing_install(plugin_id) or plugin_path)
+                # rather than the old directory name -- one no registry alias
+                # proves -- so where it recorded putting it comes first.
+                new_path = (self._installed_dirs.pop(plugin_id, None)
+                            or self._existing_install(plugin_id) or plugin_path)
+                if new_path is None or not new_path.is_dir():
+                    # Deleting the old copy now would lose its local files.
+                    self.logger.warning(
+                        "Updated %s, but could not find the new copy to carry its "
+                        "local files into; the previous copy is kept at %s",
+                        plugin_id, backup_path)
+                    return True
+                self._discard_backup(plugin_id, backup_path, "update", new_path=new_path)
                 return True
 
             # Bad network, registry error...: the user keeps a working plugin.
             self._restore_backup(plugin_id, plugin_path, backup_path, "Reinstall")
             return False
+
+    @staticmethod
+    def _recorded_origin(plugin_path: Path) -> Optional[Dict[str, Any]]:
+        """The install's .plugin_metadata.json, or None if unreadable."""
+        try:
+            with open(plugin_path / '.plugin_metadata.json', 'r', encoding='utf-8') as f:
+                metadata = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return metadata if isinstance(metadata, dict) else None
+
+    def _update_from_origin(self, plugin_id: str, plugin_path: Path, origin: Dict[str, Any]) -> bool:
+        """Update a non-git plugin from the repository its install recorded.
+
+        ``origin`` is the plugin's .plugin_metadata.json with ``install_type``
+        "url" (written by install_from_url and by installs from a saved
+        registry). The remote manifest's version decides, by the same
+        comparator as the registry path, so an equal or older remote is
+        "nothing to do" and never a downgrade. The reinstall goes through
+        install_from_url, which keeps the installed copy aside until the new
+        one is in place and refuses a version this core cannot run.
+        """
+        repo_url = origin.get('repo_url')
+        subpath = (origin.get('plugin_path') or '').strip('/')
+        branch = origin.get('branch') or 'main'
+        manifest_rel = f"{subpath}/manifest.json" if subpath else "manifest.json"
+
+        remote_manifest = self._fetch_manifest_from_github(
+            repo_url, branch, manifest_rel, force_refresh=True)
+        if not remote_manifest:
+            self.logger.error(
+                f"Cannot update {plugin_id}: could not read {manifest_rel} on branch "
+                f"{branch} of {repo_url}, where it was installed from")
+            return False
+
+        from src.plugin_system.compatibility import is_update_available
+        remote_version = remote_manifest.get('version', '')
+
+        # As _reinstall_with_rollback does: the install found -- wherever it
+        # lives, plugins_dir or a legacy search directory -- is set aside
+        # first, carries its local files into the new copy on success, and
+        # comes back on failure. Left to install_from_url, only a copy at
+        # plugins_dir/<name> would be protected; one elsewhere would be
+        # duplicated and its local files left behind.
+        #
+        # Locked as install_plugin locks: on the id asked for and on the
+        # directory, in sorted order. The directory serializes aliases of one
+        # install (``clock`` / ``ledmatrix-clock``); the id keeps an install
+        # of it waiting while the copy is set aside and no longer found. The
+        # directory is also the key install_from_url locks on here (the
+        # locks are reentrant).
+        with ExitStack() as held:
+            for key in sorted({plugin_id, plugin_path.name}):
+                held.enter_context(self._get_reinstall_lock(key))
+            # Re-checked under the lock: a concurrent update of the same
+            # install may have moved it, or already brought it up to date,
+            # while this one waited. (A missing manifest alone still
+            # reinstalls, as the registry path does.)
+            if not plugin_path.is_dir() or self._recorded_origin(plugin_path) != origin:
+                # Moved, or replaced by an install from somewhere else: the
+                # origin read before waiting no longer describes this copy.
+                self.logger.error(
+                    f"Not updating {plugin_id}: {plugin_path} changed while "
+                    f"waiting for another install or update of it; try again")
+                return False
+            local_version = ''
+            try:
+                with open(plugin_path / "manifest.json", 'r', encoding='utf-8') as f:
+                    local_version = json.load(f).get('version', '')
+            except (OSError, ValueError, AttributeError) as e:
+                # No readable version: reinstall, as the registry path does.
+                self.logger.debug(f"Could not read the installed manifest of {plugin_id}: {e}")
+            if local_version and not is_update_available(local_version, remote_version):
+                self.logger.info(
+                    f"Plugin {plugin_id} already at latest version "
+                    f"(installed {local_version}, {repo_url} has {remote_version or 'no version'})")
+                return True
+
+            self.logger.info(
+                f"Updating {plugin_id} from {repo_url}"
+                + (f" ({subpath})" if subpath else "")
+                + f": {local_version or 'unknown'} -> {remote_version or 'unknown'}")
+            backup_path = plugin_path.with_name(
+                f"{plugin_path.name}{BACKUP_MARKER}migrating")
+            problem = self._set_aside(plugin_path, backup_path)
+            if problem:
+                self.logger.error(
+                    "Not updating %s: %s; the installed version is left in place",
+                    plugin_id, problem)
+                return False
+            try:
+                # The directory name, not the manifest id, so the new copy
+                # keeps this install's name. branch_only: the versions
+                # compared above are that branch's, so a fallback to
+                # main/master could install an older release.
+                result = self.install_from_url(
+                    repo_url, plugin_id=plugin_path.name,
+                    plugin_path=subpath or None, branch=branch, branch_only=True)
+            except Exception as e:  # noqa: BLE001 - restore below, whatever went wrong
+                result = {'success': False, 'error': str(e)}
+            if result.get('success'):
+                self._discard_backup(
+                    plugin_id, backup_path, "update",
+                    new_path=self.plugins_dir / plugin_path.name)
+                return True
+            self._restore_backup(plugin_id, plugin_path, backup_path, "Update")
+
+        if result.get('refused'):
+            # The compatibility gate, not a failed download: recorded under the
+            # id the route asks about, so it answers 409 with the reason, as it
+            # does for a registry update. The installed copy was restored.
+            self._note_refusal(plugin_id, result.get('error') or 'incompatible with this LEDMatrix version')
+        self.logger.error(f"Failed to update {plugin_id} from {repo_url}: {result.get('error')}")
+        return False
 
     def update_plugin(self, plugin_id: str) -> bool:
         """
@@ -334,6 +458,7 @@ class _UpdateMixin:
             # Check if this is a bundled/unmanaged plugin (no registry entry, no git remote)
             # These are plugins shipped with LEDMatrix itself and updated via LEDMatrix updates.
             metadata_path = plugin_path / ".plugin_metadata.json"
+            origin = None  # where a non-git URL / saved-registry install came from
             if metadata_path.exists():
                 try:
                     with open(metadata_path, 'r', encoding='utf-8') as f:
@@ -341,7 +466,9 @@ class _UpdateMixin:
                     if metadata.get('install_type') == 'bundled':
                         self.logger.info(f"Plugin {plugin_id} is a bundled plugin; updates are delivered via LEDMatrix itself")
                         return True
-                except (OSError, ValueError) as e:
+                    if metadata.get('install_type') == 'url' and metadata.get('repo_url'):
+                        origin = metadata
+                except (OSError, ValueError, AttributeError) as e:
                     self.logger.debug(f"[PluginStore] Could not read metadata for {plugin_id} at {metadata_path}: {e}")
 
             # First check if it's a git repository - if so, we can update directly
@@ -679,16 +806,26 @@ class _UpdateMixin:
                 except (OSError, subprocess.SubprocessError) as e:
                     self.logger.debug(f"Could not get git remote URL: {e}")
             
-            # Try registry-based update
+            # Installed from a URL or a saved registry: update from that
+            # repository. Ahead of the registries, which may not list it at
+            # all, or may list a different plugin under the same id.
+            if origin and not repo_url:
+                return self._update_from_origin(plugin_id, plugin_path, origin)
+
+            # Try registry-based update: the official registry, then the
+            # user's saved registries (an install from one before origins
+            # were recorded has only this to go on).
             self.logger.info(f"Plugin {plugin_id} is not a git repository, checking registry...")
             self.fetch_registry(force_refresh=True)
-            plugin_info_remote = self.get_plugin_info(plugin_id, fetch_latest_from_github=True, force_refresh=True)
+            plugin_info_remote = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                                      force_refresh=True, include_saved_repos=True)
 
             # If not found, try without 'ledmatrix-' prefix (monorepo migration)
             registry_id = plugin_id
             if not plugin_info_remote and plugin_id.startswith('ledmatrix-'):
                 alt_id = plugin_id[len('ledmatrix-'):]
-                plugin_info_remote = self.get_plugin_info(alt_id, fetch_latest_from_github=True, force_refresh=True)
+                plugin_info_remote = self.get_plugin_info(alt_id, fetch_latest_from_github=True,
+                                                          force_refresh=True, include_saved_repos=True)
                 if plugin_info_remote:
                     registry_id = alt_id
                     self.logger.info(f"Plugin {plugin_id} found in registry as {alt_id}")

@@ -433,10 +433,96 @@ class _RegistryMixin:
             
             self.logger.warning(f"No valid registry found at {repo_url}")
             return None
-            
+
         except Exception as e:
             self.logger.error(f"Error fetching registry from URL: {e}", exc_info=True)
             return None
+
+    def _fetch_saved_registry(self, repo_url: str, force_refresh: bool = False) -> Optional[Dict]:
+        """`fetch_registry_from_url` for a saved repository, cached.
+
+        The store listing walks every saved repository on each request, and a
+        single-plugin repo has no plugins.json to find -- four failed GETs
+        each time without the cache. A miss is cached like a hit, for the
+        official registry's lifetime, so a repo that gains a plugins.json is
+        picked up within that window (or at once with ``force_refresh``).
+        """
+        cache = self.__dict__.setdefault('_saved_registry_cache', {})
+        timeout = getattr(self, 'registry_cache_timeout', 900)
+        cached = cache.get(repo_url)
+        if cached is not None and not force_refresh and time.time() - cached[0] < timeout:
+            return cached[1]
+        registry = self.fetch_registry_from_url(repo_url)
+        cache[repo_url] = (time.time(), registry)
+        return registry
+
+    @staticmethod
+    def _registry_entries(registry: Any) -> List[Dict]:
+        """A fetched registry's plugin entries, the well-formed ones only.
+
+        A saved registry is third-party JSON: ``plugins`` may not be a list,
+        and an entry may be null or a string. Dropped here, so one malformed
+        registry or entry can't raise out of the store listing and hide every
+        other repository's plugins.
+        """
+        plugins = registry.get('plugins') if isinstance(registry, dict) else None
+        if not isinstance(plugins, list):
+            return []
+        return [p for p in plugins if isinstance(p, dict)]
+
+    def _saved_registries(self, saved_repositories_manager=None,
+                          force_refresh: bool = False) -> List[tuple]:
+        """``(repo_info, registry)`` for each saved repository with a plugins.json.
+
+        Every saved repository is checked, whatever its stored ``type``: the
+        type is guessed from the URL when the repo is saved, and the guess
+        misses registries whose name lacks "ledmatrix-plugins" (e.g.
+        ``someone/someone-ledmatrixplugins``). A repo found to be a registry
+        has its stored type corrected so the saved list says so too.
+        """
+        manager = saved_repositories_manager or self.saved_repositories_manager
+        if manager is None:
+            return []
+        found = []
+        for repo_info in manager.get_all():
+            repo_url = repo_info.get('url')
+            if not repo_url:
+                continue
+            try:
+                registry = self._fetch_saved_registry(repo_url, force_refresh=force_refresh)
+            except Exception as e:  # noqa: BLE001 - one bad repo must not hide the rest
+                self.logger.warning(f"Failed to fetch plugins from saved repository {repo_url}: {e}")
+                continue
+            if not registry:
+                continue
+            if repo_info.get('type') != 'registry' and hasattr(manager, 'set_type'):
+                manager.set_type(repo_url, 'registry')
+            found.append((repo_info, registry))
+        return found
+
+    def _find_in_saved_registries(self, plugin_id: str,
+                                  force_refresh: bool = False) -> Optional[Dict]:
+        """The saved registries' entry for ``plugin_id``, marked with its source.
+
+        First match wins, in saved order. The entry is a copy carrying
+        ``_source`` / ``_repository_url`` / ``_repository_name`` (as the
+        store listing marks custom entries), and the registry's own URL as
+        ``repo`` when the entry leaves it out.
+        """
+        for repo_info, registry in self._saved_registries(force_refresh=force_refresh):
+            entry = self._match_registry_entry(self._registry_entries(registry), plugin_id)
+            if entry is None or not self.is_plugin_entry(entry):
+                continue
+            entry = dict(entry)
+            repo_url = repo_info.get('url')
+            if not entry.get('repo'):
+                entry['repo'] = repo_url
+            entry['_source'] = 'custom_repository'
+            entry['_repository_url'] = repo_url
+            entry['_repository_name'] = repo_info.get('name', repo_url)
+            self.logger.info(f"Found {plugin_id} in saved repository {repo_url}")
+            return entry
+        return None
 
     def fetch_registry(self, force_refresh: bool = False, raise_on_failure: bool = False) -> Dict:
         """
@@ -542,22 +628,19 @@ class _RegistryMixin:
         
         # Also fetch from saved repositories if enabled
         if include_saved_repos and saved_repositories_manager:
-            saved_repos = saved_repositories_manager.get_registry_repositories()
-            for repo_info in saved_repos:
+            # Copied, not extended in place: plugins is the cached official
+            # registry's own list, and the cached custom registries' entries
+            # would otherwise be marked (and appended) on every search.
+            plugins = list(plugins)
+            for repo_info, custom_registry in self._saved_registries(saved_repositories_manager):
                 repo_url = repo_info.get('url')
-                if repo_url:
-                    try:
-                        custom_registry = self.fetch_registry_from_url(repo_url)
-                        if custom_registry:
-                            custom_plugins = custom_registry.get('plugins', []) or []
-                            # Mark these as from custom repository
-                            for plugin in custom_plugins:
-                                plugin['_source'] = 'custom_repository'
-                                plugin['_repository_url'] = repo_url
-                                plugin['_repository_name'] = repo_info.get('name', repo_url)
-                            plugins.extend(custom_plugins)
-                    except Exception as e:
-                        self.logger.warning(f"Failed to fetch plugins from saved repository {repo_url}: {e}")
+                for plugin in self._registry_entries(custom_registry):
+                    # Mark these as from custom repository
+                    plugin = dict(plugin)
+                    plugin['_source'] = 'custom_repository'
+                    plugin['_repository_url'] = repo_url
+                    plugin['_repository_name'] = repo_info.get('name', repo_url)
+                    plugins.append(plugin)
 
         # First pass: apply cheap filters (category/tags/query) so we only
         # fetch GitHub metadata for plugins that will actually be returned.
@@ -789,7 +872,9 @@ class _RegistryMixin:
 
         return None
 
-    def get_plugin_info(self, plugin_id: str, fetch_latest_from_github: bool = True, force_refresh: bool = False) -> Optional[Dict]:
+    def get_plugin_info(self, plugin_id: str, fetch_latest_from_github: bool = True,
+                        force_refresh: bool = False,
+                        include_saved_repos: bool = False) -> Optional[Dict]:
         """
         Get detailed information about a plugin from the registry.
 
@@ -800,6 +885,10 @@ class _RegistryMixin:
             plugin_id: Plugin identifier
             fetch_latest_from_github: If True (default), augment with GitHub commit metadata.
             force_refresh: If True, bypass caches for commit/manifest data.
+            include_saved_repos: If True, a plugin the official registry does
+                not list is looked up in the user's saved registries
+                (``saved_repositories_manager``). Off by default: only install
+                and the non-git update path ask for it.
 
         Returns:
             Plugin metadata or None if not found
@@ -807,6 +896,9 @@ class _RegistryMixin:
         registry = self.fetch_registry()
         plugins = registry.get('plugins', []) or []
         plugin_info = self._match_registry_entry(plugins, plugin_id)
+
+        if not plugin_info and include_saved_repos:
+            plugin_info = self._find_in_saved_registries(plugin_id, force_refresh=force_refresh)
 
         if not plugin_info:
             return None
@@ -966,6 +1058,20 @@ class _RegistryMixin:
         if isinstance(plugins, list) and isinstance(plugin_id, str):
             entry = self._match_registry_entry(
                 [p for p in plugins if isinstance(p, dict)], plugin_id)
+        manager = self.saved_repositories_manager
+        if entry is None and isinstance(plugin_id, str) and manager is not None:
+            # A saved registry's entry proves its aliases just as an official
+            # one does -- from those already fetched only, still no network.
+            # Walked in the saved list's order, and only the repositories
+            # still on it: a removed one's cache entry proves nothing.
+            cache = self.__dict__.get('_saved_registry_cache', {})
+            for repo_info in manager.get_all():
+                cached = cache.get(repo_info.get('url'))
+                if cached is None:
+                    continue
+                entry = self._match_registry_entry(self._registry_entries(cached[1]), plugin_id)
+                if entry is not None:
+                    break
         if entry is not None:
             ids.append(entry.get('id'))
             ids.extend(alternate_ids(entry))

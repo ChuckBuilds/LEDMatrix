@@ -331,7 +331,10 @@ def update_plugin():
             else:
                 git_info = api_v3.plugin_store_manager._get_local_git_info(plugin_dir)
                 if not git_info:
-                    plugin_info = api_v3.plugin_store_manager.get_plugin_info(plugin_id)
+                    # The saved registries count: update_plugin looked there
+                    # too, so "not found" must mean not found in any of them.
+                    plugin_info = api_v3.plugin_store_manager.get_plugin_info(
+                        plugin_id, fetch_latest_from_github=False, include_saved_repos=True)
                     if not plugin_info:
                         client_msg = 'Plugin update failed: not found in registry'
                     else:
@@ -741,7 +744,19 @@ def add_saved_repository():
     repo_url = data['repo_url'].strip()
     name = data.get('name')
 
-    success = api_v3.saved_repositories_manager.add(repo_url, name)
+    # Check rather than guess whether it is a registry (has a plugins.json):
+    # the URL-based guess misses registries not named like ledmatrix-plugins,
+    # and the store then skipped their plugins. Unreachable just now means
+    # no answer, and add() falls back to the guess.
+    repo_type = None
+    if api_v3.plugin_store_manager:
+        try:
+            if api_v3.plugin_store_manager.fetch_registry_from_url(repo_url):
+                repo_type = 'registry'
+        except Exception as e:  # noqa: BLE001 - saving must not depend on it
+            logger.debug("Could not check %s for a plugins.json: %s", repo_url, e)
+
+    success = api_v3.saved_repositories_manager.add(repo_url, name, repo_type=repo_type)
 
     if success:
         return jsonify({
