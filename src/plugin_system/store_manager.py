@@ -103,6 +103,9 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
         # plugin repo is not re-probed on every store listing. Same lifetime
         # as the official registry cache; see _fetch_saved_registry.
         self._saved_registry_cache: Dict[str, Tuple[float, Optional[Dict]]] = {}
+        # Where _install_plugin_impl put each requested id's new copy (the
+        # manifest's id may rename it), for install_plugin's carry-over.
+        self._installed_dirs: Dict[str, Path] = {}
         self.github_token = self._load_github_token()
         self._token_validation_cache = {}  # Cache for token validation results: {token: (is_valid, timestamp, error_message)}
         self._token_validation_cache_timeout = 300  # 5 minutes cache for token validation

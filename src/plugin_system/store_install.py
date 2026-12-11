@@ -137,6 +137,7 @@ class _InstallMixin:
                 "Installing %s without a rollback net: %s", plugin_id, problem)
             return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
+        self._installed_dirs.pop(plugin_id, None)
         try:
             installed = self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
         except Exception:
@@ -144,9 +145,19 @@ class _InstallMixin:
             raise
 
         if installed:
-            self._discard_backup(
-                plugin_id, backup_path, "install",
-                new_path=self._existing_install(plugin_id, entry) or plugin_path)
+            # Where the new copy actually landed: the manifest's id may have
+            # renamed it to a name no registry alias proves.
+            new_path = (self._installed_dirs.pop(plugin_id, None)
+                        or self._existing_install(plugin_id, entry))
+            if new_path is None or not new_path.is_dir():
+                # Deleting the old copy now would lose its local files (OAuth
+                # tokens, secrets) with nowhere to carry them.
+                self.logger.warning(
+                    "Installed %s, but could not find the new copy to carry its "
+                    "local files into; the previous copy is kept at %s",
+                    plugin_id, backup_path)
+                return True
+            self._discard_backup(plugin_id, backup_path, "install", new_path=new_path)
             return True
 
         self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
@@ -482,6 +493,7 @@ class _InstallMixin:
             # User deliberately (re)installed this plugin — clear any persistent
             # uninstall record so future core updates keep it.
             self.forget_uninstalled_plugin(requested_id, plugin_id)
+            self._installed_dirs[requested_id] = plugin_path
             return True
 
         except Exception as e:

@@ -7,6 +7,7 @@ methods reach shared state and helpers through ``self``.
 
 import json
 import subprocess  # nosec B404 - list-form argv only, no shell  # nosemgrep
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from src.plugin_system.plugin_dirs import BACKUP_MARKER
@@ -350,11 +351,15 @@ class _UpdateMixin:
         # plugins_dir/<name> would be protected; one elsewhere would be
         # duplicated and its local files left behind.
         #
-        # Locked on the directory, not the id asked for: aliases of one
-        # install (``clock`` / ``ledmatrix-clock``) must serialize. It is the
-        # key install_plugin locks an existing install on, and the key
-        # install_from_url locks on here (the lock is reentrant).
-        with self._get_reinstall_lock(plugin_path.name):
+        # Locked as install_plugin locks: on the id asked for and on the
+        # directory, in sorted order. The directory serializes aliases of one
+        # install (``clock`` / ``ledmatrix-clock``); the id keeps an install
+        # of it waiting while the copy is set aside and no longer found. The
+        # directory is also the key install_from_url locks on here (the
+        # locks are reentrant).
+        with ExitStack() as held:
+            for key in sorted({plugin_id, plugin_path.name}):
+                held.enter_context(self._get_reinstall_lock(key))
             # Re-checked under the lock: a concurrent update of the same
             # install may have moved it, or already brought it up to date,
             # while this one waited. (A missing manifest alone still

@@ -510,7 +510,9 @@ class TestThirdReview:
         self._remote(store, monkeypatch)
         keys = self._locks(store, monkeypatch)
         assert store.update_plugin("clock") is True
-        assert keys[0] == "ledmatrix-clock"
+        # Both, as install_plugin takes them: an install of `clock` waits
+        # even while ledmatrix-clock/ is set aside and no longer found.
+        assert keys[:2] == ["clock", "ledmatrix-clock"]
 
     def test_an_install_moved_while_waiting_is_not_updated(self, store, monkeypatch):
         path = install_dir(store, version="1.2.1", origin=self.ORIGIN)
@@ -599,6 +601,40 @@ class TestThirdReview:
         cloned.clear()
         store.install_from_url("https://github.com/x/clock", plugin_id="clock")
         assert any("--branch" not in cmd for cmd in cloned)  # ordinary installs keep it
+
+
+
+class TestFourthReview:
+    """Regressions from the fourth review round."""
+
+    def test_local_files_follow_a_copy_the_manifest_renamed(self, store, monkeypatch):
+        """The manifest's id renames the new copy to a name no registry alias
+        proves; the old copy's token must still be carried into it."""
+        monkeypatch.setattr(compatibility, "current_core_version", lambda: "3.9.0")
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock")]}
+        old = install_dir(store, plugin_id="clock", version="1.0.0")
+        (old / "token.json").write_text("secret")
+
+        def download(url, subpath, target):
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "manifest.json").write_text(json.dumps({
+                "id": "my-clock", "name": "C", "class_name": "C",
+                "display_modes": ["c"], "version": "1.1.0"}))
+            return True
+        monkeypatch.setattr(store, "_install_from_monorepo", download)
+
+        assert store.install_plugin("clock") is True
+        assert (store.plugins_dir / "my-clock" / "token.json").read_text() == "secret"
+        assert [p.name for p in store.plugins_dir.iterdir()] == ["my-clock"]
+
+    def test_the_old_copy_is_kept_when_the_new_one_cannot_be_found(self, store, monkeypatch):
+        old = install_dir(store, plugin_id="ketchup", version="1.0.0")
+        (old / "token.json").write_text("secret")
+        monkeypatch.setattr(store, "_install_plugin_impl", MagicMock(return_value=True))
+
+        assert store.install_plugin("ketchup") is True
+        kept = [p for p in store.plugins_dir.iterdir() if ".standalone-backup-" in p.name]
+        assert len(kept) == 1 and (kept[0] / "token.json").read_text() == "secret"
 
 
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
