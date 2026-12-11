@@ -637,6 +637,43 @@ class TestFourthReview:
         assert len(kept) == 1 and (kept[0] / "token.json").read_text() == "secret"
 
 
+class TestFifthReview:
+    """Regressions from the fifth review round."""
+
+    ORIGIN = TestSecondReview.ORIGIN
+
+    def test_an_install_replaced_from_elsewhere_while_waiting_is_not_updated(self, store, monkeypatch):
+        path = install_dir(store, version="1.2.1", origin=self.ORIGIN)
+        monkeypatch.setattr(store, "_fetch_manifest_from_github", lambda *a, **k: {"version": "1.3.0"})
+
+        def official_reinstall():
+            (path / ".plugin_metadata.json").write_text(json.dumps(
+                dict(self.ORIGIN, repo_url="https://github.com/someone-else/plugins")))
+        TestThirdReview._locks(None, store, monkeypatch, on_acquire=official_reinstall)
+        install = MagicMock(return_value={"success": True, "plugin_id": "ketchup"})
+        monkeypatch.setattr(store, "install_from_url", install)
+        assert store.update_plugin("ketchup") is False
+        install.assert_not_called()  # not from the stale origin
+
+    def test_a_registry_update_carries_local_files_to_a_renamed_copy(self, store, monkeypatch):
+        monkeypatch.setattr(compatibility, "current_core_version", lambda: "3.9.0")
+        store.registries[CUSTOM_REPO] = {"plugins": [entry("clock")]}
+        old = install_dir(store, plugin_id="clock", version="1.0.0")
+        (old / "token.json").write_text("secret")
+
+        def download(url, subpath, target):
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "manifest.json").write_text(json.dumps({
+                "id": "my-clock", "name": "C", "class_name": "C",
+                "display_modes": ["c"], "version": "1.1.0"}))
+            return True
+        monkeypatch.setattr(store, "_install_from_monorepo", download)
+
+        assert store._reinstall_with_rollback("clock", old) is True
+        assert (store.plugins_dir / "my-clock" / "token.json").read_text() == "secret"
+        assert [p.name for p in store.plugins_dir.iterdir()] == ["my-clock"]
+
+
 def test_a_git_checkout_is_never_moved_to_a_saved_registry(store, monkeypatch):
     """A clone of the plugin's own repo, also listed by a saved monorepo, would
     otherwise hit the "remote differs from registry" migration and be

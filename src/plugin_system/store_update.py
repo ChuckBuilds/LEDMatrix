@@ -299,6 +299,7 @@ class _UpdateMixin:
                     plugin_id, problem)
                 return False
 
+            self._installed_dirs.pop(plugin_id, None)
             try:
                 installed = self.install_plugin(plugin_id)
             except Exception as e:
@@ -307,15 +308,33 @@ class _UpdateMixin:
 
             if installed:
                 # install_plugin may land the new copy under the manifest id
-                # rather than the old directory name.
-                self._discard_backup(
-                    plugin_id, backup_path, "update",
-                    new_path=self._existing_install(plugin_id) or plugin_path)
+                # rather than the old directory name -- one no registry alias
+                # proves -- so where it recorded putting it comes first.
+                new_path = (self._installed_dirs.pop(plugin_id, None)
+                            or self._existing_install(plugin_id) or plugin_path)
+                if new_path is None or not new_path.is_dir():
+                    # Deleting the old copy now would lose its local files.
+                    self.logger.warning(
+                        "Updated %s, but could not find the new copy to carry its "
+                        "local files into; the previous copy is kept at %s",
+                        plugin_id, backup_path)
+                    return True
+                self._discard_backup(plugin_id, backup_path, "update", new_path=new_path)
                 return True
 
             # Bad network, registry error...: the user keeps a working plugin.
             self._restore_backup(plugin_id, plugin_path, backup_path, "Reinstall")
             return False
+
+    @staticmethod
+    def _recorded_origin(plugin_path: Path) -> Optional[Dict[str, Any]]:
+        """The install's .plugin_metadata.json, or None if unreadable."""
+        try:
+            with open(plugin_path / '.plugin_metadata.json', 'r', encoding='utf-8') as f:
+                metadata = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return metadata if isinstance(metadata, dict) else None
 
     def _update_from_origin(self, plugin_id: str, plugin_path: Path, origin: Dict[str, Any]) -> bool:
         """Update a non-git plugin from the repository its install recorded.
@@ -364,10 +383,12 @@ class _UpdateMixin:
             # install may have moved it, or already brought it up to date,
             # while this one waited. (A missing manifest alone still
             # reinstalls, as the registry path does.)
-            if not plugin_path.is_dir():
+            if not plugin_path.is_dir() or self._recorded_origin(plugin_path) != origin:
+                # Moved, or replaced by an install from somewhere else: the
+                # origin read before waiting no longer describes this copy.
                 self.logger.error(
                     f"Not updating {plugin_id}: {plugin_path} changed while "
-                    f"waiting for another update of it; try again")
+                    f"waiting for another install or update of it; try again")
                 return False
             local_version = ''
             try:
