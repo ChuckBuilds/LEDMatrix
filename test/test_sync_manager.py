@@ -369,6 +369,42 @@ class TestWatchdogs:
         assert mgr.get_latest_frame() is not None
 
 
+class TestFollowerAnnounce:
+    """Heartbeats go straight to a known leader: Wi-Fi retries a unicast frame,
+    but sends a broadcast once at the lowest rate, and three lost in a row
+    read as a disconnect that re-sends the whole scroll image."""
+
+    def _sent(self, monkeypatch, mgr):
+        mgr._send_sock = MagicMock()
+        mgr._running = True
+
+        def stop(_seconds):
+            mgr._running = False
+        monkeypatch.setattr(sync_manager.time, "sleep", stop)
+        mgr._follower_announce_loop()
+        return [(json.loads(c.args[0])["t"], c.args[1])
+                for c in mgr._send_sock.sendto.call_args_list]
+
+    def test_a_following_heartbeat_is_sent_to_the_leader(self, monkeypatch):
+        mgr = make_manager(role=SyncRole.FOLLOWER)
+        mgr._follower_state = FollowerState.FOLLOWER
+        mgr._leader_ip = "10.0.0.2"
+        sent = self._sent(monkeypatch, mgr)
+        assert ("hb", ("10.0.0.2", mgr.port)) in sent
+        assert ("hello", ("<broadcast>", mgr.port)) in sent  # discovery stays broadcast
+
+    @pytest.mark.parametrize("state, leader_ip", [
+        (FollowerState.STANDALONE, None),
+        (FollowerState.STANDALONE, "10.0.0.2"),  # leader timed out: rediscover
+        (FollowerState.FOLLOWER, None),
+    ])
+    def test_without_a_live_leader_the_heartbeat_is_broadcast(self, monkeypatch, state, leader_ip):
+        mgr = make_manager(role=SyncRole.FOLLOWER)
+        mgr._follower_state = state
+        mgr._leader_ip = leader_ip
+        assert ("hb", ("<broadcast>", mgr.port)) in self._sent(monkeypatch, mgr)
+
+
 class TestLeaderRecvLoop:
     def _drive(self, mgr, payload, sender="10.0.0.8"):
         mgr._recv_sock = MagicMock()
