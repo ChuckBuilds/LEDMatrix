@@ -620,8 +620,17 @@ class DisplaySyncManager:
                 except Exception as exc:
                     self.logger.debug("Sync: hello broadcast error: %s", exc)
             if now - last_hb >= HEARTBEAT_INTERVAL:
+                # Straight to the leader once following. Wi-Fi acknowledges
+                # and retries a unicast frame; a broadcast goes out once, at
+                # the lowest rate, and is often lost -- and three lost in a
+                # row read as a disconnect, which re-sends the whole scroll
+                # image. Broadcast until a leader is known.
+                leader_ip = self._leader_ip
+                hb_dest = dest
+                if leader_ip and self._follower_state == FollowerState.FOLLOWER:
+                    hb_dest = (leader_ip, self.port)
                 try:
-                    self._send_sock.sendto(heartbeat, dest)
+                    self._send_sock.sendto(heartbeat, hb_dest)
                     last_hb = now
                 except Exception as exc:
                     self.logger.debug("Sync: heartbeat error: %s", exc)
