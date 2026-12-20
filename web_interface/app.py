@@ -144,6 +144,9 @@ except (OSError, RuntimeError) as _purge_err:
         "Startup plugin purge failed: %s", _purge_err
     )
 saved_repositories_manager = SavedRepositoriesManager()
+# Installs and non-git updates fall back to the saved registries for a plugin
+# the official registry does not list (see PluginStoreManager.get_plugin_info).
+plugin_store_manager.saved_repositories_manager = saved_repositories_manager
 
 # Initialize schema manager
 schema_manager = SchemaManager(

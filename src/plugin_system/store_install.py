@@ -13,6 +13,7 @@ import subprocess  # nosec B404 - list-form argv only, no shell  # nosemgrep
 import shutil
 import zipfile
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import List, Dict, Optional, Any
 from src.common.permission_utils import (
@@ -21,11 +22,20 @@ from src.common.permission_utils import (
 from src.plugin_system.plugin_loader import (
     contained_plugin_dir, requirements_to_install,
 )
-from src.plugin_system.plugin_dirs import BACKUP_MARKER
+from src.plugin_system.plugin_dirs import BACKUP_MARKER, resolve_plugin_dir
 from src.plugin_system.plugin_local_files import carry_over_local_files
 from src.plugin_system.repo_urls import (
     USER_AGENT, github_api_headers, github_owner_repo, normalize_repo_url,
 )
+from src.plugin_system.store_registry import alternate_ids
+
+#: Per-plugin install record. ``install_type`` "bundled" marks a plugin
+#: shipped with LEDMatrix; "url" records a non-git install's source
+#: (repo_url, plugin_path, branch) so update_plugin can find it again.
+ORIGIN_METADATA_FILE = '.plugin_metadata.json'
+
+#: _install_plugin_impl's "no entry given": look the plugin up itself.
+_LOOK_UP = object()
 
 
 class _InstallMixin:
@@ -63,47 +73,104 @@ class _InstallMixin:
             self.logger.error(f"Refusing to install invalid plugin id: {plugin_id!r}")
             return False
 
-        with self._get_reinstall_lock(plugin_id):
-            # The copy to protect is wherever this plugin is installed, not
-            # necessarily plugins_dir/<id>: asked for the registry id
-            # `weather`, the install lives in `ledmatrix-weather/`, the
-            # manifest's id. Backing up only `weather/` protected nothing,
-            # and _install_plugin_impl then deleted `ledmatrix-weather/` to
-            # make room for the download -- so a refusal after that point
-            # (the post-download compatibility gate) left no plugin at all.
-            plugin_path = self._existing_install(plugin_id) or self.plugins_dir / plugin_id
-            if not plugin_path.exists():
-                return self._install_plugin_impl(plugin_id, branch)
+        # With saved registries in play, the entry is resolved once, here,
+        # and that one entry both picks the copy to protect and is installed:
+        # looked up again inside _install_plugin_impl, a saved registry that
+        # was unreachable a moment ago could answer with a different release
+        # (other aliases, another plugin_path) than the one whose installed
+        # copy was set aside. Official-only stores keep the single lookup in
+        # _install_plugin_impl.
+        impl_kwargs: Dict[str, Any] = {}
+        entry = None
+        if self.saved_repositories_manager is not None:
+            entry = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                         force_refresh=True, include_saved_repos=True)
+            impl_kwargs['plugin_info'] = entry
 
-            backup_path = plugin_path.with_name(
-                f"{plugin_path.name}{BACKUP_MARKER}preinstall")
-            problem = self._set_aside(plugin_path, backup_path)
-            if problem:
-                # Can't stage a safety net. Attempting the install anyway is
-                # what callers got before the net existed; refusing would be
-                # a new failure mode for a direct install.
-                self.logger.warning(
-                    "Installing %s without a rollback net: %s", plugin_id, problem)
-                return self._install_plugin_impl(plugin_id, branch)
+        # Locked on the id asked for -- stable while the install is set
+        # aside, so two installs of one id always serialize -- and on the
+        # installed directory's name, the key update_plugin's origin path
+        # locks on, so aliases of one install (`weather` /
+        # `ledmatrix-weather`) serialize with each other and with an update
+        # of it. Taken in sorted order so two installs can't deadlock.
+        for _attempt in range(3):
+            found = self._existing_install(plugin_id, entry)
+            lock_keys = sorted({plugin_id} | ({found.name} if found is not None else set()))
+            with ExitStack() as held:
+                for key in lock_keys:
+                    held.enter_context(self._get_reinstall_lock(key))
+                # The copy to protect is wherever this plugin is installed, not
+                # necessarily plugins_dir/<id>: asked for the registry id
+                # `weather`, the install lives in `ledmatrix-weather/`, the
+                # manifest's id. Backing up only `weather/` protected nothing,
+                # and _install_plugin_impl then deleted `ledmatrix-weather/` to
+                # make room for the download -- so a refusal after that point
+                # (the post-download compatibility gate) left no plugin at all.
+                found = self._existing_install(plugin_id, entry)
+                if found is not None and found.name not in lock_keys:
+                    # Moved, restored or installed under another name while
+                    # this waited (a concurrent install set it aside): its
+                    # lock is not held, so take the locks again.
+                    continue
+                return self._install_with_rollback(plugin_id, branch, entry, found, impl_kwargs)
+        self.logger.error(
+            f"Not installing {plugin_id}: its installed copy kept changing while "
+            f"waiting for other installs or updates of it; try again")
+        return False
 
-            try:
-                installed = self._install_plugin_impl(plugin_id, branch)
-            except Exception:
-                self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
-                raise
+    def _install_with_rollback(self, plugin_id: str, branch: Optional[str],
+                               entry: Optional[Dict[str, Any]], found: Optional[Path],
+                               impl_kwargs: Dict[str, Any]) -> bool:
+        """install_plugin's set-aside / install / restore, under its locks."""
+        plugin_path = found or self.plugins_dir / plugin_id
+        if not plugin_path.exists():
+            return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
-            if installed:
-                self._discard_backup(
-                    plugin_id, backup_path, "install",
-                    new_path=self._existing_install(plugin_id) or plugin_path)
-                return True
+        backup_path = plugin_path.with_name(
+            f"{plugin_path.name}{BACKUP_MARKER}preinstall")
+        problem = self._set_aside(plugin_path, backup_path)
+        if problem:
+            # Can't stage a safety net. Attempting the install anyway is
+            # what callers got before the net existed; refusing would be
+            # a new failure mode for a direct install.
+            self.logger.warning(
+                "Installing %s without a rollback net: %s", plugin_id, problem)
+            return self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
 
+        self._installed_dirs.pop(plugin_id, None)
+        try:
+            installed = self._install_plugin_impl(plugin_id, branch, **impl_kwargs)
+        except Exception:
             self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
-            return False
+            raise
 
-    def _existing_install(self, plugin_id: str) -> Optional[Path]:
+        if installed:
+            # Where the new copy actually landed: the manifest's id may have
+            # renamed it to a name no registry alias proves.
+            new_path = (self._installed_dirs.pop(plugin_id, None)
+                        or self._existing_install(plugin_id, entry))
+            if new_path is None or not new_path.is_dir():
+                # Deleting the old copy now would lose its local files (OAuth
+                # tokens, secrets) with nowhere to carry them.
+                self.logger.warning(
+                    "Installed %s, but could not find the new copy to carry its "
+                    "local files into; the previous copy is kept at %s",
+                    plugin_id, backup_path)
+                return True
+            self._discard_backup(plugin_id, backup_path, "install", new_path=new_path)
+            return True
+
+        self._restore_backup(plugin_id, plugin_path, backup_path, "Install")
+        return False
+
+    def _existing_install(self, plugin_id: str,
+                          entry: Optional[Dict[str, Any]] = None) -> Optional[Path]:
         """The installed copy of ``plugin_id`` in plugins_dir, by the id or an
         alias the registry proves (`_installed_id_candidates`).
+
+        With ``entry`` -- the registry entry the install will use -- that
+        entry alone proves the other ids (its id, ``aliases``, ``plugin_path``
+        name), whatever the caches would say now.
 
         When nothing matches but a ``ledmatrix-<id>`` folder exists and no
         registry is loaded yet, the registry is fetched first -- the install
@@ -111,6 +178,14 @@ class _InstallMixin:
         protected nor trusted: the download may be renamed onto it.
         """
         dirs = [self.plugins_dir]
+        if entry is not None:
+            for candidate in dict.fromkeys(
+                    i for i in (plugin_id, entry.get('id'), *alternate_ids(entry))
+                    if isinstance(i, str) and i):
+                found = resolve_plugin_dir(candidate, dirs, prefix=False, case_insensitive=False)
+                if found is not None:
+                    return found
+            return None
         found = self._resolve_installed(plugin_id, dirs)
         if (found is None and not getattr(self, 'registry_cache', None)
                 and self._unproven_prefix_folder(plugin_id, dirs) is not None):
@@ -118,6 +193,17 @@ class _InstallMixin:
                 self.fetch_registry()
             except Exception as e:  # noqa: BLE001 - proceed as before without proof
                 self.logger.debug("Registry fetch before installing %s failed: %s", plugin_id, e)
+            found = self._resolve_installed(plugin_id, dirs)
+        if found is None and self.saved_repositories_manager is not None:
+            # A saved registry's plugin may be installed under one of its
+            # aliases. Unproven, that copy is neither set aside nor safe from
+            # the manifest-id rename, which deletes it -- and a refusal after
+            # that leaves no plugin. The install fetches these registries
+            # anyway; fetching first puts their proof in the cache.
+            try:
+                self._find_in_saved_registries(plugin_id)
+            except Exception as e:  # noqa: BLE001 - proceed as before without proof
+                self.logger.debug("Saved-registry lookup before installing %s failed: %s", plugin_id, e)
             found = self._resolve_installed(plugin_id, dirs)
         return found
 
@@ -187,16 +273,20 @@ class _InstallMixin:
                 "install is preserved there — rename it back manually.",
                 plugin_id, backup_path, e)
 
-    def _install_plugin_impl(self, plugin_id: str, branch: Optional[str] = None) -> bool:
+    def _install_plugin_impl(self, plugin_id: str, branch: Optional[str] = None,
+                             plugin_info: Any = _LOOK_UP) -> bool:
         """
         Install a plugin from the official registry. Always installs the latest commit
         from the repository's default branch (or specified branch).
-        
+
         Args:
             plugin_id: Plugin identifier
             branch: Optional branch name to install from. If provided, this branch will be
                    prioritized. If not provided or branch doesn't exist, falls back to
                    default branch logic.
+            plugin_info: The registry entry install_plugin already resolved
+                   (None: it found none). Installed as given, not looked up
+                   again, so it is the entry whose installed copy was set aside.
         """
         branch_info = f" (branch: {branch})" if branch else " (latest branch head)"
         self.logger.info(f"Installing plugin: {plugin_id}{branch_info}")
@@ -205,7 +295,12 @@ class _InstallMixin:
         # record on success even if the manifest renames the directory below.
         requested_id = plugin_id
 
-        plugin_info = self.get_plugin_info(plugin_id, fetch_latest_from_github=True, force_refresh=True)
+        # The official registry first, then the user's saved registries: a
+        # plugin listed only in a saved registry is shown by the store, so its
+        # Install (and the reinstall a non-git update does) must find it too.
+        if plugin_info is _LOOK_UP:
+            plugin_info = self.get_plugin_info(plugin_id, fetch_latest_from_github=True,
+                                               force_refresh=True, include_saved_repos=True)
         if not plugin_info:
             self.logger.error(f"Plugin not found in registry: {plugin_id}")
             return False
@@ -387,11 +482,18 @@ class _InstallMixin:
             if not self._install_dependencies(plugin_path):
                 self.logger.warning(f"Some dependencies may not have installed correctly for {plugin_id}")
 
+            # A saved registry's plugin records where it came from, so it
+            # keeps updating if that repository is later removed from the
+            # saved list. A git checkout needs no record: it updates by pull.
+            if plugin_info.get('_source') == 'custom_repository' and not (plugin_path / '.git').exists():
+                self._write_origin_metadata(plugin_path, repo_url, plugin_subpath, branch_used)
+
             branch_display = branch_used or plugin_info.get('branch') or plugin_info.get('default_branch', 'unknown')
             self.logger.info(f"Successfully installed plugin: {plugin_id} (branch {branch_display})")
             # User deliberately (re)installed this plugin — clear any persistent
             # uninstall record so future core updates keep it.
             self.forget_uninstalled_plugin(requested_id, plugin_id)
+            self._installed_dirs[requested_id] = plugin_path
             return True
 
         except Exception as e:
@@ -400,7 +502,8 @@ class _InstallMixin:
                 self._safe_remove_directory(plugin_path)
             return False
 
-    def install_from_url(self, repo_url: str, plugin_id: str = None, plugin_path: str = None, branch: Optional[str] = None) -> Dict[str, Any]:
+    def install_from_url(self, repo_url: str, plugin_id: str = None, plugin_path: str = None,
+                         branch: Optional[str] = None, branch_only: bool = False) -> Dict[str, Any]:
         """
         Install a plugin directly from a GitHub URL.
         This allows users to install custom/unverified plugins.
@@ -416,9 +519,14 @@ class _InstallMixin:
             branch: Optional branch name to install from. If provided, this branch will be
                    prioritized. If not provided or branch doesn't exist, falls back to
                    default branch logic (main, then master).
-            
+            branch_only: Install from ``branch`` or not at all -- no main /
+                   master fallback. An update from a recorded origin uses it:
+                   it compared versions on that branch, and a fallback could
+                   install another branch's older release.
+
         Returns:
-            Dict with status and plugin_id or error message
+            Dict with status and plugin_id or error message. A failure the
+            compatibility gate decided also carries ``refused: True``.
         """
         branch_info = f" (branch: {branch})" if branch else ""
         self.logger.info(f"Installing plugin from custom URL: {repo_url}{branch_info}" + (f" (subpath: {plugin_path})" if plugin_path else ""))
@@ -431,8 +539,11 @@ class _InstallMixin:
             temp_dir = Path(tempfile.mkdtemp(prefix='ledmatrix_plugin_'))
             
             # Build branch candidates list - prioritize user-specified branch
-            branch_candidates = self._distinct_sequence([branch, 'main', 'master']) if branch else ['main', 'master']
-            
+            if branch and branch_only:
+                branch_candidates = [branch]
+            else:
+                branch_candidates = self._distinct_sequence([branch, 'main', 'master']) if branch else ['main', 'master']
+
             # For monorepo installations, download and extract subdirectory
             if plugin_path:
                 branch_used = None
@@ -448,7 +559,9 @@ class _InstallMixin:
                         'error': f'Failed to download or extract plugin from monorepo subdirectory: {plugin_path}'
                     }
             else:
-                branch_used = self._install_via_git(repo_url, temp_dir, branch_candidates)
+                # Strict: no last-resort clone of the default branch either.
+                strict = {'default_branch': False} if branch_only and branch else {}
+                branch_used = self._install_via_git(repo_url, temp_dir, branch_candidates, **strict)
                 if branch_used is not None:
                     self.logger.info(f"Cloned via git (branch: {branch_used})")
                 else:
@@ -519,7 +632,7 @@ class _InstallMixin:
                 self.logger.error(
                     "Refusing to install %s from %s: %s",
                     plugin_id, repo_url, reason)
-                return {'success': False, 'error': reason}
+                return {'success': False, 'error': reason, 'refused': True}
 
             # Validate version fields consistency (warnings only, not required)
             validation_errors = self._validate_manifest_version_fields(manifest)
@@ -538,7 +651,17 @@ class _InstallMixin:
                 with open(manifest_path, 'w', encoding='utf-8') as f:
                     json.dump(manifest, f, indent=2)
                 self.logger.info(f"Added missing entry_point field to {plugin_id} manifest (defaulted to manager.py)")
-            
+
+            # Not a git checkout (a monorepo subdirectory or an archive
+            # download): nothing else records where this came from, and
+            # without it update_plugin can only look in the official registry,
+            # which does not list a plugin installed from a URL. Written into
+            # the staged tree, so the record moves into place with the files
+            # it describes -- written after the move, it could land on a
+            # concurrent reinstall's copy instead.
+            if not (temp_dir / '.git').exists():
+                self._write_origin_metadata(temp_dir, repo_url, plugin_path, branch_used)
+
             # The directory is named for the caller's plugin_id when one was
             # given (update_plugin passes the installed id), else for the
             # manifest's id -- so it can differ from the manifest id, which
@@ -575,7 +698,7 @@ class _InstallMixin:
 
             # Install dependencies
             self._install_dependencies(final_path)
-            
+
             branch_info = f" (branch: {branch_used})" if branch_used else ""
             self.logger.info(f"Successfully installed plugin from URL: {plugin_id}{branch_info}")
             # User deliberately (re)installed this plugin -- clear any persistent
@@ -613,6 +736,28 @@ class _InstallMixin:
             if temp_dir and temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
+    def _write_origin_metadata(self, plugin_dir: Path, repo_url: str,
+                               plugin_subpath: Optional[str], branch: Optional[str]) -> None:
+        """Record where a non-git install came from, in .plugin_metadata.json.
+
+        ``install_type: "url"`` is what update_plugin looks for to update the
+        plugin from this repository instead of the registries. Best effort: a
+        failed write costs only that, and is logged.
+        """
+        metadata = {
+            'install_type': 'url',
+            'repo_url': repo_url,
+            'plugin_path': plugin_subpath or '',
+            'branch': branch or 'main',
+        }
+        try:
+            with open(Path(plugin_dir) / ORIGIN_METADATA_FILE, 'w', encoding='utf-8') as f:
+                json.dump(metadata, f, indent=2)
+        except OSError as e:
+            self.logger.warning(
+                f"Could not record install source for {Path(plugin_dir).name}; "
+                f"updates will rely on the registries: {e}")
+
     def _detect_class_name(self, manager_file: Path) -> Optional[str]:
         """
         Attempt to auto-detect the plugin class name from the manager file.
@@ -644,12 +789,14 @@ class _InstallMixin:
             self.logger.warning(f"Error detecting class name from {manager_file}: {e}")
             return None
 
-    def _install_via_git(self, repo_url: str, target_path: Path, branches: Optional[List[str]] = None) -> Optional[str]:
+    def _install_via_git(self, repo_url: str, target_path: Path, branches: Optional[List[str]] = None,
+                         default_branch: bool = True) -> Optional[str]:
         """Clone a repository into ``target_path``.
 
         Tries each of ``branches`` (default ``main``, ``master``), then the
         repository's own default branch, so a repository whose only branch
-        is e.g. ``develop`` still installs.
+        is e.g. ``develop`` still installs. ``default_branch=False`` skips
+        that last try, for a caller that must get one of ``branches``.
 
         Returns:
             The branch that was cloned, or None when every clone failed and
@@ -679,6 +826,10 @@ class _InstallMixin:
                 self.logger.debug(f"Git clone failed for branch {try_branch}: {e}")
                 if target_path.exists():
                     self._safe_remove_directory(target_path)
+
+        if not default_branch:
+            self.logger.error(f"Git clone failed for branch(es) {branches_to_try}: {last_error}")
+            return None
 
         # Try default branch (Git's configured default) as last resort
         try:
