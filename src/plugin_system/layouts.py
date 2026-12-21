@@ -50,7 +50,16 @@ _ALIGNS = ('left', 'center', 'right')
 
 
 class LayoutError(ValueError):
-    """A layout file or request that can't be used; the message is safe to show."""
+    """A layout file or request that can't be used.
+
+    ``user_message`` is a sentence written in this module for the person in
+    the editor; it is what the routes return (never ``str()`` of an
+    exception), the convention web_interface/auth.py's AuthError follows.
+    """
+
+    def __init__(self, user_message: str):
+        super().__init__(user_message)
+        self.user_message = user_message
 
 
 # ── Names ────────────────────────────────────────────────────────────────────

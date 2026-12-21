@@ -765,6 +765,10 @@ class ComposerInputError(ValueError):
     paths or library internals, so it is logged and answered generically.
     """
 
+    def __init__(self, user_message: str):
+        super().__init__(user_message)
+        self.user_message = user_message
+
 
 def _plugin_dir(plugin_id: str) -> Optional[Path]:
     """Resolve a plugin directory, refusing anything outside plugins_dir.
@@ -840,7 +844,7 @@ def generate_zip():
     try:
         files = _generate_plugin_files(data)
     except ComposerInputError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 422
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
     except ValueError as exc:
         # Not one of ours: the text may name internal paths or library
         # internals, so log it and answer generically.
@@ -873,7 +877,7 @@ def install_locally():
     try:
         files = _generate_plugin_files(data)
     except ComposerInputError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 422
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
     except ValueError as exc:
         # Not one of ours: the text may name internal paths or library
         # internals, so log it and answer generically.
@@ -1001,7 +1005,7 @@ def preview_code():
     try:
         files = _generate_plugin_files(data)
     except ComposerInputError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 422
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
     except ValueError as exc:
         # Not one of ours: the text may name internal paths or library
         # internals, so log it and answer generically.
@@ -1349,11 +1353,13 @@ def layout_get(plugin_id, source, slug):
     try:
         doc, notes = L.load_layout(source, slug, plugin_id, plugin_dir, _layouts_root(), elements)
     except L.LayoutError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 404
+        return jsonify({'status': 'error', 'message': exc.user_message}), 404
     if request.args.get('download'):
         body = json.dumps(doc, indent=2) + '\n'
+        # The name is rebuilt from the layout's own (validated) fields.
+        name = f"{doc['plugin']}--{L.slugify(doc['name'])}.json"
         return send_file(io.BytesIO(body.encode('utf-8')), mimetype='application/json',
-                         as_attachment=True, download_name=f'{plugin_id}--{slug}.json')
+                         as_attachment=True, download_name=name)
     return jsonify(_ready_to_apply(plugin_id, doc, elements, notes))
 
 
@@ -1377,7 +1383,7 @@ def layout_save(plugin_id):
     except FileExistsError:
         return jsonify({'status': 'exists', 'message': 'A layout with that name already exists.'}), 409
     except L.LayoutError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 400
+        return jsonify({'status': 'error', 'message': exc.user_message}), 400
     except OSError as exc:
         logger.error('layout editor: could not save layout for %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Could not write the layout file'}), 500
@@ -1403,7 +1409,7 @@ def layout_import(plugin_id):
     except FileExistsError:
         return jsonify({'status': 'exists', 'message': 'A layout with that name already exists.'}), 409
     except L.LayoutError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 400
+        return jsonify({'status': 'error', 'message': exc.user_message}), 400
     except OSError as exc:
         logger.error('layout editor: could not import layout for %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Could not write the layout file'}), 500
