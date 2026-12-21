@@ -56,6 +56,31 @@
       <template x-for="s in sizes" :key="s.key"><option :value="s.key" x-text="s.label"></option></template>
     </select>
 
+    <!-- Layout library -->
+    <div class="flex items-center gap-1 ml-2 pl-3 border-l" style="border-color:#2f3542" x-show="pluginId">
+      <span class="le-label">Layout</span>
+      <select class="le-input" style="max-width:11rem" :value="layoutId" @change="applyLayout($event.target.value)" aria-label="Layout">
+        <option value="" x-show="!layoutId" disabled>Custom</option>
+        <template x-for="l in layouts" :key="l.id">
+          <option :value="l.id" :selected="l.id === layoutId"
+                  x-text="l.name + (l.source === 'plugin' ? ' (preset)' : '') + (l.panel && (l.panel[0] !== panel.width || l.panel[1] !== panel.height) ? ' · ' + l.panel[0] + '×' + l.panel[1] : '')"></option>
+        </template>
+      </select>
+      <button class="le-btn" title="Save the current look as a named layout" @click="openSaveAs()" :disabled="busy"><i class="fas fa-bookmark"></i></button>
+      <button class="le-btn" title="Download the current look as a file to share" @click="exportLayout()" :disabled="busy"><i class="fas fa-file-export"></i></button>
+      <button class="le-btn" title="Load a layout file someone shared" @click="$refs.importFile.click()" :disabled="busy"><i class="fas fa-file-import"></i></button>
+      <input type="file" accept=".json,application/json" class="hidden" x-ref="importFile" @change="importLayout($event)">
+      <template x-if="currentLayout && currentLayout.source === 'user'">
+        <button class="le-btn" title="Delete this saved layout" @click="confirmDelete = true" x-show="!confirmDelete"><i class="fas fa-trash"></i></button>
+      </template>
+      <template x-if="confirmDelete">
+        <span class="flex items-center gap-1 text-xs">Delete?
+          <button class="le-btn" style="padding:1px 8px" @click="deleteLayout()">Yes</button>
+          <button class="le-btn" style="padding:1px 8px" @click="confirmDelete = false">No</button>
+        </span>
+      </template>
+    </div>
+
     <div class="flex-1"></div>
     <span class="text-xs" :class="statusClass" x-text="status"></span>
     <a class="le-btn" href="/composer/" title="Build a new plugin from scratch"><i class="fas fa-pencil-alt mr-1"></i>New plugin</a>
@@ -110,6 +135,23 @@
           <span>Click to select · drag to move · arrow keys nudge 1px (Shift: 5px)</span>
         </div>
         <div class="text-xs text-red-400 mt-2" x-show="error" x-text="error"></div>
+        <template x-for="n in layoutNotes" :key="n">
+          <div class="text-xs text-amber-300 mt-2" style="line-height:1.5"><i class="fas fa-info-circle mr-1"></i><span x-text="n"></span></div>
+        </template>
+
+        <!-- Save as -->
+        <div class="le-panel border rounded p-3 mt-4" style="max-width:26rem" x-show="saveAsOpen" @keydown.escape="saveAsOpen = false">
+          <div class="le-label mb-2">Save layout</div>
+          <input class="le-input w-full mb-2" placeholder="Name, e.g. Big score" maxlength="60" x-model="saveAsName" x-ref="saveAsInput" @keydown.enter="saveAs(false)">
+          <input class="le-input w-full mb-2" placeholder="Description (optional)" maxlength="300" x-model="saveAsDescription">
+          <div class="text-xs text-amber-300 mb-2" x-show="saveAsExists">A layout with that name exists. Replace it?</div>
+          <div class="flex gap-2 justify-end">
+            <button class="le-btn" @click="saveAsOpen = false">Cancel</button>
+            <button class="le-btn le-btn-primary" x-show="!saveAsExists" @click="saveAs(false)" :disabled="!saveAsName.trim()">Save</button>
+            <button class="le-btn le-btn-primary" x-show="saveAsExists" @click="saveAs(true)">Replace</button>
+          </div>
+          <div class="text-xs text-gray-500 mt-2" style="line-height:1.4">Saves the current look (including unsaved changes) to your layout list. It's applied to the display only when you press Save at the top.</div>
+        </div>
       </div>
     </main>
 

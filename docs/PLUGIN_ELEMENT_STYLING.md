@@ -149,6 +149,48 @@ frames (`src/plugin_system/layout_preview.py`). For that to work well:
 Rendering runs in a subprocess with a timeout, so a plugin that hangs or
 crashes costs one preview, not the web UI.
 
+### Saved layouts and presets
+
+The editor's **Layout** menu switches between named looks for a plugin:
+
+| Source | Where it lives | Who makes it |
+|---|---|---|
+| **Default** | The plugin's code and schema defaults | The plugin author |
+| **Presets** | `<plugin>/layouts/<name>.json`, shipped with the plugin | The plugin author |
+| **Saved layouts** | `config/layouts/<plugin-id>/<name>.json` (included in backups, restored with the config) | The user |
+
+Choosing one previews it; **Save** puts it on the display by writing its
+values into `config.json` under `<plugin>.customization`, the same keys a
+hand edit writes. Plugins need no code to support layouts.
+
+A layout file is plain JSON:
+
+```json
+{
+  "format": 1,
+  "name": "Big score",
+  "description": "",
+  "plugin": "hockey-scoreboard",
+  "plugin_version": "1.55.5",
+  "panel": [128, 32],
+  "customization": { "score_text": { "font_size": 10 }, "layout": { "score": { "y_offset": -2 } } }
+}
+```
+
+* Only fields the plugin's schema declares for its elements are kept, and
+  only where they differ from the default. Anything else (teams, API keys,
+  unknown keys) is dropped on save and import, so a shared file can only
+  change the look.
+* **Export** downloads the current look as a file; **Import** loads one.
+* A layout made for another panel size is scaled when loaded: x offsets by
+  the width ratio, y offsets by the height ratio, font sizes by the smaller
+  ratio, clamped to the schema's limits. The editor says when it scaled
+  one. Pixel layouts rarely scale perfectly, especially down to 64×32, so
+  check the result before saving.
+* To ship a preset, design it in the editor, export it, and commit the
+  file to `layouts/` in your plugin (the file name, lower-case letters,
+  digits and dashes, is its id).
+
 ## Checklist
 
 1. Declare `x-style-elements` (and `x-style-modes` if you have modes).

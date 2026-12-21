@@ -1263,3 +1263,160 @@ def layout_render(plugin_id):
         return jsonify({'status': 'error',
                         'message': 'The plugin could not be rendered. See the web service log.'}), 502
     return jsonify(result)
+
+
+# ── Saved layouts ─────────────────────────────────────────────────────────────
+#
+# Named customization blocks: the plugin's default, presets a plugin ships in
+# <plugin>/layouts/, and the user's own in config/layouts/<plugin>/. Loading
+# one returns a full customization block for the editor to preview and save
+# through the normal config save; nothing here writes config.json.
+# See src/plugin_system/layouts.py.
+
+def _layouts_root() -> Path:
+    cfg_path = getattr(composer_bp.config_manager, 'config_path', None) if composer_bp.config_manager else None
+    root = Path(composer_bp.project_root or Path(__file__).resolve().parents[2])
+    if cfg_path:
+        p = Path(cfg_path)
+        return (p if p.is_absolute() else root / p).parent / 'layouts'
+    return root / 'config' / 'layouts'
+
+
+def _layout_context(plugin_id):
+    """(plugin_dir, elements) or an error response."""
+    from src.plugin_system import layouts as L
+
+    plugin_dir = _plugin_dir(plugin_id)
+    if plugin_dir is None:
+        return None, (jsonify({'status': 'error', 'message': 'Invalid plugin ID'}), 400)
+    if not (plugin_dir / 'manifest.json').exists():
+        return None, (jsonify({'status': 'error', 'message': 'Plugin not found'}), 404)
+    try:
+        elements = L.elements_for(plugin_dir)
+    except (OSError, ValueError):
+        return None, (jsonify({'status': 'error', 'message': 'Unreadable config schema'}), 500)
+    return (plugin_dir, elements), None
+
+
+def _plugin_version(plugin_dir: Path) -> str:
+    try:
+        return str(json.loads((plugin_dir / 'manifest.json').read_text(encoding='utf-8')).get('version', ''))
+    except (OSError, ValueError):
+        return ''
+
+
+def _ready_to_apply(plugin_id, doc, elements, notes):
+    """The editor's view of a layout, scaled to this panel: the full block,
+    and ``changes``, just the fields that differ from the stored config."""
+    from src.plugin_system import layouts as L
+
+    panel = list(_panel_size())
+    scaled, scale_notes = L.scale(doc['customization'], elements, doc.get('panel'), panel)
+    stored = _saved_plugin_config(plugin_id).get('customization')
+    return {
+        'status': 'success',
+        'layout': {k: doc.get(k) for k in ('name', 'description', 'panel', 'plugin_version', 'created')},
+        'customization': L.materialize(scaled, elements),
+        'changes': L.changes_from(stored, scaled, elements),
+        'panel': panel,
+        'notes': notes + scale_notes,
+    }
+
+
+@composer_bp.route('/api/layout/<plugin_id>/layouts')
+def layout_list(plugin_id):
+    from src.plugin_system import layouts as L
+
+    ctx, err = _layout_context(plugin_id)
+    if err:
+        return err
+    plugin_dir, elements = ctx
+    root, panel = _layouts_root(), list(_panel_size())
+    stored = _saved_plugin_config(plugin_id).get('customization')
+    return jsonify({'status': 'success', 'panel': panel,
+                    'layouts': L.list_layouts(plugin_id, plugin_dir, root, elements),
+                    'active': L.active_layout(stored, plugin_id, plugin_dir, root, elements, panel)})
+
+
+@composer_bp.route('/api/layout/<plugin_id>/layouts/<source>/<slug>')
+def layout_get(plugin_id, source, slug):
+    from src.plugin_system import layouts as L
+
+    ctx, err = _layout_context(plugin_id)
+    if err:
+        return err
+    plugin_dir, elements = ctx
+    try:
+        doc, notes = L.load_layout(source, slug, plugin_id, plugin_dir, _layouts_root(), elements)
+    except L.LayoutError as exc:
+        return jsonify({'status': 'error', 'message': str(exc)}), 404
+    if request.args.get('download'):
+        body = json.dumps(doc, indent=2) + '\n'
+        return send_file(io.BytesIO(body.encode('utf-8')), mimetype='application/json',
+                         as_attachment=True, download_name=f'{plugin_id}--{slug}.json')
+    return jsonify(_ready_to_apply(plugin_id, doc, elements, notes))
+
+
+@composer_bp.route('/api/layout/<plugin_id>/layouts', methods=['POST'])
+def layout_save(plugin_id):
+    """Save (or with export=true just build) a layout from the editor's values."""
+    from src.plugin_system import layouts as L
+
+    ctx, err = _layout_context(plugin_id)
+    if err:
+        return err
+    plugin_dir, elements = ctx
+    data = request.get_json(silent=True) or {}
+    try:
+        customization, _dropped = L.sanitize(data.get('customization'), elements)
+        doc = L.build_document(data.get('name'), plugin_id, _plugin_version(plugin_dir),
+                               list(_panel_size()), customization, data.get('description', ''))
+        if data.get('export'):
+            return jsonify({'status': 'success', 'document': doc})
+        slug = L.save_layout(doc, plugin_id, _layouts_root(), overwrite=bool(data.get('overwrite')))
+    except FileExistsError:
+        return jsonify({'status': 'exists', 'message': 'A layout with that name already exists.'}), 409
+    except L.LayoutError as exc:
+        return jsonify({'status': 'error', 'message': str(exc)}), 400
+    except OSError as exc:
+        logger.error('layout editor: could not save layout for %s: %s', plugin_id, exc)
+        return jsonify({'status': 'error', 'message': 'Could not write the layout file'}), 500
+    return jsonify({'status': 'success', 'id': f'user/{slug}', 'name': doc['name']})
+
+
+@composer_bp.route('/api/layout/<plugin_id>/layouts/import', methods=['POST'])
+def layout_import(plugin_id):
+    """Validate a layout file; with save=true also keep it as a user layout."""
+    from src.plugin_system import layouts as L
+
+    ctx, err = _layout_context(plugin_id)
+    if err:
+        return err
+    plugin_dir, elements = ctx
+    data = request.get_json(silent=True) or {}
+    try:
+        doc, notes = L.parse_document(data.get('document'), plugin_id, elements)
+        result = _ready_to_apply(plugin_id, doc, elements, notes)
+        if data.get('save'):
+            slug = L.save_layout(doc, plugin_id, _layouts_root(), overwrite=bool(data.get('overwrite')))
+            result['id'] = f'user/{slug}'
+    except FileExistsError:
+        return jsonify({'status': 'exists', 'message': 'A layout with that name already exists.'}), 409
+    except L.LayoutError as exc:
+        return jsonify({'status': 'error', 'message': str(exc)}), 400
+    except OSError as exc:
+        logger.error('layout editor: could not import layout for %s: %s', plugin_id, exc)
+        return jsonify({'status': 'error', 'message': 'Could not write the layout file'}), 500
+    return jsonify(result)
+
+
+@composer_bp.route('/api/layout/<plugin_id>/layouts/user/<slug>', methods=['DELETE'])
+def layout_delete(plugin_id, slug):
+    from src.plugin_system import layouts as L
+
+    ctx, err = _layout_context(plugin_id)
+    if err:
+        return err
+    if not L.delete_layout(slug, plugin_id, _layouts_root()):
+        return jsonify({'status': 'error', 'message': 'No such layout.'}), 404
+    return jsonify({'status': 'success'})

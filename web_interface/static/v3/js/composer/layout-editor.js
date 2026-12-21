@@ -97,6 +97,15 @@
       items: [],
       links: {},
       located: {},
+      layouts: [],
+      layoutId: 'default/default',
+      activeLayout: '',
+      layoutNotes: [],
+      saveAsOpen: false,
+      saveAsName: '',
+      saveAsDescription: '',
+      saveAsExists: false,
+      confirmDelete: false,
       selectedId: null,
       hoverId: null,
       scope: 'all',
@@ -115,6 +124,7 @@
 
       get dirty() { return Object.keys(this.changes).length > 0; },
       get selected() { return this.items.find((i) => i.id === this.selectedId) || null; },
+      get currentLayout() { return this.layouts.find((l) => l.id === this.layoutId) || null; },
 
       // ── Setup ────────────────────────────────────────────────────────
       async init() {
@@ -185,7 +195,12 @@
         this.image = null;
         const url = this.pluginId ? '/composer/layout/' + encodeURIComponent(this.pluginId) : '/composer/layout/';
         window.history.replaceState(null, '', url);
-        if (this.pluginId) this.loadScreen(true);
+        this.layoutNotes = [];
+        this.layoutId = '';
+        if (this.pluginId) {
+          this.loadScreen(true);
+          this.loadLayouts();
+        }
       },
 
       // ── Rendering ────────────────────────────────────────────────────
@@ -319,6 +334,7 @@
       },
 
       setStyle(sk, f, value, reprobe) {
+        this.layoutId = '';
         if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) return;
         setPath(this.changes, this._writePath('style', sk, f), value);
         this.changes = { ...this.changes };
@@ -326,6 +342,7 @@
       },
 
       setLayout(lk, f, value, reprobe) {
+        this.layoutId = '';
         if (typeof value !== 'number' || !Number.isFinite(value)) return;
         const before = this.layoutValue(lk, f);
         setPath(this.changes, this._writePath('layout', lk, f), value);
@@ -609,6 +626,162 @@
         if (again) this.select(again.id);
       },
 
+      // ── Layout library ───────────────────────────────────────────────
+      _layoutsUrl(rest) {
+        return '/composer/api/layout/' + encodeURIComponent(this.pluginId) + '/layouts' + (rest || '');
+      },
+
+      async loadLayouts() {
+        try {
+          const res = await fetch(this._layoutsUrl());
+          const data = await res.json();
+          this.layouts = data.layouts || [];
+          this.activeLayout = data.active || '';
+          if (!this.dirty) this.layoutId = this.activeLayout;
+        } catch {
+          this.layouts = [];
+        }
+      },
+
+      /** The layout the display is using now ('' = custom edits). */
+      _matchSaved() { return this.activeLayout; },
+
+      /** Everything the display would use if saved now. */
+      currentCustomization() { return deepMerge(this.saved, this.changes); },
+
+      async applyLayout(id) {
+        if (!id) return;
+        this.confirmDelete = false;
+        const [source, slug] = id.split('/');
+        this.busy = true;
+        try {
+          const res = await fetch(this._layoutsUrl('/' + encodeURIComponent(source) + '/' + encodeURIComponent(slug)));
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || ('HTTP ' + res.status));
+          this._useLayout(data, id);
+        } catch (e) {
+          this.setStatus('Could not load layout: ' + e.message, 'error');
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      _useLayout(data, id) {
+        // The layout's full block replaces any unsaved edits; Discard undoes it.
+        // Only what differs from the display, so the change dots and Save
+        // reflect real changes (re-applying the current layout changes nothing).
+        this.changes = data.changes || {};
+        this.layoutId = id || '';
+        this.layoutNotes = data.notes || [];
+        this.scope = 'all';
+        this.located = {};
+        this.setStatus('Loaded "' + ((data.layout && data.layout.name) || 'layout') + '". Press Save to put it on the display.', 'info');
+        this.loadScreen(true);
+      },
+
+      openSaveAs() {
+        const cur = this.currentLayout;
+        this.saveAsName = cur && cur.source === 'user' ? cur.name : '';
+        this.saveAsDescription = '';
+        this.saveAsExists = false;
+        this.saveAsOpen = true;
+        // x-show reveals the panel after this tick; focus once it is visible.
+        setTimeout(() => this.$refs.saveAsInput && this.$refs.saveAsInput.focus(), 30);
+      },
+
+      async saveAs(overwrite) {
+        const name = this.saveAsName.trim();
+        if (!name) return;
+        this.busy = true;
+        try {
+          const res = await fetch(this._layoutsUrl(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, description: this.saveAsDescription,
+                                   customization: this.currentCustomization(), overwrite: !!overwrite }),
+          });
+          const data = await res.json();
+          if (res.status === 409) { this.saveAsExists = true; return; }
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || ('HTTP ' + res.status));
+          this.saveAsOpen = false;
+          await this.loadLayouts();
+          this.layoutId = data.id;
+          this.setStatus('Saved layout "' + data.name + '"' + (this.dirty ? '. Press Save to put it on the display.' : '.'), 'ok');
+        } catch (e) {
+          this.setStatus('Could not save layout: ' + e.message, 'error');
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      async exportLayout() {
+        const cur = this.currentLayout;
+        const name = (cur && cur.source !== 'default' ? cur.name : '') || (this.pluginId + ' layout');
+        try {
+          const res = await fetch(this._layoutsUrl(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, customization: this.currentCustomization(), export: true }),
+          });
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || ('HTTP ' + res.status));
+          const blob = new Blob([JSON.stringify(data.document, null, 2) + '\n'], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = this.pluginId + '--' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.json';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          this.setStatus('Exported. Anyone with this plugin can import the file.', 'ok');
+        } catch (e) {
+          this.setStatus('Could not export: ' + e.message, 'error');
+        }
+      },
+
+      async importLayout(event) {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = '';
+        if (!file) return;
+        if (file.size > 64 * 1024) { this.setStatus('That file is too large to be a layout.', 'error'); return; }
+        this.busy = true;
+        try {
+          const text = await file.text();
+          const res = await fetch(this._layoutsUrl('/import'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document: text }),
+          });
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || ('HTTP ' + res.status));
+          this._useLayout(data, '');
+          // Offer to keep it in the list under its own name.
+          this.saveAsName = (data.layout && data.layout.name) || '';
+          this.saveAsDescription = (data.layout && data.layout.description) || '';
+          this.saveAsExists = false;
+          this.saveAsOpen = true;
+        } catch (e) {
+          this.setStatus('Could not import: ' + e.message, 'error');
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      async deleteLayout() {
+        const cur = this.currentLayout;
+        this.confirmDelete = false;
+        if (!cur || cur.source !== 'user') return;
+        try {
+          const res = await fetch(this._layoutsUrl('/user/' + encodeURIComponent(cur.slug)), { method: 'DELETE' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          this.layoutId = '';
+          await this.loadLayouts();
+          this.setStatus('Deleted layout "' + cur.name + '". The display keeps its current look.', 'info');
+        } catch (e) {
+          this.setStatus('Could not delete: ' + e.message, 'error');
+        }
+      },
+
       // ── Save ─────────────────────────────────────────────────────────
       async save() {
         if (!this.dirty) return;
@@ -627,7 +800,9 @@
           }
           this.saved = deepMerge(this.saved, this.changes);
           this.changes = {};
+          this.layoutNotes = [];
           this.setStatus('Saved. The display picks it up on its next refresh.', 'ok');
+          this.loadLayouts();
         } catch (e) {
           this.setStatus('Save failed: ' + e.message, 'error');
         } finally {
@@ -638,6 +813,8 @@
       discard() {
         if (!this.dirty) return;
         this.changes = {};
+        this.layoutNotes = [];
+        this.layoutId = this._matchSaved();
         this.setStatus('Changes discarded', 'info');
         this.loadScreen(true);
       },

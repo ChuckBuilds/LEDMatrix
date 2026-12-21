@@ -115,6 +115,7 @@ export function loadPreview(ctx) {
         item('WiFi config', d.has_wifi ? 'yes' : 'no');
         item('User fonts', fonts.length, fonts.length ? '(' + list(fonts) + ')' : '');
         item('Plugin image uploads', d.plugin_uploads || 0, 'file(s)');
+        item('Saved layouts', d.layouts || 0, 'layout(s)');
         item('Installed plugins', (d.plugins || []).length);
         box.replaceChildren(ul);
     }).catch(function(err) {

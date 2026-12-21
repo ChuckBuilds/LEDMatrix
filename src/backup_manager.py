@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import socket
@@ -88,6 +89,10 @@ _WIFI_REL = Path("config/wifi_config.json")
 _YTM_REL = Path("config/ytm_auth.json")
 _FONTS_REL = Path("assets/fonts")
 _PLUGIN_UPLOADS_REL = Path("assets/plugins")
+# Saved Layout Editor layouts: config/layouts/<plugin-id>/<slug>.json. They
+# restore with the "config" option (they are settings, not uploads).
+_LAYOUTS_REL = Path("config/layouts")
+_LAYOUT_MEMBER_RE = re.compile(r"\Aconfig/layouts/[a-z0-9][a-z0-9._-]{0,99}/[a-z0-9][a-z0-9-]{0,59}\.json\Z")
 
 #: The sections that are one file each: (section name, path, the
 #: RestoreOptions flag that restores it). create, preview, validate and
@@ -272,6 +277,15 @@ def iter_user_fonts(project_root: Path) -> List[Path]:
     return user_fonts
 
 
+def iter_saved_layouts(project_root: Path) -> List[Path]:
+    """Every saved layout file under ``config/layouts/<plugin>/``."""
+    root = project_root / _LAYOUTS_REL
+    if not root.is_dir():
+        return []
+    return [p for p in sorted(root.glob("*/*.json"))
+            if p.is_file() and _LAYOUT_MEMBER_RE.match(p.relative_to(project_root).as_posix())]
+
+
 def iter_plugin_uploads(project_root: Path) -> List[Path]:
     """Return every file under ``assets/plugins/*/uploads/`` (recursive)."""
     plugin_root = project_root / _PLUGIN_UPLOADS_REL
@@ -346,6 +360,13 @@ def create_backup(
                     zf.write(upload, arcname)
                 contents.append("plugin_uploads")
 
+            # Saved layouts.
+            layouts = iter_saved_layouts(project_root)
+            if layouts:
+                for layout in layouts:
+                    zf.write(layout, layout.relative_to(project_root).as_posix())
+                contents.append("layouts")
+
             # Installed plugins manifest.
             plugins = list_installed_plugins(project_root)
             if plugins:
@@ -394,6 +415,7 @@ def preview_backup_contents(project_root: Path) -> Dict[str, Any]:
     preview.update({
         "user_fonts": [p.name for p in iter_user_fonts(project_root)],
         "plugin_uploads": len(iter_plugin_uploads(project_root)),
+        "layouts": len(iter_saved_layouts(project_root)),
         "plugins": list_installed_plugins(project_root),
     })
     return preview
@@ -478,6 +500,8 @@ def validate_backup(zip_path: Path) -> Tuple[bool, str, Dict[str, Any]]:
                 for n in names
             ):
                 detected.append("plugin_uploads")
+            if any(_LAYOUT_MEMBER_RE.match(n) for n in names):
+                detected.append("layouts")
 
             # Whatever the archive's manifest holds; checked below.
             plugins: Any = []
@@ -677,6 +701,29 @@ def restore_backup(
                 result.restored.append(f"plugin_uploads ({count})")
         elif tmp_uploads.exists():
             result.skipped.append("plugin_uploads")
+
+        # Saved layouts: only <plugin>/<slug>.json files, alongside config.
+        tmp_layouts = tmp_dir / _LAYOUTS_REL
+        if tmp_layouts.is_dir():
+            if options.restore_config:
+                count = 0
+                for src in sorted(tmp_layouts.rglob("*")):
+                    if not src.is_file():
+                        continue
+                    rel = src.relative_to(tmp_dir)
+                    if not _LAYOUT_MEMBER_RE.match(rel.as_posix()):
+                        result.errors.append(f"Rejected unexpected layout path: {rel}")
+                        continue
+                    try:
+                        _copy_file(src, project_root / rel)
+                        count += 1
+                    except OSError as e:
+                        logger.error("[Backup] Failed to restore %s: %s", rel, e, exc_info=True)
+                        result.errors.append(f"Failed to restore {rel}")
+                if count:
+                    result.restored.append(f"layouts ({count})")
+            else:
+                result.skipped.append("layouts")
 
         # Plugins list (for caller to reinstall).
         if options.reinstall_plugins and (tmp_dir / PLUGINS_MANIFEST_NAME).exists():
