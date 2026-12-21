@@ -223,9 +223,9 @@ def test_layout_routes_round_trip(client, tmp_path):
     assert data["customization"]["big"]["text_color"] == [255, 255, 255]
     assert data["notes"] == []
 
-    r = client.get(base + "/user/shifted?download=1")
-    assert r.headers["Content-Disposition"].startswith("attachment")
-    shared = json.loads(r.data)
+    # Export builds the shareable file (the browser downloads it).
+    shared = client.post(base, json={"name": "Shifted", "export": True, "customization":
+                                     data["customization"]}).get_json()["document"]
 
     # Someone on a 64x32 panel exported this; it scales to ours.
     shared.update(name="From a friend", panel=[64, 32])

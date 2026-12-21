@@ -1354,12 +1354,6 @@ def layout_get(plugin_id, source, slug):
         doc, notes = L.load_layout(source, slug, plugin_id, plugin_dir, _layouts_root(), elements)
     except L.LayoutError as exc:
         return jsonify({'status': 'error', 'message': exc.user_message}), 404
-    if request.args.get('download'):
-        body = json.dumps(doc, indent=2) + '\n'
-        # The name is rebuilt from the layout's own (validated) fields.
-        name = f"{doc['plugin']}--{L.slugify(doc['name'])}.json"
-        return send_file(io.BytesIO(body.encode('utf-8')), mimetype='application/json',
-                         as_attachment=True, download_name=name)
     return jsonify(_ready_to_apply(plugin_id, doc, elements, notes))
 
 
