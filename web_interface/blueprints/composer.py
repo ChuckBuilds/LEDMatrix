@@ -1192,6 +1192,18 @@ def layout_plugins():
                     'panel': {'width': width, 'height': height}})
 
 
+def _locate_targets(value):
+    """``[[kind, key], ...]`` (validated) or None. Keys are schema names."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for item in value[:40]:
+        if (isinstance(item, list) and len(item) == 2 and item[0] in ('style', 'layout')
+                and isinstance(item[1], str) and _PYTHON_IDENT_RE.match(item[1])):
+            out.append([item[0], item[1]])
+    return out or None
+
+
 @composer_bp.route('/api/layout/<plugin_id>/render', methods=['POST'])
 def layout_render(plugin_id):
     """Render one screen of an installed plugin with unsaved customization."""
@@ -1221,6 +1233,7 @@ def layout_render(plugin_id):
         'customization': customization,
         'user_config': _saved_plugin_config(plugin_id),
         'probe': bool(data.get('probe')),
+        'locate': _locate_targets(data.get('locate')),
         'fixtures': data.get('fixtures', True) is not False,
     }
     root = Path(composer_bp.project_root or Path(__file__).resolve().parents[2])

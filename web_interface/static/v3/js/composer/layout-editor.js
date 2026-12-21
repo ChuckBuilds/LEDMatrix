@@ -96,6 +96,7 @@
       changes: {},
       items: [],
       links: {},
+      located: {},
       selectedId: null,
       hoverId: null,
       scope: 'all',
@@ -176,6 +177,7 @@
         if (this.dirty && !window.confirm('Discard unsaved changes to this plugin?')) return;
         this.changes = {};
         this.items = [];
+        this.located = {};
         this.selectedId = null;
         this.mode = '';
         this.modes = [];
@@ -569,6 +571,42 @@
       select(id) {
         this.selectedId = id;
         this.draw();
+        const it = this.selected;
+        if (it && !it.box) this.locate(it);
+      },
+
+      /** Where an element the probe could not see on this screen does show
+       *  up, so the panel can say "on these screens" or "not used". */
+      async locate(it) {
+        if (this.located[it.id]) return;
+        this.located = { ...this.located, [it.id]: { loading: true } };
+        const targets = [];
+        if (it.layoutKey) targets.push(['layout', it.layoutKey]);
+        if (it.styleKey) targets.push(['style', it.styleKey]);
+        const size = this.sizes.find((s) => s.key === this.sizeKey) || { w: this.width, h: this.height };
+        try {
+          const res = await fetch('/composer/api/layout/' + encodeURIComponent(this.pluginId) + '/render', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ width: size.w, height: size.h, customization: this.changes, locate: targets }),
+          });
+          const data = await res.json();
+          if (!res.ok || data.status !== 'success') throw new Error(data.message || ('HTTP ' + res.status));
+          const modes = new Set();
+          for (const [kind, key] of targets) {
+            for (const m of getPath(data.found, [kind, key]) || []) modes.add(m);
+          }
+          this.located = { ...this.located, [it.id]: { modes: [...modes] } };
+        } catch (e) {
+          this.located = { ...this.located, [it.id]: { error: e.message } };
+        }
+      },
+
+      async showOn(mode, it) {
+        this.mode = mode;
+        await this.loadScreen(true);
+        const again = this.items.find((x) => x.id === it.id);
+        if (again) this.select(again.id);
       },
 
       // ── Save ─────────────────────────────────────────────────────────

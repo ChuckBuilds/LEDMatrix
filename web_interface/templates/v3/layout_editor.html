@@ -78,7 +78,7 @@
 
       <div class="le-label mt-3 mb-1" x-show="items.some(i => !i.box)">Not on this screen</div>
       <template x-for="it in items.filter(i => !i.box)" :key="it.id">
-        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" title="Not drawn on this screen with the sample data, or the plugin ignores this setting. You can still edit it.">
+        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" title="Not found on this screen. Select it to see which screens it is on.">
           <span x-text="it.label"></span>
           <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)"></i>
         </div>
@@ -125,6 +125,33 @@
             <span class="font-semibold text-sm" x-text="selected.label"></span>
             <button class="le-btn" style="padding:1px 8px" @click="resetItem(selected)" title="Back to the plugin's defaults"><i class="fas fa-eraser mr-1"></i>Default</button>
           </div>
+
+          <template x-if="!selected.box && located[selected.id]">
+            <div class="text-xs mb-3 p-2 rounded" style="background:#1f2430;line-height:1.5">
+              <template x-if="located[selected.id].loading">
+                <span class="text-gray-400"><i class="fas fa-spinner fa-spin mr-1"></i>Looking for this on the other screens…</span>
+              </template>
+              <template x-if="located[selected.id].modes && located[selected.id].modes.length">
+                <div>
+                  <div class="text-gray-300 mb-1">Not drawn on this screen. It shows on:</div>
+                  <div class="flex flex-wrap gap-1">
+                    <template x-for="m in located[selected.id].modes" :key="m">
+                      <button class="le-btn" style="padding:1px 8px" @click="showOn(m, selected)" x-text="m"></button>
+                    </template>
+                  </div>
+                </div>
+              </template>
+              <template x-if="located[selected.id].modes && !located[selected.id].modes.length">
+                <div class="text-amber-300">
+                  <i class="fas fa-exclamation-triangle mr-1"></i>Changing this setting doesn't change any screen of this plugin
+                  (with its sample data), so the plugin probably doesn't use it. Values set here may have no effect.
+                </div>
+              </template>
+              <template x-if="located[selected.id].error">
+                <span class="text-gray-400">Couldn't check the other screens.</span>
+              </template>
+            </div>
+          </template>
 
           <template x-if="styleModes.length && styleMode">
             <div class="mb-3">

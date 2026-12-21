@@ -310,6 +310,49 @@ def _freeze(freeze_time: Optional[str]):
     return ft(freeze_time)
 
 
+def _locate(r: '_Renderer', elements: Dict[str, Any],
+            request: Dict[str, Any]) -> Dict[str, Any]:
+    """Which screens each element shows up on.
+
+    ``locate`` is ``"all"`` or a list of ``[kind, key]``. An element found on
+    no screen is one the plugin ignores (or never draws with the sample
+    data): the editor says so instead of "not on this screen", and
+    scripts/check_layout_settings.py reports it across every plugin.
+    """
+    wanted = request['locate']
+    if wanted != 'all':
+        wanted = {(str(k), str(e)) for k, e in wanted if k in ('style', 'layout')}
+    found: Dict[str, Dict[str, List[str]]] = {
+        kind: {key: [] for key in elements[kind]
+               if wanted == 'all' or (kind, key) in wanted}
+        for kind in ('style', 'layout')}
+    overlay = {'customization': request.get('customization') or {}}
+    errors: Dict[str, str] = {}
+    with _freeze(r.freeze_time):
+        modes = r.modes()
+        for mode in modes:
+            try:
+                base = r.render(mode, overlay)
+            except Exception as e:  # noqa: BLE001 - reported per mode
+                errors[mode] = f'{type(e).__name__}: {e}'
+                continue
+            color = _pick_probe_color(base)
+            style_mode = style_mode_for(mode, elements['modes'])
+            for kind, key, sets in build_probes(elements, r.width, r.height, style_mode, color):
+                if key not in found[kind]:
+                    continue
+                probe_overlay = copy.deepcopy(overlay)
+                for path, value in sets:
+                    _set_path(probe_overlay, path, value)
+                try:
+                    if diff_bbox(base, r.render(mode, probe_overlay)):
+                        found[kind][key].append(mode)
+                except Exception:  # noqa: BLE001 - one bad probe is not fatal
+                    logger.debug('locate probe %s/%s on %s failed', kind, key, mode)
+    return {'status': 'success', 'plugin_id': r.plugin_id, 'modes': modes,
+            'found': found, 'errors': errors, 'has_fixtures': r.has_fixtures}
+
+
 def run(request: Dict[str, Any]) -> Dict[str, Any]:
     """Handle one editor request. See the module docstring for the protocol.
 
@@ -331,6 +374,8 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
 
     r = _Renderer(plugin_id, plugin_dir, width, height,
                   request.get('user_config') or {}, request.get('fixtures', True))
+    if request.get('locate'):
+        return _locate(r, elements, request)
     with _freeze(r.freeze_time):
         modes = r.modes()
         mode = request.get('mode') or (modes[0] if modes else plugin_id)

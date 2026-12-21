@@ -227,3 +227,42 @@ def test_render_runs_in_a_subprocess(client):
     data = r.get_json()
     assert r.status_code == 200, data
     assert data["boxes"]["layout"]["big"] == [10, 4, 20, 10]
+
+
+# ── locate: which screens an element is on, and declared-but-unused settings ─
+
+def test_locate_reports_the_screens_an_element_is_on(plugin_dir):
+    out = lp.run({"plugin_id": "probe-plugin", "plugin_dir": str(plugin_dir),
+                  "width": 64, "height": 32, "locate": "all"})
+    assert out["status"] == "success"
+    assert out["found"]["layout"]["big"] == ["probe_live"]
+    assert out["found"]["style"]["small"] == ["probe_live"]
+
+
+def test_locate_reports_a_setting_the_plugin_ignores(plugin_dir):
+    schema = json.loads((plugin_dir / "config_schema.json").read_text())
+    schema["properties"]["customization"]["x-style-elements"]["ghost"] = {
+        "title": "Ghost", "color": {"default": [255, 0, 0]}, "offsets": True}
+    (plugin_dir / "config_schema.json").write_text(json.dumps(schema))
+    out = lp.run({"plugin_id": "probe-plugin", "plugin_dir": str(plugin_dir),
+                  "width": 64, "height": 32, "locate": [["layout", "ghost"], ["style", "ghost"]]})
+    assert out["found"] == {"style": {"ghost": []}, "layout": {"ghost": []}}
+
+
+def test_route_validates_locate_targets(client):
+    from web_interface.blueprints import composer as C
+    assert C._locate_targets([["layout", "big"], ["bad", "x"], ["style", "a.b"], "junk"]) == [["layout", "big"]]
+    assert C._locate_targets("all") is None
+    r = client.post("/composer/api/layout/probe-plugin/render",
+                    json={"locate": [["layout", "big"]], "width": 64, "height": 32})
+    assert r.status_code == 200
+    assert r.get_json()["found"]["layout"]["big"] == ["probe_live"]
+
+
+def test_check_layout_settings_script(plugin_dir, capsys):
+    import importlib.util
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("cls", root / "scripts/check_layout_settings.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.check_plugin(plugin_dir, 64, 32, 120)["unused"] == []
