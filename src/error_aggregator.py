@@ -6,20 +6,37 @@ for the LEDMatrix system. Enables automatic bug detection by tracking
 error frequency, patterns, and context.
 
 This is a local-only implementation with no external dependencies.
-Errors are stored in memory with optional JSON export.
+Errors are stored in memory; ErrorSnapshotPublisher shares a summary with the
+web process through the cache.
 """
 
+import math
 import threading
+import time
 import traceback
 import json
+import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Dict, List, Optional, Any, Callable
 import logging
 
 from src.exceptions import LEDMatrixError
+from src.redaction import redact_credentials
+
+
+def _format_trace(error: BaseException) -> str:
+    """The traceback carried by ``error`` itself.
+
+    Callers often record an exception after its ``except`` block has ended,
+    or from another thread than the one that raised it (plugin_executor runs
+    plugins on worker threads), where ``traceback.format_exc()`` has nothing
+    to report. The exception object keeps its own ``__traceback__``, so the
+    trace is built from that. An exception that was created but never raised
+    has no traceback, and the result is just its type and message.
+    """
+    return "".join(traceback.format_exception(type(error), error, error.__traceback__))
 
 
 @dataclass
@@ -64,7 +81,7 @@ class ErrorPattern:
             "count": self.count,
             "first_seen": self.first_seen.isoformat(),
             "last_seen": self.last_seen.isoformat(),
-            "affected_plugins": list(set(self.affected_plugins)),
+            "affected_plugins": list(dict.fromkeys(self.affected_plugins)),
             "sample_messages": self.sample_messages[:3],  # Keep only 3 samples
             "severity": self.severity
         }
@@ -88,7 +105,6 @@ class ErrorAggregator:
         max_records: int = 1000,
         pattern_threshold: int = 5,
         pattern_window_minutes: int = 60,
-        export_path: Optional[Path] = None
     ):
         """
         Initialize the error aggregator.
@@ -97,23 +113,24 @@ class ErrorAggregator:
             max_records: Maximum number of error records to keep in memory
             pattern_threshold: Number of occurrences to detect a pattern
             pattern_window_minutes: Time window for pattern detection
-            export_path: Optional path for JSON export (auto-export on pattern detection)
         """
         self.logger = logging.getLogger(__name__)
         self.max_records = max_records
         self.pattern_threshold = pattern_threshold
         self.pattern_window = timedelta(minutes=pattern_window_minutes)
-        self.export_path = export_path
 
         self._records: List[ErrorRecord] = []
         self._error_counts: Dict[str, int] = defaultdict(int)
         self._plugin_error_counts: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
         self._patterns: Dict[str, ErrorPattern] = {}
-        self._pattern_callbacks: List[Callable[[ErrorPattern], None]] = []
-        self._lock = threading.RLock()  # RLock allows nested acquisition for export_to_file
+        self._lock = threading.RLock()  # RLock: build_snapshot re-enters
 
         # Track session start for relative timing
         self._session_start = datetime.now()
+
+        # Bumped on every change, so a publisher can tell "nothing new since
+        # the last snapshot" without comparing snapshots.
+        self._version = 0
 
     def record_error(
         self,
@@ -137,8 +154,8 @@ class ErrorAggregator:
         with self._lock:
             error_type = type(error).__name__
 
-            # Extract additional context from LEDMatrixError subclasses
-            error_context = context or {}
+            # A copy, so the caller's dict is not changed behind its back.
+            error_context = dict(context) if context else {}
             if isinstance(error, LEDMatrixError) and error.context:
                 error_context.update(error.context)
 
@@ -149,7 +166,7 @@ class ErrorAggregator:
                 context=error_context,
                 plugin_id=plugin_id,
                 operation=operation,
-                stack_trace=traceback.format_exc()
+                stack_trace=_format_trace(error)
             )
 
             # Add record (with size limit)
@@ -161,6 +178,7 @@ class ErrorAggregator:
             self._error_counts[error_type] += 1
             if plugin_id:
                 self._plugin_error_counts[plugin_id][error_type] += 1
+            self._version += 1
 
             # Check for patterns
             self._detect_pattern(record)
@@ -195,7 +213,9 @@ class ErrorAggregator:
                 severity = "warning"
 
             # Collect affected plugins
-            affected_plugins = [r.plugin_id for r in recent_same_type if r.plugin_id]
+            # Unique, in first-seen order. Each repeat re-scans the whole
+            # window, so merging duplicates in below grew without bound.
+            affected_plugins = list(dict.fromkeys(r.plugin_id for r in recent_same_type if r.plugin_id))
 
             # Collect sample messages
             sample_messages = list(set(r.message for r in recent_same_type[:5]))
@@ -217,32 +237,13 @@ class ErrorAggregator:
                     f"{count} times in last {self.pattern_window}. "
                     f"Affected plugins: {set(affected_plugins) or 'unknown'}"
                 )
-
-                # Notify callbacks
-                for callback in self._pattern_callbacks:
-                    try:
-                        callback(pattern)
-                    except Exception as e:
-                        self.logger.error(f"Pattern callback failed: {e}")
-
-                # Auto-export if path configured
-                if self.export_path:
-                    self._auto_export()
             else:
                 # Update existing pattern
                 self._patterns[pattern_key].count = count
                 self._patterns[pattern_key].last_seen = record.timestamp
                 self._patterns[pattern_key].severity = severity
-                self._patterns[pattern_key].affected_plugins.extend(affected_plugins)
-
-    def on_pattern_detected(self, callback: Callable[[ErrorPattern], None]) -> None:
-        """
-        Register a callback to be called when a new error pattern is detected.
-
-        Args:
-            callback: Function that takes an ErrorPattern as argument
-        """
-        self._pattern_callbacks.append(callback)
+                known = self._patterns[pattern_key].affected_plugins
+                known.extend(p for p in affected_plugins if p not in known)
 
     def get_error_summary(self) -> Dict[str, Any]:
         """
@@ -307,53 +308,76 @@ class ErrorAggregator:
                 "last_error": recent_plugin_errors[-1].to_dict() if recent_plugin_errors else None
             }
 
-    def clear_old_records(self, max_age_hours: int = 24) -> int:
-        """
-        Clear records older than specified age.
+    @property
+    def version(self) -> int:
+        """Changes whenever the recorded errors do (see ErrorSnapshotPublisher)."""
+        return self._version
 
-        Args:
-            max_age_hours: Maximum age in hours
+    def clear_before(self, cutoff: datetime) -> int:
+        """Forget every error recorded at or before ``cutoff``.
+
+        This also resets what the summary reports:
+        the per-type and per-plugin counts are rebuilt from the records that
+        remain, and detected patterns that began before the cutoff are dropped
+        (one that is still happening is detected again on its next
+        occurrence). Errors recorded after the
+        cutoff are kept, so a clear that is applied a few seconds after it was
+        requested does not swallow what happened in between.
 
         Returns:
-            Number of records cleared
+            Number of records removed
         """
         with self._lock:
-            cutoff = datetime.now() - timedelta(hours=max_age_hours)
-            original_count = len(self._records)
-            self._records = [r for r in self._records if r.timestamp > cutoff]
-            cleared = original_count - len(self._records)
-
-            if cleared > 0:
-                self.logger.info(f"Cleared {cleared} old error records")
-
+            kept = [r for r in self._records if r.timestamp > cutoff]
+            cleared = len(self._records) - len(kept)
+            self._records = kept
+            self._error_counts = defaultdict(int)
+            self._plugin_error_counts = defaultdict(lambda: defaultdict(int))
+            for r in kept:
+                self._error_counts[r.error_type] += 1
+                if r.plugin_id:
+                    self._plugin_error_counts[r.plugin_id][r.error_type] += 1
+            # A pattern that began after the cutoff is made only of kept
+            # errors; any other would carry cleared ones in its count.
+            self._patterns = {k: p for k, p in self._patterns.items() if p.first_seen > cutoff}
+            self._version += 1
             return cleared
 
-    def export_to_file(self, filepath: Path) -> None:
-        """
-        Export error data to JSON file.
+    def build_snapshot(self) -> Dict[str, Any]:
+        """A bounded, JSON-safe copy of the summary for another process.
 
-        Args:
-            filepath: Path to export file
+        The shape of get_error_summary() plus ``generated_at`` and
+        ``plugin_health`` (get_plugin_health() for every plugin with errors).
+        Messages, stack traces and context are clipped so that one plugin
+        raising a huge exception cannot make the snapshot large.
         """
         with self._lock:
-            data = {
-                "exported_at": datetime.now().isoformat(),
-                "summary": self.get_error_summary(),
-                "all_records": [r.to_dict() for r in self._records]
-            }
-            filepath.parent.mkdir(parents=True, exist_ok=True)
-            filepath.write_text(json.dumps(data, indent=2))
-            self.logger.info(f"Exported error data to {filepath}")
-
-    def _auto_export(self) -> None:
-        """Auto-export on pattern detection (if export_path configured)."""
-        if self.export_path:
-            try:
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                filepath = self.export_path / f"errors_{timestamp}.json"
-                self.export_to_file(filepath)
-            except Exception as e:
-                self.logger.error(f"Auto-export failed: {e}")
+            summary = self.get_error_summary()
+            summary["generated_at"] = datetime.now().isoformat()
+            summary["recent_errors"] = [
+                _compact_record(r) for r in summary["recent_errors"][-_SNAPSHOT_RECENT_ERRORS:]
+            ]
+            patterns = {}
+            for key, pattern in list(summary["active_patterns"].items())[:_SNAPSHOT_MAX_PATTERNS]:
+                pattern = dict(pattern)
+                pattern["affected_plugins"] = [
+                    _clip(p, _SNAPSHOT_ID_CHARS) for p in pattern.get("affected_plugins", [])
+                ][:_SNAPSHOT_MAX_AFFECTED_PLUGINS]
+                pattern["sample_messages"] = [
+                    _redacted_clip(m, _SNAPSHOT_SAMPLE_CHARS) for m in pattern.get("sample_messages", [])
+                ][:3]
+                patterns[key] = pattern
+            summary["active_patterns"] = patterns
+            health = {}
+            for plugin_id in summary["plugin_error_counts"]:
+                entry = self.get_plugin_health(plugin_id)
+                if entry["last_error"] is not None:
+                    entry["last_error"] = _compact_record(entry["last_error"])
+                health[plugin_id] = entry
+            summary["plugin_health"] = health
+        # Round-trip so a context value the cache's encoder cannot handle is
+        # turned into a string here rather than failing the write.
+        return json.loads(json.dumps(summary, default=str))
 
 
 # Global singleton instance
@@ -365,7 +389,6 @@ def get_error_aggregator(
     max_records: int = 1000,
     pattern_threshold: int = 5,
     pattern_window_minutes: int = 60,
-    export_path: Optional[Path] = None
 ) -> ErrorAggregator:
     """
     Get or create the global error aggregator instance.
@@ -374,7 +397,6 @@ def get_error_aggregator(
         max_records: Maximum records to keep (only used on first call)
         pattern_threshold: Pattern detection threshold (only used on first call)
         pattern_window_minutes: Pattern detection window (only used on first call)
-        export_path: Export path for auto-export (only used on first call)
 
     Returns:
         The global ErrorAggregator instance
@@ -387,7 +409,6 @@ def get_error_aggregator(
                 max_records=max_records,
                 pattern_threshold=pattern_threshold,
                 pattern_window_minutes=pattern_window_minutes,
-                export_path=export_path
             )
         return _error_aggregator
 
@@ -416,3 +437,364 @@ def record_error(
         plugin_id=plugin_id,
         operation=operation
     )
+
+
+# ---------------------------------------------------------------------------
+# Sharing the display service's errors with the web interface
+# ---------------------------------------------------------------------------
+#
+# The two services are separate processes, so each has its own aggregator,
+# and only the display service's ever records anything (plugin_executor runs
+# the plugins there). The web interface therefore reads a snapshot the display
+# service publishes to the shared cache directory -- the same channel, and the
+# same file permissions, as display_current_state and plugin_metrics_snapshot: files
+# are 0660 and carry the cache directory's group, so root writes and the web
+# user reads.
+#
+#   ERROR_SNAPSHOT_KEY       written by the display service only
+#
+# A clear goes over the control socket (``errors.clear``): the display applies
+# it (clear_before) and republishes the snapshot before it answers. When the
+# socket cannot carry it, the clear fails and the route says so: the
+# ``plugin_error_clear_request`` file mailbox it used to fall back to is gone.
+# A stopped display's errors go anyway: its next run publishes an empty
+# snapshot over the old one. The web interface never writes the snapshot
+# itself: two writers would race, and a snapshot owned by the web user is one
+# more file root's write has to replace.
+
+ERROR_SNAPSHOT_KEY = "plugin_error_snapshot"
+
+#: Shortest gap between two snapshot writes, in seconds. A plugin failing in
+#: a tight loop changes the aggregator many times a second; the snapshot is
+#: rewritten at most this often, and only when something changed.
+SNAPSHOT_MIN_INTERVAL = 10.0
+
+#: How often the display service checks for changes. A check is an
+#: in-memory comparison.
+SNAPSHOT_TICK_INTERVAL = 5.0
+
+_SNAPSHOT_RECENT_ERRORS = 20
+_SNAPSHOT_MAX_PATTERNS = 50
+_SNAPSHOT_MAX_AFFECTED_PLUGINS = 50
+_SNAPSHOT_MESSAGE_CHARS = 300
+_SNAPSHOT_SAMPLE_CHARS = 200
+_SNAPSHOT_TRACE_CHARS = 1200
+_SNAPSHOT_ID_CHARS = 100
+_SNAPSHOT_CONTEXT_KEYS = 20
+_SNAPSHOT_CONTEXT_VALUE_CHARS = 200
+
+#: Fields of get_error_summary(), which is what /errors/summary has always
+#: returned. The snapshot's extra bookkeeping stays out of that response.
+_SUMMARY_FIELDS = (
+    "session_start", "total_errors", "error_rate_per_hour",
+    "error_counts_by_type", "plugin_error_counts", "active_patterns",
+    "recent_errors",
+)
+
+_snapshot_logger = logging.getLogger(__name__ + ".snapshot")
+
+
+def _clip(value: Any, limit: int) -> str:
+    text = value if isinstance(value, str) else str(value)
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def _redacted_clip(value: Any, limit: int) -> str:
+    """Redact, then clip. Clipping first could cut a ``token=`` marker off
+    while keeping the secret after it, and the web side's redaction would then
+    have nothing to match."""
+    return _clip(redact_credentials(value if isinstance(value, str) else str(value)), limit)
+
+
+def _compact_record(record: Dict[str, Any]) -> Dict[str, Any]:
+    """An ErrorRecord dict with every free-text field redacted and bounded."""
+    compact = dict(record)
+    compact["message"] = _redacted_clip(record.get("message") or "", _SNAPSHOT_MESSAGE_CHARS)
+    if record.get("plugin_id") is not None:
+        compact["plugin_id"] = _clip(record["plugin_id"], _SNAPSHOT_ID_CHARS)
+    trace = record.get("stack_trace")
+    if isinstance(trace, str):
+        trace = redact_credentials(trace)
+        if len(trace) > _SNAPSHOT_TRACE_CHARS:
+            # The end of a traceback is the part that says what went wrong.
+            trace = "..." + trace[-(_SNAPSHOT_TRACE_CHARS - 3):]
+        compact["stack_trace"] = trace
+    context = record.get("context")
+    if isinstance(context, dict):
+        compact["context"] = {
+            _clip(k, _SNAPSHOT_ID_CHARS): (
+                v if v is None or isinstance(v, (bool, int, float))
+                else _redacted_clip(v, _SNAPSHOT_CONTEXT_VALUE_CHARS)
+            )
+            for k, v in list(context.items())[:_SNAPSHOT_CONTEXT_KEYS]
+        }
+    else:
+        compact["context"] = {}
+    return compact
+
+
+class ErrorSnapshotPublisher:
+    """Publishes the display service's aggregator to the shared cache.
+
+    Runs in the display service only. tick() is the whole job; start() just
+    calls it from a daemon thread every SNAPSHOT_TICK_INTERVAL seconds, which
+    also means errors recorded while a write was being throttled still reach
+    the cache once the interval has passed. A clear (``errors.clear`` over
+    the control socket) is applied by :meth:`clear_now`.
+
+    Nothing here raises: a failure to read or write the cache is logged at
+    debug and retried on a later tick.
+    """
+
+    def __init__(self, cache_manager: Any, aggregator: Optional[ErrorAggregator] = None,
+                 min_interval: float = SNAPSHOT_MIN_INTERVAL,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.cache_manager = cache_manager
+        self.aggregator = aggregator or get_error_aggregator()
+        self.min_interval = min_interval
+        self._clock = clock
+        # None forces a first publish, which replaces a snapshot left behind
+        # by a previous run of the service with this run's (empty) one.
+        self._published_version: Optional[int] = None
+        self._last_attempt: Optional[float] = None
+        self._applied_clear_id: Optional[str] = None
+        self._tick_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def _clear(self, request_id: str, cutoff: float) -> int:
+        """Apply one clear and remember it. Caller holds _tick_lock."""
+        cleared = 0
+        if math.isfinite(cutoff):
+            cleared = self.aggregator.clear_before(datetime.fromtimestamp(cutoff))
+            _snapshot_logger.info("Cleared %d plugin error record(s) as requested (%s)",
+                                  cleared, request_id)
+        self._applied_clear_id = request_id
+        return cleared
+
+    def clear_now(self, request_id: str, cutoff: float) -> int:
+        """``errors.clear`` over the control socket: apply a clear at once and
+        republish the snapshot, so the web interface's next read has it.
+        Returns how many records were cleared. Raises when the snapshot
+        could not be written, so the caller is not told it worked."""
+        with self._tick_lock:
+            cleared = self._clear(request_id, float(cutoff))
+            self._publish(self.aggregator.version, self._clock())
+            return cleared
+
+    def _publish(self, version: int, now: float) -> None:
+        """Write the snapshot. Caller holds _tick_lock."""
+        # Stamp the attempt before writing: a cache that keeps failing
+        # is retried at the throttled rate, not on every tick.
+        self._last_attempt = now
+        snapshot = self.aggregator.build_snapshot()
+        snapshot["applied_clear_id"] = self._applied_clear_id
+        self.cache_manager.set(ERROR_SNAPSHOT_KEY, snapshot)
+        self._published_version = version
+
+    def tick(self) -> bool:
+        """Publish if due. True if a snapshot was written."""
+        with self._tick_lock:
+            try:
+                version = self.aggregator.version
+                now = self._clock()
+                if version == self._published_version:
+                    return False
+                if (self._last_attempt is not None
+                        and now - self._last_attempt < self.min_interval):
+                    return False
+                self._publish(version, now)
+                return True
+            except Exception as err:  # never let reporting break the display
+                _snapshot_logger.debug("Could not publish the plugin error snapshot: %s",
+                                       err, exc_info=True)
+                return False
+
+    def start(self, interval: float = SNAPSHOT_TICK_INTERVAL) -> None:
+        """Tick from a daemon thread until stop(). A no-op while running."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+
+        def run() -> None:
+            self.tick()
+            while not self._stop.wait(interval):
+                self.tick()
+
+        self._thread = threading.Thread(target=run, name="error-snapshot-publisher", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            self._thread = None
+
+
+_snapshot_publisher: Optional[ErrorSnapshotPublisher] = None
+_snapshot_publisher_lock = threading.Lock()
+
+
+def start_error_snapshot_publisher(cache_manager: Any) -> Optional[ErrorSnapshotPublisher]:
+    """Start publishing this process's errors for the web interface.
+
+    Call from the display service only: whichever process calls it becomes
+    the source of /api/v3/errors/*. Idempotent; never raises.
+    """
+    global _snapshot_publisher
+    try:
+        with _snapshot_publisher_lock:
+            if _snapshot_publisher is None:
+                _snapshot_publisher = ErrorSnapshotPublisher(cache_manager)
+            else:
+                _snapshot_publisher.cache_manager = cache_manager
+            _snapshot_publisher.start()
+            return _snapshot_publisher
+    except Exception as err:
+        _snapshot_logger.warning("Plugin error reporting to the web interface is unavailable: %s", err)
+        return None
+
+
+def apply_error_clear(request_id: str, args: Any) -> Dict[str, Any]:
+    """The display's handler for ``errors.clear`` on the control socket.
+
+    ``args`` is the contract's ErrorsClearArgs (``cutoff``, epoch seconds).
+    Runs on the socket's connection thread: the aggregator and the publisher
+    have their own locks, and nothing here touches rendering. Returns
+    ErrorsClearResult once the clear is applied and the snapshot rewritten.
+    """
+    publisher = _snapshot_publisher
+    if publisher is None:
+        raise RuntimeError("the error snapshot publisher is not running")
+    cutoff = float(args.cutoff)
+    cleared = publisher.clear_now(request_id, cutoff)
+    return {"request_id": request_id, "cutoff": cutoff, "cleared": cleared}
+
+
+# --- Reading side (web interface) -------------------------------------------
+
+def read_error_report(cache_manager: Any) -> Optional[Dict[str, Any]]:
+    """The display service's latest snapshot, or None before it has published.
+
+    memory_ttl=0: the display writes the key, so only the file is current.
+    """
+    snapshot = cache_manager.get(ERROR_SNAPSHOT_KEY, max_age=None, memory_ttl=0)
+    return snapshot if isinstance(snapshot, dict) else None
+
+
+def _epoch(iso: Any) -> Optional[float]:
+    """Seconds since the epoch for an aggregator timestamp (local, naive)."""
+    if not isinstance(iso, str):
+        return None
+    try:
+        return datetime.fromisoformat(iso).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _empty_summary(snapshot: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    return {
+        "session_start": snapshot.get("session_start") if snapshot else None,
+        "total_errors": 0,
+        "error_rate_per_hour": 0.0,
+        "error_counts_by_type": {},
+        "plugin_error_counts": {},
+        "active_patterns": {},
+        "recent_errors": [],
+    }
+
+
+def error_summary_from_report(snapshot: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The /errors/summary payload: get_error_summary()'s shape plus
+    ``generated_at``, ``snapshot_available`` and ``clear_pending`` (always
+    False now: a clear is applied before its route answers; kept for API
+    compatibility)."""
+    summary = _empty_summary(snapshot)
+    if snapshot is not None:
+        for name, default in summary.items():
+            value = snapshot.get(name)
+            if isinstance(value, type(default)) or (
+                    isinstance(default, float) and isinstance(value, int)) or (
+                    name == "session_start" and isinstance(value, str)):
+                summary[name] = value
+    summary["generated_at"] = snapshot.get("generated_at") if snapshot else None
+    summary["snapshot_available"] = snapshot is not None
+    summary["clear_pending"] = False
+    return summary
+
+
+def plugin_health_from_report(snapshot: Optional[Dict[str, Any]],
+                              plugin_id: str) -> Dict[str, Any]:
+    """The /errors/plugin/<id> payload: get_plugin_health()'s shape plus
+    ``generated_at``, ``snapshot_available`` and ``clear_pending`` (always
+    False, as in error_summary_from_report)."""
+    health: Dict[str, Any] = {
+        "plugin_id": plugin_id,
+        "status": "healthy",
+        "total_errors": 0,
+        "error_types": {},
+        "recent_error_count": 0,
+        "last_error": None,
+    }
+    table = snapshot.get("plugin_health") if snapshot else None
+    entry = table.get(plugin_id) if isinstance(table, dict) else None
+    if isinstance(entry, dict):
+        for name in ("status", "total_errors", "error_types", "recent_error_count", "last_error"):
+            if name in entry:
+                health[name] = entry[name]
+    health["generated_at"] = snapshot.get("generated_at") if snapshot else None
+    health["snapshot_available"] = snapshot is not None
+    health["clear_pending"] = False
+    return health
+
+
+def _count_cleared(summary: Dict[str, Any], cutoff: float) -> Optional[int]:
+    """How many of the reported errors a clear at ``cutoff`` hides, if known.
+
+    Exact when every reported error predates the cutoff (always the case for
+    a clear of everything) or when the report lists every error; otherwise
+    only the display service knows, and None says so.
+    """
+    total = summary["total_errors"]
+    times = [_epoch(r.get("timestamp")) if isinstance(r, dict) else None
+             for r in summary["recent_errors"]]
+    if total == 0 or (times and times[-1] is not None and times[-1] <= cutoff):
+        return total
+    if len(times) >= total and None not in times:
+        return sum(1 for t in times if t <= cutoff)
+    return None
+
+
+#: ``send(request_id, cutoff)`` hands a clear to the display over the control
+#: socket and returns its ErrorsClearResult. It raises when the socket could
+#: not carry it or the display failed it (``src.ipc.client.ControlError``).
+ClearSender = Callable[[str, float], Dict[str, Any]]
+
+
+def request_error_clear(cache_manager: Any, cutoff: float,
+                        send: ClearSender) -> Dict[str, Any]:
+    """Ask the display service to forget errors recorded at or before ``cutoff``.
+
+    Over the control socket: the display applies the clear and republishes
+    its snapshot before it answers, so nothing is written here. Whatever
+    ``send`` raises reaches the caller.
+
+    Returns ``request_id``, ``cutoff`` (ISO, local time), ``cleared_count``
+    (the display's own count, else an estimate from the snapshot; see
+    _count_cleared), and ``clear_requested``, ``applied`` and ``transport``,
+    which are always True, True and ``"socket"`` now and are kept for API
+    compatibility.
+    """
+    before = error_summary_from_report(read_error_report(cache_manager))
+    request_id = uuid.uuid4().hex
+    result = send(request_id, cutoff)
+    count = result.get("cleared") if isinstance(result, dict) else None
+    return {
+        "clear_requested": True,
+        "request_id": request_id,
+        "cutoff": datetime.fromtimestamp(cutoff).isoformat(),
+        "applied": True,
+        "transport": "socket",
+        "cleared_count": (count if isinstance(count, int) and not isinstance(count, bool)
+                          else _count_cleared(before, cutoff)),
+    }

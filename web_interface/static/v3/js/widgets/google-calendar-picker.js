@@ -152,9 +152,7 @@
                 if (selectedIds.length === 0) {
                     checkbox.checked = true;
                     selectedIds.push(cal.id);
-                    if (window.showNotification) {
-                        window.showNotification('At least one calendar must be selected.', 'warning');
-                    }
+                    window.showNotification('At least one calendar must be selected.', 'warning');
                 }
                 syncHiddenAndSummary();
             });
@@ -181,17 +179,9 @@
         container.innerHTML = '';
         const p = document.createElement('p');
         p.className = 'text-xs text-red-400 mt-1 flex items-center gap-1';
-        p.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ' + escapeHtml(message);
+        const icon = document.createElement('i');
+        icon.className = 'fas fa-exclamation-triangle';
+        p.append(icon, ' ' + message);
         container.appendChild(p);
     }
-
-    function escapeHtml(str) {
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-    }
-
-    console.log('[GoogleCalendarPickerWidget] registered');
 })();

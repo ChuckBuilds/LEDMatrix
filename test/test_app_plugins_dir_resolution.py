@@ -17,8 +17,8 @@ from pathlib import Path
 
 APP_PY = Path(__file__).resolve().parent.parent / "web_interface/app.py"
 
-START_MARKER = "# Resolve plugin directory - handle both absolute and relative paths\n"
-END_MARKER = "\nplugin_manager = PluginManager("
+START_MARKER = "# Project root (LEDMatrix directory). Needed below for data/ and assets/ paths\n"
+END_MARKER = "\nplugin_store_manager = PluginStoreManager("
 
 
 def _resolution_block() -> str:

@@ -8,10 +8,23 @@ implement get_vegas_content() and fallback capture of display() output.
 import logging
 import threading
 import time
-from contextlib import nullcontext
-from typing import Optional, List, Any, Tuple, Union, TYPE_CHECKING
+from contextlib import contextmanager, nullcontext
+from typing import Dict, Optional, List, Any, Tuple, Union, TYPE_CHECKING
 from PIL import Image
 
+from src.common.scroll_helper import ScrollHelper
+from src.plugin_system.base_plugin import BasePlugin as _BasePlugin
+from src.plugin_system.vegas_elements import VegasElement
+from src.vegas_mode.elements import (
+    ElementMeta,
+    LiveEpochs,
+    RenderedElement,
+    meta_of,
+    pin_element,
+    pixel_digest,
+    tag,
+    untag,
+)
 from src.vegas_mode.geometry import (
     blank_runs,
     separation_gap,
@@ -33,7 +46,13 @@ class PluginAdapter:
     2. Fallback: Capture display_manager.image after calling plugin.display()
     """
 
-    def __init__(self, display_manager: Any, config: Optional[Any] = None):
+    #: How long a background fetch waits for a plugin's update() to finish
+    #: before skipping the plugin this round. Off the render thread waiting
+    #: costs nothing visible; it only delays that one plugin's content.
+    PLUGIN_LOCK_TIMEOUT = 2.0
+
+    def __init__(self, display_manager: Any, config: Optional[Any] = None,
+                 plugin_manager: Optional[Any] = None):
         """
         Initialize the plugin adapter.
 
@@ -42,21 +61,19 @@ class PluginAdapter:
             config: VegasModeConfig controlling trim behaviour. When omitted,
                 trimming runs with the dataclass defaults, so existing callers
                 and tests keep working unchanged.
+            plugin_manager: Source of the per-plugin lock that keeps a
+                background fetch from running a plugin's display() while its
+                update() is mid-flight. Optional: without it, fetches take no
+                lock, as they always did.
         """
         self.display_manager = display_manager
+        self.plugin_manager = plugin_manager
         if config is None:
             from src.vegas_mode.config import VegasModeConfig
             config = VegasModeConfig()
         self.config = config
-        # Handle both property and method access patterns
-        self.display_width = (
-            display_manager.width() if callable(display_manager.width)
-            else display_manager.width
-        )
-        self.display_height = (
-            display_manager.height() if callable(display_manager.height)
-            else display_manager.height
-        )
+        self.display_width = display_manager.width
+        self.display_height = display_manager.height
 
         # Cache for recently fetched content (prevents redundant fetch)
         self._content_cache: dict = {}
@@ -83,6 +100,22 @@ class PluginAdapter:
         # into unrelated headlines once the strip refreshed to 9,505px.
         self._offset_shapes: dict = {}
 
+        # Live elements (src/vegas_mode/elements.py). Switched on by the
+        # coordinator for a run in which live updates are active; while off,
+        # no plugin is ever asked for elements and every path is as before.
+        self.live_elements_enabled = False
+        # Per-plugin data epochs, stamped on each element drawn. Set by the
+        # coordinator; without it every element is drawn "from epoch 0".
+        self.live_epochs: Optional[LiveEpochs] = None
+        # Element problems already reported, so a plugin with a bad hook logs
+        # once rather than on every fetch.
+        self._element_warnings: set = set()
+        # (plugin_id, key) -> (version, source image, (padding, height),
+        # pinned pixels, digest) of the last conversion, so an element handed
+        # back unchanged is not converted again. Only the live-element worker
+        # reads or writes it; invalidate_cache() swaps in a fresh one.
+        self._element_memo: Dict[Tuple[str, str], Tuple[Any, ...]] = {}
+
         logger.debug(
             "PluginAdapter initialized: display=%dx%d",
             self.display_width, self.display_height
@@ -98,13 +131,14 @@ class PluginAdapter:
         Args:
             plugin: Plugin instance to get content from
             plugin_id: Plugin identifier for logging
-            offscreen_only: Skip every path that touches the shared display
-                canvas, for callers running off the render thread. The canvas
-                and the matrix proxy are process-wide mutable state, so
-                narrowing or capturing through them from another thread would
-                corrupt the frame the render loop is pushing. Returns None when
-                the plugin can only be served that way, leaving the caller to
-                fetch it on the render thread.
+            offscreen_only: The caller is off the render thread. Every content
+                path draws on a canvas of its own (DisplayManager.offscreen),
+                so all of them are safe there; the fetch also takes the
+                plugin's lock, waiting up to PLUGIN_LOCK_TIMEOUT for a running
+                update() to finish. With ``offscreen_prefetch`` switched off,
+                the old behaviour applies instead: paths that need a canvas
+                return None, leaving the caller to fetch the plugin on the
+                render thread.
 
         Returns:
             List of PIL Images representing plugin content, or None if no content
@@ -114,9 +148,24 @@ class PluginAdapter:
             plugin_id, plugin.__class__.__name__
         )
 
-        # Check cache first
+        # The old contract, kept behind the switch: background callers may
+        # not draw, so anything needing a canvas is left for the render thread.
+        restricted = offscreen_only and not getattr(
+            self.config, 'offscreen_prefetch', True)
+
+        # Live elements are asked for only on the background fetch, which
+        # holds the plugin's lock and draws on a canvas of its own. The render
+        # thread's fetches (the first compose, the inline fallback) take no
+        # lock, so they keep to get_vegas_content().
+        keyed = (offscreen_only and not restricted and self.live_elements_enabled
+                 and self.is_live_capable(plugin, plugin_id))
+
+        # Check cache first. A keyed fetch looks past legacy content cached
+        # by a render-thread fetch, or the plugin would not become live until
+        # that entry expired.
         cached = self._get_cached(plugin_id)
-        if cached is not None:
+        if cached is not None and not (
+                keyed and not any(meta_of(img) for img in cached)):
             total_width = sum(img.width for img in cached)
             logger.debug(
                 "[%s] Using cached content: %d images, %dpx total",
@@ -124,11 +173,119 @@ class PluginAdapter:
             )
             return cached
 
+        if not offscreen_only or restricted:
+            return self._fetch_content(plugin, plugin_id, restricted)
+
+        with self._plugin_lock(plugin_id) as acquired:
+            if not acquired:
+                logger.warning(
+                    "[%s] update() still running after %.0fs; skipping it this "
+                    "round", plugin_id, self.PLUGIN_LOCK_TIMEOUT
+                )
+                return None
+            if not self._still_loaded(plugin, plugin_id):
+                return None
+            return self._fetch_content(plugin, plugin_id, restricted=False,
+                                       keyed=keyed)
+
+    def _still_loaded(self, plugin: 'BasePlugin', plugin_id: str) -> bool:
+        """Whether ``plugin`` is still the loaded instance of ``plugin_id``.
+
+        Checked once the plugin's lock is held: a reload or a disable can
+        take the instance out and tear it down while this fetch waited for
+        the lock (PluginManager.detach_plugin), and a torn-down instance is
+        not asked for content. True when the manager keeps no ``plugins``
+        mapping to ask.
+        """
+        plugins = getattr(self.plugin_manager, 'plugins', None)
+        if not isinstance(plugins, dict) or plugins.get(plugin_id) is plugin:
+            return True
+        logger.debug("[%s] Unloaded or reloaded while waiting for its lock; "
+                     "skipping the old instance", plugin_id)
+        return False
+
+    def is_live_capable(self, plugin: 'BasePlugin', plugin_id: str) -> bool:
+        """Whether to ask this plugin for live elements rather than pictures.
+
+        It must implement get_vegas_elements() in its own class (a test double
+        or a plugin that only inherits BasePlugin's does not count), and its
+        config must not set ``vegas_live`` off.
+        """
+        method = getattr(type(plugin), 'get_vegas_elements', None)
+        if method is None or method is _BasePlugin.get_vegas_elements:
+            return False
+        raw = self._plugin_setting(plugin, 'vegas_live')
+        if raw is None:
+            return True
+        if isinstance(raw, str):
+            return raw.strip().lower() not in ('false', '0', 'off', 'no')
+        return bool(raw)
+
+    @contextmanager
+    def _plugin_lock(self, plugin_id: str, timeout: Optional[float] = None):
+        """Hold the plugin's update/display lock, waiting a bounded time.
+
+        Yields whether it was acquired. Yields True, holding nothing, when
+        there is no plugin manager to ask -- the behaviour before the lock was
+        taken here at all. ``timeout`` defaults to PLUGIN_LOCK_TIMEOUT; 0
+        does not wait at all.
+        """
+        if not hasattr(self.plugin_manager, 'get_plugin_lock'):
+            yield True
+            return
+        lock = self.plugin_manager.get_plugin_lock(plugin_id)
+        wait = self.PLUGIN_LOCK_TIMEOUT if timeout is None else timeout
+        acquired = lock.acquire(timeout=wait) if wait > 0 else lock.acquire(blocking=False)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                lock.release()
+
+    @contextmanager
+    def _isolated_canvas(self, width: Optional[int] = None):
+        """A canvas for the plugin to draw on that nothing else sees.
+
+        DisplayManager.offscreen() gives the calling thread its own canvas, so
+        this is safe on any thread and leaves the shared canvas untouched.
+        Older display managers and test doubles without it get the previous
+        behaviour: capture on the shared canvas, narrowed with render_size,
+        then restore it -- which is only safe on the render thread.
+        """
+        offscreen = getattr(self.display_manager, 'offscreen', None)
+        if offscreen is not None:
+            with offscreen(width):
+                yield
+            return
+
+        original_image = self.display_manager.image.copy()
+        try:
+            with self._capture(), self._render_at(width or self.display_width):
+                yield
+        finally:
+            self.display_manager.image = original_image
+
+    def _fetch_content(
+        self, plugin: 'BasePlugin', plugin_id: str, restricted: bool,
+        keyed: bool = False
+    ) -> Optional[List[Image.Image]]:
+        """Every content path in order: elements, native, scroll helper, capture.
+
+        ``restricted`` is the pre-offscreen contract for background callers:
+        skip every path that needs a canvas and return None instead.
+        ``keyed`` asks for live elements first (see get_content).
+        """
+        if keyed:
+            content = self._get_keyed_content(plugin, plugin_id)
+            if content:
+                return self._finalize(content, plugin_id, 'elements', plugin)
+            logger.debug("[%s] No live elements; using its Vegas content", plugin_id)
+
         # Try native Vegas content method first
         has_native = hasattr(plugin, 'get_vegas_content')
         logger.debug("[%s] Has get_vegas_content: %s", plugin_id, has_native)
         if has_native:
-            content = self._get_native_content(plugin, plugin_id, offscreen_only)
+            content = self._get_native_content(plugin, plugin_id, restricted)
             if content:
                 total_width = sum(img.width for img in content)
                 logger.debug(
@@ -141,7 +298,7 @@ class PluginAdapter:
         # Try to get scroll_helper's cached image (for scrolling plugins like stocks/odds)
         has_scroll_helper = hasattr(plugin, 'scroll_helper')
         logger.debug("[%s] Has scroll_helper: %s", plugin_id, has_scroll_helper)
-        content = self._get_scroll_helper_content(plugin, plugin_id, offscreen_only)
+        content = self._get_scroll_helper_content(plugin, plugin_id, restricted)
         if content:
             total_width = sum(img.width for img in content)
             logger.debug(
@@ -152,8 +309,8 @@ class PluginAdapter:
         if has_scroll_helper:
             logger.debug("[%s] ScrollHelper content returned None", plugin_id)
 
-        if offscreen_only:
-            # Display capture needs the shared canvas; leave it to the caller.
+        if restricted:
+            # Display capture needs a canvas; leave it to the caller.
             logger.debug(
                 "[%s] Needs display capture, deferring to the render thread",
                 plugin_id
@@ -185,13 +342,14 @@ class PluginAdapter:
         Trim dead space off a segment, then cache it.
 
         Every content path funnels through here so trimming is applied
-        uniformly. Previously only the scroll_helper path had its margins
-        stripped, which left plugins that render onto a full-display canvas
-        contributing their entire blank canvas to the ticker.
+        uniformly; a plugin that renders onto a full-display canvas would
+        otherwise contribute its whole blank canvas to the ticker.
 
-        Each image is trimmed independently because compose_scroll_content()
-        treats every image as its own item and inserts separator_width between
-        them — so a per-image trim is what makes that separator the real gap.
+        Each image is trimmed independently. The render pipeline joins one
+        plugin's images with a gap measured from their ink
+        (RenderPipeline._join_plugin_rows) and puts separator_width only
+        between plugins, so the margins a row keeps are content_padding, not
+        whatever blank canvas the plugin happened to draw it on.
 
         Args:
             images: Raw content from one of the fetch paths
@@ -215,6 +373,12 @@ class PluginAdapter:
         dropped_blank = 0
 
         for img in images:
+            if meta_of(img) is not None:
+                # A live element is pinned, not trimmed: it already carries
+                # the margin trimming would leave, and its width must not
+                # follow its ink, or a redraw could never be swapped in place.
+                kept.append(img)
+                continue
             result = trim_to_content(
                 img,
                 threshold=self.config.trim_threshold,
@@ -317,18 +481,21 @@ class PluginAdapter:
         if isinstance(plugin_cfg, dict):
             raw = plugin_cfg.get('vegas_width_pct')
             if raw not in (None, ''):
+                # Reported once per value: the live paths resolve the width on
+                # every redraw, several times a second for an animated element.
                 try:
                     candidate = int(raw)
                 except (TypeError, ValueError):
-                    logger.warning(
-                        "[%s] Invalid vegas_width_pct %r, ignoring", plugin_id, raw)
+                    self._warn_element_once(
+                        plugin_id, "Invalid vegas_width_pct %r, ignoring", raw,
+                        once_key=repr(raw))
                 else:
                     if 10 <= candidate <= 100:
                         pct = candidate
                     else:
-                        logger.warning(
-                            "[%s] vegas_width_pct %d out of range 10-100, ignoring",
-                            plugin_id, candidate)
+                        self._warn_element_once(
+                            plugin_id, "vegas_width_pct %d out of range 10-100, ignoring",
+                            candidate, once_key=repr(raw))
 
         if pct >= 100:
             return self.display_width
@@ -536,7 +703,16 @@ class PluginAdapter:
             return images
 
         if len(images) == 1:
-            return [self._crop_to_budget(images[0], budget, plugin_id, mode)]
+            only = images[0]
+            if meta_of(only) is not None and only.width - 2 * self._padding() <= budget:
+                # A live element's pinned margins are not content. One whose
+                # drawing fits the budget is kept whole, and live, rather than
+                # cut for the sake of its own blank padding.
+                self._clear_offset(plugin_id)
+                return images
+            # A cropped live element is only part of itself, so it can no
+            # longer be swapped whole: it scrolls by as plain content.
+            return [untag(self._crop_to_budget(only, budget, plugin_id, mode))]
 
         shape = ('rows', len(images))
         if mode == 'truncate':
@@ -602,8 +778,11 @@ class PluginAdapter:
         Narrow a single oversized image to the budget, advancing a window
         through it across cycles.
 
-        The cut is snapped to the nearest blank column so it does not slice
-        through a glyph or logo and leave half a character at the panel edge.
+        Cuts land only at item boundaries: the middle of a blank run at least
+        ``min_cut_gap`` columns wide. The window ends at the last boundary
+        inside the budget, or overruns to the next one when there is none, so
+        an item is never sliced. An image with no such runs (a map, a chart)
+        is continuous content and is cropped to the budget exactly.
 
         Rotation is tracked as an index into the strip's item boundaries rather
         than as a pixel column, because a ticker re-renders between fetches. A
@@ -617,7 +796,12 @@ class PluginAdapter:
         # cycle — a lone "y" from "Wednesday" floating between two unrelated
         # plugins. Overshooting the budget is the lesser evil.
         min_run = max(2, self.config.min_cut_gap)
-        gaps = blank_runs(img, min_run, self.config.trim_threshold)
+        # A run touching either edge is the image's margin -- the
+        # content_padding trimming leaves, or a live element's pinned padding
+        # -- not a gap between items. Cutting mid-margin gave a window of a few
+        # blank columns, and a solid image with margins no continuous crop.
+        gaps = [(a, b) for a, b in blank_runs(img, min_run, self.config.trim_threshold)
+                if a > 0 and b < img.width]
 
         if not gaps:
             # No internal gaps means continuous content — a map, a chart, a
@@ -684,8 +868,289 @@ class PluginAdapter:
         )
         return img.crop((start, 0, end, img.height))
 
+    def _warn_element_once(self, plugin_id: str, problem: str, *args: Any,
+                           once_key: Optional[str] = None) -> None:
+        """Report a plugin's problem once per process, then quietly.
+
+        Once per ``problem`` (the format string), or per ``once_key`` within it
+        when given, so a different bad value is still reported.
+        """
+        key = (plugin_id, problem, once_key)
+        if key in self._element_warnings:
+            logger.debug("[%s] " + problem, plugin_id, *args)
+            return
+        self._element_warnings.add(key)
+        logger.warning("[%s] " + problem, plugin_id, *args)
+
+    def _get_keyed_content(
+        self, plugin: 'BasePlugin', plugin_id: str
+    ) -> Optional[List[Image.Image]]:
+        """The plugin's live elements, as tagged images, or None.
+
+        Called with the plugin's lock held (get_content), so update() is not
+        running and the plugin's data epoch cannot move while it draws. Drawn
+        on a canvas of the plugin's own at its render width, like
+        get_vegas_content(). Any failure returns None, and the caller falls
+        back to the plugin's ordinary Vegas content.
+        """
+        epochs = self.live_epochs
+        epoch = epochs.get(plugin_id) if epochs is not None else 0
+        render_width = self.resolve_render_width(plugin, plugin_id)
+        plugin._vegas_render_width = render_width
+        try:
+            with self._isolated_canvas(render_width):
+                result = plugin.get_vegas_elements()
+        except Exception as exc:  # pylint: disable=broad-except
+            # A plugin hook can raise anything; the legacy content still works.
+            self._warn_element_once(
+                plugin_id, "get_vegas_elements() raised %r; using its "
+                "get_vegas_content() instead", exc)
+            return None
+        finally:
+            plugin._vegas_render_width = None
+        try:
+            return self._images_from_elements(result, plugin_id, epoch)
+        except Exception as exc:  # pylint: disable=broad-except
+            # Converting is per element and guarded; this is the backstop, so
+            # nothing a plugin hands back can cost it its ordinary content.
+            self._warn_element_once(
+                plugin_id, "get_vegas_elements() returned elements that could not "
+                "be used (%r); using its get_vegas_content() instead", exc)
+            return None
+
+    def render_live_elements(
+        self, plugin: 'BasePlugin', plugin_id: str, lock_timeout: float
+    ) -> Optional[Tuple[int, Dict[str, RenderedElement]]]:
+        """Redraw a plugin's live elements for the live-element worker.
+
+        Like the keyed fetch, but for a strip that already holds the elements:
+        no cache (the caller knows the plugin's data moved on), and each live
+        element comes back as a RenderedElement to compare with what the strip
+        shows. An element whose ``version`` is the one already redrawn reuses
+        its pinned pixels and digest, so an unchanged scoreboard costs the
+        plugin's own version check and no conversion.
+
+        Returns ``(epoch, {key: element})``, the epoch read under the lock; an
+        empty dict when the plugin had nothing (or failed, logged once). None
+        only when the lock could not be had within ``lock_timeout`` -- the
+        caller tries again later.
+        """
+        with self._plugin_lock(plugin_id, timeout=lock_timeout) as acquired:
+            if not acquired:
+                return None
+            epochs = self.live_epochs
+            epoch = epochs.get(plugin_id) if epochs is not None else 0
+            if not self._still_loaded(plugin, plugin_id):
+                return epoch, {}
+            render_width = self.resolve_render_width(plugin, plugin_id)
+            plugin._vegas_render_width = render_width
+            try:
+                with self._isolated_canvas(render_width):
+                    result = plugin.get_vegas_elements()
+            except Exception as exc:  # pylint: disable=broad-except
+                self._warn_element_once(
+                    plugin_id, "get_vegas_elements() raised %r while redrawing; "
+                    "its elements keep what they show", exc)
+                return epoch, {}
+            finally:
+                plugin._vegas_render_width = None
+        return epoch, self._rendered_from_elements(result, plugin_id, epoch)
+
+    @staticmethod
+    def has_lock_free_redraw(plugin: Any) -> bool:
+        """Whether the plugin's class overrides BasePlugin.redraw_vegas_element."""
+        method = getattr(type(plugin), 'redraw_vegas_element', None)
+        return method is not None and method is not _BasePlugin.redraw_vegas_element
+
+    def redraw_live_element(
+        self, plugin: 'BasePlugin', plugin_id: str, key: str, width: int,
+        height: int, at: float
+    ) -> Optional[RenderedElement]:
+        """One element redrawn for a moment in time, without the plugin's lock.
+
+        ``width`` is the element's width in the strip (pinned); the plugin is
+        asked for that less its padding, exactly, and anything else is
+        refused. None when the plugin has no lock-free redraw, returns None,
+        or fails (logged once).
+        """
+        if not self.has_lock_free_redraw(plugin):
+            return None
+        padding = self._padding()
+        inner = width - 2 * padding
+        if inner <= 0:
+            return None
+        epochs = self.live_epochs
+        epoch = epochs.get(plugin_id) if epochs is not None else 0
+        render_width = self.resolve_render_width(plugin, plugin_id)
+        plugin._vegas_render_width = render_width
+        try:
+            with self._isolated_canvas(render_width):
+                image = plugin.redraw_vegas_element(key, inner, height, at)
+        except Exception as exc:  # pylint: disable=broad-except
+            self._warn_element_once(
+                plugin_id, "redraw_vegas_element(%r) raised %r", key, exc)
+            return None
+        finally:
+            plugin._vegas_render_width = None
+        if image is None:
+            return None
+        if not isinstance(image, Image.Image) or image.size != (inner, height):
+            self._warn_element_once(
+                plugin_id, "redraw_vegas_element(%r) returned %s, expected an "
+                "image of %dx%d; ignoring it", key,
+                f"{image.width}x{image.height}" if isinstance(image, Image.Image)
+                else type(image).__name__, inner, height)
+            return None
+        _pinned, pixels = pin_element(image, padding)
+        return RenderedElement(key=key, epoch=epoch, version=None, pixels=pixels,
+                               digest=pixel_digest(pixels), width=pixels.shape[1])
+
+    def _valid_elements(self, result: Any, plugin_id: str) -> Optional[List[VegasElement]]:
+        """The usable elements in a get_vegas_elements() answer, in order.
+
+        None for no answer (the plugin wants its ordinary content). Anything
+        that is not a VegasElement with a key and a non-empty image is
+        dropped, and a duplicate key keeps its first element, each reported
+        once.
+        """
+        if result is None:
+            return None
+        if not isinstance(result, (list, tuple)):
+            self._warn_element_once(
+                plugin_id, "get_vegas_elements() returned %s, expected a list "
+                "of VegasElement", type(result).__name__)
+            return None
+        seen = set()
+        valid: List[VegasElement] = []
+        for element in result:
+            if not (isinstance(element, VegasElement)
+                    and isinstance(element.key, str) and element.key
+                    and isinstance(element.image, Image.Image)):
+                self._warn_element_once(
+                    plugin_id, "get_vegas_elements() returned an item that is "
+                    "not a VegasElement with a key and an image (%s); skipping it",
+                    type(element).__name__)
+                continue
+            if element.image.width <= 0 or element.image.height <= 0:
+                self._warn_element_once(
+                    plugin_id, "get_vegas_elements() returned an empty image for "
+                    "%r; skipping it", element.key)
+                continue
+            if element.key in seen:
+                self._warn_element_once(
+                    plugin_id, "get_vegas_elements() returned key %r twice; "
+                    "keeping the first", element.key)
+                continue
+            seen.add(element.key)
+            valid.append(element)
+        return valid
+
+    def _element_image(self, element: VegasElement) -> Image.Image:
+        """An element's image at the display's height, in RGB."""
+        image = element.image
+        if image.height != self.display_height:
+            image = image.resize((image.width, self.display_height),
+                                 Image.Resampling.LANCZOS)
+        if image.mode != 'RGB':
+            image = image.convert('RGB')
+        return image
+
+    def _padding(self) -> int:
+        """Black columns a live element carries each side: what trimming would leave."""
+        return self.config.content_padding if self.config.auto_trim else 0
+
+    @staticmethod
+    def _refresh_hz(element: VegasElement) -> float:
+        try:
+            return max(0.0, float(element.refresh_hz or 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _images_from_elements(
+        self, result: Any, plugin_id: str, epoch: int
+    ) -> Optional[List[Image.Image]]:
+        """Turn get_vegas_elements()'s answer into images for the pipeline.
+
+        Live elements come out pinned (RGB, display height, content_padding
+        black each side, never trimmed afterwards) and tagged with their
+        ElementMeta; plain ones (``live=False``) come out as ordinary content.
+        """
+        elements = self._valid_elements(result, plugin_id)
+        if elements is None:
+            return None
+        padding = self._padding()
+        now = time.monotonic()
+        images: List[Image.Image] = []
+        for element in elements:
+            try:
+                image = self._element_image(element)
+                if not element.live:
+                    # Plain content; a tag copied from a reused image must not
+                    # make it live by accident.
+                    images.append(untag(image.copy()) if meta_of(image) else image)
+                    continue
+                pinned, pixels = pin_element(image, padding)
+            except Exception as exc:  # pylint: disable=broad-except
+                # An image Pillow cannot resize or convert (an odd mode, a
+                # closed file) costs that element, not its neighbours.
+                self._warn_element_once(
+                    plugin_id, "element %r could not be converted (%r); skipping it",
+                    element.key, exc)
+                continue
+            images.append(tag(pinned, ElementMeta(
+                plugin_id=plugin_id, key=element.key, epoch=epoch,
+                digest=pixel_digest(pixels), rendered_at=now,
+                refresh_hz=self._refresh_hz(element), version=element.version)))
+        return images or None
+
+    def _rendered_from_elements(
+        self, result: Any, plugin_id: str, epoch: int
+    ) -> Dict[str, RenderedElement]:
+        """RenderedElements for the live elements in a get_vegas_elements() answer.
+
+        An element handed back as the very image last converted for its key,
+        with the same ``version``, reuses that conversion's pinned pixels and
+        digest, so nothing is converted or checksummed. The image must be the
+        same object: a plugin redrawn for a new config (new colours, a
+        different font) can keep its data version, and must not keep its old
+        pixels with it.
+        """
+        elements = self._valid_elements(result, plugin_id) or []
+        padding = self._padding()
+        memo = self._element_memo
+        rendered: Dict[str, RenderedElement] = {}
+        for element in elements:
+            if not element.live:
+                continue
+            memo_key = (plugin_id, element.key)
+            cached = memo.get(memo_key)
+            if cached is not None and element.version is not None \
+                    and cached[0] == element.version and cached[1] is element.image \
+                    and cached[2] == (padding, self.display_height):
+                pixels, digest = cached[3], cached[4]
+            else:
+                try:
+                    _pinned, pixels = pin_element(self._element_image(element), padding)
+                except Exception as exc:  # pylint: disable=broad-except
+                    self._warn_element_once(
+                        plugin_id, "element %r could not be converted (%r); it "
+                        "keeps what it shows", element.key, exc)
+                    continue
+                digest = pixel_digest(pixels)
+                memo[memo_key] = (element.version, element.image,
+                                  (padding, self.display_height), pixels, digest)
+            rendered[element.key] = RenderedElement(
+                key=element.key, epoch=epoch, version=element.version,
+                pixels=pixels, digest=digest, width=pixels.shape[1])
+        # Forget keys the plugin no longer has, so the memo stays its size.
+        stale = [k for k in list(memo)
+                 if k[0] == plugin_id and k[1] not in rendered]
+        for memo_key in stale:
+            memo.pop(memo_key, None)
+        return rendered
+
     def _get_native_content(
-        self, plugin: 'BasePlugin', plugin_id: str, offscreen_only: bool = False
+        self, plugin: 'BasePlugin', plugin_id: str, restricted: bool = False
     ) -> Optional[List[Image.Image]]:
         """
         Get content via plugin's native get_vegas_content() method.
@@ -714,22 +1179,21 @@ class PluginAdapter:
 
             plugin._vegas_render_width = render_width
             try:
-                # capture_mode unconditionally, even at full width. Building
-                # Vegas content is an off-screen operation, but a plugin is free
-                # to call update_display() while doing it — and outside
-                # capture_mode that write lands on the hardware, flashing the
-                # panel mid-scroll. The narrowing context is separate because it
-                # is a no-op at full width.
-                if offscreen_only:
-                    # _render_at swaps the shared canvas, so it is unsafe here.
-                    # _vegas_render_width is set regardless: a plugin reading
-                    # get_vegas_render_width() still gets its narrow size, and
-                    # one that only reads matrix.width renders full width and is
-                    # trimmed instead.
+                # On a canvas of its own even at full width. Building Vegas
+                # content is an off-screen operation, but a plugin is free to
+                # call update_display() while doing it, and on the shared canvas
+                # that write would land on the hardware, flashing the panel
+                # mid-scroll.
+                if restricted:
+                    # Restricted (offscreen_prefetch off): no canvas of our own,
+                    # so no narrowing. _vegas_render_width is set regardless: a
+                    # plugin reading get_vegas_render_width() still gets its
+                    # narrow size, and one that only reads matrix.width renders
+                    # full width and is trimmed instead.
                     with self._capture():
                         result = plugin.get_vegas_content()
                 else:
-                    with self._capture(), self._render_at(render_width):
+                    with self._isolated_canvas(render_width):
                         result = plugin.get_vegas_content()
             finally:
                 plugin._vegas_render_width = None
@@ -810,7 +1274,7 @@ class PluginAdapter:
             return None
 
     def _get_scroll_helper_content(
-        self, plugin: 'BasePlugin', plugin_id: str, offscreen_only: bool = False
+        self, plugin: 'BasePlugin', plugin_id: str, restricted: bool = False
     ) -> Optional[List[Image.Image]]:
         """
         Get content from plugin's scroll_helper if available.
@@ -844,7 +1308,7 @@ class PluginAdapter:
                     "[%s] scroll_helper.cached_image is None, triggering content generation",
                     plugin_id
                 )
-                if offscreen_only:
+                if restricted:
                     # Generating it calls display(), which needs the canvas.
                     logger.debug(
                         "[%s] scroll_helper cache empty; deferring generation "
@@ -994,12 +1458,8 @@ class PluginAdapter:
         Returns:
             The generated cached_image or None
         """
-        original_image = None
         try:
-            # Save display state to restore after
-            original_image = self.display_manager.image.copy()
-
-            with self._capture():
+            with self._isolated_canvas():
                 # Method 1: Try _create_scrolling_display (stocks pattern)
                 if hasattr(plugin, '_create_scrolling_display'):
                     logger.debug(
@@ -1055,11 +1515,6 @@ class PluginAdapter:
             logger.exception("[%s] Error triggering scroll content", plugin_id)
             return None
 
-        finally:
-            # Restore original display state
-            if original_image is not None:
-                self.display_manager.image = original_image
-
     def _capture_display_content(
         self, plugin: 'BasePlugin', plugin_id: str
     ) -> Optional[List[Image.Image]]:
@@ -1073,12 +1528,7 @@ class PluginAdapter:
         Returns:
             List with single captured image, or None
         """
-        original_image = None
         try:
-            # Save current display state
-            original_image = self.display_manager.image.copy()
-            logger.debug("[%s] Fallback: saved original display state", plugin_id)
-
             # Ensure plugin has fresh data before capturing
             has_update_data = hasattr(plugin, 'update_data')
             logger.debug("[%s] Fallback: has update_data=%s", plugin_id, has_update_data)
@@ -1089,12 +1539,12 @@ class PluginAdapter:
                 except (AttributeError, RuntimeError, OSError):
                     logger.exception("[%s] Fallback: update_data() failed", plugin_id)
 
-            # Clear and call plugin display — use capture_mode to suppress hardware writes
-            # that plugins may trigger internally via update_display().
+            # Clear and call plugin display on a canvas of its own: nothing it
+            # draws, and no update_display() it calls, reaches the panel.
             #
-            # render_size narrows the canvas the plugin lays out against, so a
-            # plugin that spreads across the whole panel produces a compact
-            # arrangement rather than one that has to be cropped afterwards.
+            # The canvas is render_width wide, so a plugin that spreads across
+            # the whole panel produces a compact arrangement rather than one
+            # that has to be cropped afterwards.
             render_width = self.resolve_render_width(plugin, plugin_id)
             if render_width != self.display_width:
                 logger.debug(
@@ -1102,7 +1552,7 @@ class PluginAdapter:
                     plugin_id, render_width, self.display_width
                 )
 
-            with self._capture(), self._render_at(render_width):
+            with self._isolated_canvas(render_width):
                 self.display_manager.clear()
                 logger.debug("[%s] Fallback: display cleared, calling display()", plugin_id)
 
@@ -1136,7 +1586,7 @@ class PluginAdapter:
                     plugin_id
                 )
                 # Try once more with force_clear=True
-                with self._capture(), self._render_at(render_width):
+                with self._isolated_canvas(render_width):
                     self.display_manager.clear()
                     plugin.display(force_clear=True)
                     captured = self.display_manager.image.copy()
@@ -1172,12 +1622,6 @@ class PluginAdapter:
                 plugin_id, e
             )
             return None
-
-        finally:
-            # Always restore original image to prevent display corruption
-            if original_image is not None:
-                self.display_manager.image = original_image
-                logger.debug("[%s] Fallback: restored original display state", plugin_id)
 
     def _is_blank_image(
         self, img: Image.Image, return_ratio: bool = False
@@ -1267,6 +1711,9 @@ class PluginAdapter:
                 self._content_cache.pop(plugin_id, None)
             else:
                 self._content_cache.clear()
+                # A config change, most often. Swapped rather than cleared:
+                # the live-element worker may be iterating the old one.
+                self._element_memo = {}
 
     def invalidate_plugin_scroll_cache(
         self, plugin: 'BasePlugin', plugin_id: str
@@ -1300,7 +1747,13 @@ class PluginAdapter:
             if helper is None:
                 continue
             try:
-                if getattr(helper, 'cached_image', None) is not None:
+                # has_strip() rather than reading cached_image, which would
+                # build a deferred image only to throw it away.
+                if isinstance(helper, ScrollHelper):
+                    has_image = helper.has_strip()
+                else:
+                    has_image = getattr(helper, 'cached_image', None) is not None
+                if has_image:
                     helper.cached_image = None
                     cleared = True
                 if getattr(helper, 'cached_array', None) is not None:
@@ -1314,29 +1767,6 @@ class PluginAdapter:
         if cleared:
             logger.debug("[%s] Cleared plugin scroll cache", plugin_id)
         return cleared
-
-    def get_content_type(self, plugin: 'BasePlugin', plugin_id: str) -> str:
-        """
-        Get the type of content a plugin provides.
-
-        Args:
-            plugin: Plugin instance
-            plugin_id: Plugin identifier
-
-        Returns:
-            'multi' for multiple items, 'static' for single frame, 'none' for excluded
-        """
-        if hasattr(plugin, 'get_vegas_content_type'):
-            try:
-                return plugin.get_vegas_content_type()
-            except (AttributeError, TypeError, ValueError):
-                logger.exception(
-                    "Error calling get_vegas_content_type() on %s",
-                    plugin_id
-                )
-
-        # Default to static for plugins without explicit type
-        return 'static'
 
     def cleanup(self) -> None:
         """Clean up resources."""

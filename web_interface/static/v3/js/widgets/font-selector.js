@@ -31,13 +31,6 @@
     let fontCatalogCache = null;
     let fontCatalogPromise = null;
 
-    function escapeHtml(text) {
-        if (base) return base.escapeHtml(text);
-        const div = document.createElement('div');
-        div.textContent = String(text);
-        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-
     function sanitizeId(id) {
         if (base) return base.sanitizeId(id);
         return String(id).replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -121,7 +114,9 @@
                         family: family,
                         display_name: info.display_name || generateDisplayName(info.filename || family),
                         path: info.path,
-                        type: info.type || 'unknown'
+                        type: info.type || 'unknown',
+                        scalable: info.scalable,
+                        native_size: info.native_size
                     }));
                 } else if (Array.isArray(data)) {
                     // Direct array format
@@ -174,6 +169,12 @@
             const xOptions = config['x-options'] || config['x_options'] || {};
             const placeholder = xOptions.placeholder || 'Select a font...';
             const filterTypes = xOptions.filterTypes || null; // e.g., ['ttf', 'bdf']
+            // Bitmap (BDF) fonts render at the one size baked into the file
+            // and ignore the size setting entirely, so a field that caps size
+            // at 16 can still be handed a 27px face. maxFixedSize hides the
+            // ones that cannot honour the cap, rather than offering a choice
+            // that silently overflows the panel.
+            const maxFixedSize = Number(xOptions.maxFixedSize) || null;
             const showPreview = xOptions.showPreview === true;
             const disabled = xOptions.disabled === true;
             const required = xOptions.required === true;
@@ -184,7 +185,7 @@
             container.innerHTML = `
                 <div id="${fieldId}_widget" class="font-selector-widget" data-field-id="${fieldId}">
                     <select id="${fieldId}_input"
-                            name="${escapeHtml(options.name || fieldId)}"
+                            name="${window.LEDEscape.html(options.name || fieldId)}"
                             disabled
                             class="form-select w-full rounded-md border-gray-300 shadow-sm bg-gray-100 text-black">
                         <option value="">Loading fonts...</option>
@@ -204,13 +205,23 @@
                         return filterTypes.some(t => t.toLowerCase() === fontType);
                     });
                 }
+                if (maxFixedSize) {
+                    filteredFonts = filteredFonts.filter(font => {
+                        // A scalable face can always meet the cap.
+                        if (font.scalable !== false) { return true; }
+                        // An unknown native size is not evidence it is too
+                        // big; keep it rather than hiding a usable font.
+                        if (!font.native_size) { return true; }
+                        return font.native_size <= maxFixedSize;
+                    });
+                }
 
                 // Build select HTML
                 let html = `<div id="${fieldId}_widget" class="font-selector-widget" data-field-id="${fieldId}">`;
 
                 html += `
                     <select id="${fieldId}_input"
-                            name="${escapeHtml(options.name || fieldId)}"
+                            name="${window.LEDEscape.html(options.name || fieldId)}"
                             ${disabled ? 'disabled' : ''}
                             ${required ? 'required' : ''}
                             onchange="window.LEDMatrixWidgets.getHandlers('font-selector').onChange('${fieldId}')"
@@ -219,7 +230,7 @@
 
                 // Placeholder option
                 if (placeholder && !required) {
-                    html += `<option value="" ${!currentValue ? 'selected' : ''}>${escapeHtml(placeholder)}</option>`;
+                    html += `<option value="" ${!currentValue ? 'selected' : ''}>${window.LEDEscape.html(placeholder)}</option>`;
                 }
 
                 // Font options
@@ -229,7 +240,7 @@
                     const fontType = font.type ? ` (${font.type.toUpperCase()})` : '';
                     const isSelected = String(fontValue) === currentValue;
 
-                    html += `<option value="${escapeHtml(String(fontValue))}" ${isSelected ? 'selected' : ''}>${escapeHtml(displayName)}${escapeHtml(fontType)}</option>`;
+                    html += `<option value="${window.LEDEscape.html(String(fontValue))}" ${isSelected ? 'selected' : ''}>${window.LEDEscape.html(displayName)}${window.LEDEscape.html(fontType)}</option>`;
                 }
 
                 html += '</select>';
@@ -255,9 +266,9 @@
                 container.innerHTML = `
                     <div id="${fieldId}_widget" class="font-selector-widget" data-field-id="${fieldId}">
                         <select id="${fieldId}_input"
-                                name="${escapeHtml(options.name || fieldId)}"
+                                name="${window.LEDEscape.html(options.name || fieldId)}"
                                 class="form-select w-full rounded-md border-gray-300 shadow-sm bg-white text-black">
-                            <option value="${escapeHtml(currentValue)}" selected>${escapeHtml(currentValue || 'Error loading fonts')}</option>
+                            <option value="${window.LEDEscape.html(currentValue)}" selected>${window.LEDEscape.html(currentValue || 'Error loading fonts')}</option>
                         </select>
                         <div class="text-sm text-red-600 mt-1">Failed to load font list</div>
                     </div>
@@ -293,6 +304,4 @@
             generateDisplayName: generateDisplayName
         }
     });
-
-    console.log('[FontSelectorWidget] Font selector widget registered');
 })();

@@ -93,6 +93,33 @@ class TestCacheHit:
         stats = service.get_statistics()
         assert stats["cached_hits"] == 1
 
+    def test_cache_hit_callback_runs_outside_the_service_lock(
+            self, service, mock_cache_manager):
+        """The worker path calls plugin callbacks after releasing the lock;
+        the cache-hit path held it, so a slow callback stalled every other
+        thread's submit and result bookkeeping."""
+        import threading
+        mock_cache_manager.get.return_value = {"events": []}
+        seen = {}
+
+        def callback(result):
+            # The result is already filed, as before.
+            seen["filed"] = service.get_result(result.request_id) is result
+            other = {}
+
+            def try_lock():
+                other["got"] = service._lock.acquire(timeout=1)
+                if other["got"]:
+                    service._lock.release()
+            t = threading.Thread(target=try_lock)
+            t.start()
+            t.join()
+            seen["lock_free"] = other["got"]
+
+        service.submit_fetch_request(sport="nba", year=2024, url="https://x.com",
+                                     cache_key="k", callback=callback)
+        assert seen == {"filed": True, "lock_free": True}
+
 
 # ---------------------------------------------------------------------------
 # Actual fetch path (mocked HTTP)
@@ -297,3 +324,108 @@ class TestGetBackgroundService:
         shutdown_background_service()
         with pytest.raises(ValueError):
             get_background_service()
+
+
+# ---------------------------------------------------------------------------
+# Sport cache keys
+# ---------------------------------------------------------------------------
+
+class _FrozenDatetime:
+    """Stands in for the datetime class at a fixed instant. now() without a
+    tz answers in a UTC-4 local zone, so a key built from local time shows."""
+
+    def __init__(self, moment):
+        self._moment = moment
+
+    def now(self, tz=None):
+        from datetime import timedelta, timezone
+        if tz is None:
+            return self._moment.astimezone(timezone(timedelta(hours=-4))).replace(tzinfo=None)
+        return self._moment.astimezone(tz)
+
+
+class TestSportCacheKey:
+    """get_sport_cache_key() must produce CacheManager's key format without
+    building a CacheManager (config load + cache-dir probing) to do it."""
+
+    @pytest.mark.parametrize("sport,date_str", [
+        ("nfl", "20260922"), ("ncaa_fb", "20251231"), ("soccer", ""),
+    ])
+    def test_explicit_date_matches_cache_manager(self, service, sport, date_str):
+        from src.cache_manager import CacheManager
+        expected = CacheManager.generate_sport_cache_key(None, sport, date_str)
+        assert service.get_sport_cache_key(sport, date_str) == expected
+
+    def test_default_date_is_today_in_utc_like_cache_manager(self, service):
+        from datetime import datetime, timezone
+        import src.cache_manager as cm_module
+        # 23:30 on the 21st in New York is already the 22nd in UTC.
+        frozen = _FrozenDatetime(datetime(2026, 9, 22, 3, 30, tzinfo=timezone.utc))
+        with patch.object(bds_module, "datetime", frozen), \
+                patch.object(cm_module, "datetime", frozen):
+            ours = service.get_sport_cache_key("nba")
+            theirs = cm_module.CacheManager.generate_sport_cache_key(None, "nba")
+        assert ours == theirs == "nba_20260922"
+
+    def test_does_not_construct_a_cache_manager(self, service):
+        with patch("src.cache_manager.CacheManager.__init__",
+                   side_effect=AssertionError("CacheManager constructed")):
+            assert service.get_sport_cache_key("nhl", "20260101") == "nhl_20260101"
+            assert service.get_sport_cache_key("nhl").startswith("nhl_")
+
+    def test_submit_without_cache_key_looks_up_todays_sport_key(
+            self, service, mock_cache_manager):
+        mock_cache_manager.get.return_value = {"events": []}
+        with patch("src.cache_manager.CacheManager.__init__",
+                   side_effect=AssertionError("CacheManager constructed")):
+            service.submit_fetch_request("mlb", 2026, "http://example.invalid/x")
+        key = mock_cache_manager.get.call_args[0][0]
+        assert key == service.get_sport_cache_key("mlb")
+
+
+class TestPriorityIsAcceptedAndIgnored:
+    def test_priority_keyword_is_accepted(self, service, mock_cache_manager):
+        mock_cache_manager.get.return_value = {"cached": True}
+        rid = service.submit_fetch_request(
+            "nfl", 2026, "http://example.invalid/x", cache_key="k", priority=5)
+        assert service.get_result(rid).cached is True
+
+
+class TestOneRetryLayer:
+    """Each fetch used to retry at two levels: the session adapter retried a
+    connection error three times inside every attempt of the service's own
+    retry loop, so a dead network cost up to 16 connection attempts per
+    request. Only the loop retries now; date chunks, which bypass it, get a
+    small connection retry of their own."""
+
+    def test_the_session_adapters_do_not_retry(self, service):
+        for prefix in ("http://", "https://"):
+            assert service.session.get_adapter(prefix).max_retries.total == 0
+
+    def test_a_chunk_request_retries_a_connection_error(self, monkeypatch):
+        import requests
+        from src.background_data_service import _ConnectionRetryingSession
+        monkeypatch.setattr(bds_module.time, "sleep", lambda s: None)
+        inner = MagicMock()
+        inner.get.side_effect = [requests.ConnectionError("blip"), "ok"]
+        assert _ConnectionRetryingSession(inner).get("http://x") == "ok"
+        assert inner.get.call_count == 2
+
+    def test_a_chunk_request_gives_up_after_its_attempts(self, monkeypatch):
+        import requests
+        from src.background_data_service import _ConnectionRetryingSession
+        monkeypatch.setattr(bds_module.time, "sleep", lambda s: None)
+        inner = MagicMock()
+        inner.get.side_effect = requests.ConnectionError("down")
+        with pytest.raises(requests.ConnectionError):
+            _ConnectionRetryingSession(inner).get("http://x")
+        assert inner.get.call_count == _ConnectionRetryingSession.ATTEMPTS
+
+    def test_other_errors_are_not_retried(self, monkeypatch):
+        import requests
+        from src.background_data_service import _ConnectionRetryingSession
+        inner = MagicMock()
+        inner.get.side_effect = requests.Timeout("slow")
+        with pytest.raises(requests.Timeout):
+            _ConnectionRetryingSession(inner).get("http://x")
+        assert inner.get.call_count == 1

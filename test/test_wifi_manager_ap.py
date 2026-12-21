@@ -10,6 +10,7 @@ Scenarios covered:
 3. iptables rules and ip_forward are reverted when the AP is torn down.
 4. LED matrix message includes the SSID, 'No password', and the setup URL.
 5. Known AP profile names are deleted before the new profile is created.
+6. Wi-Fi passwords are not written to wifi_config.json, and old ones are scrubbed.
 """
 from __future__ import annotations
 
@@ -62,7 +63,6 @@ def wifi_config(tmp_path: Path) -> Path:
         "ap_ssid": "LEDMatrix-Setup",
         "ap_channel": 7,
         "auto_enable_ap_mode": True,
-        "saved_networks": [],
     }
     p = cfg_dir / "wifi_config.json"
     p.write_text(json.dumps(cfg))
@@ -75,8 +75,7 @@ def manager(wifi_config: Path, tmp_path: Path) -> WiFiManager:
     WiFiManager with all system calls stubbed out during construction and the
     ip_forward save file redirected to a per-test temporary path.
     """
-    with patch("src.wifi_manager.subprocess.run", return_value=_ok(stdout="wlan0\n")), \
-         patch.object(WiFiManager, "_detect_trixie", return_value=False):
+    with patch("src.wifi_manager.subprocess.run", return_value=_ok(stdout="wlan0\n")):
         mgr = WiFiManager(config_path=wifi_config)
 
     # Force clean, deterministic state regardless of what __init__ inferred
@@ -85,7 +84,6 @@ def manager(wifi_config: Path, tmp_path: Path) -> WiFiManager:
     mgr.has_hostapd = False
     mgr.has_dnsmasq = False
     mgr.has_iwlist = False
-    mgr._is_trixie = False
     # Redirect the ip_forward save file to tmp so tests never share state
     mgr._IP_FORWARD_SAVE_PATH = tmp_path / "ip_fwd_saved"
     return mgr
@@ -332,3 +330,156 @@ def test_existing_ap_profiles_deleted_before_new_profile_created(manager: WiFiMa
     assert del_indices, "Expected 'nmcli connection delete' calls"
     assert max(del_indices) < min(add_indices), \
         "All connection deletions must complete before the new profile is created"
+
+
+# ---------------------------------------------------------------------------
+# 6. Wi-Fi passwords are not kept in wifi_config.json
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_loading_scrubs_plaintext_saved_networks(wifi_config: Path) -> None:
+    """Older versions wrote every joined network's password to the config in
+    plaintext and never read it back. Loading must remove it from disk."""
+    cfg = json.loads(wifi_config.read_text())
+    cfg["saved_networks"] = [
+        {"ssid": "HomeNet", "password": "hunter22", "saved_at": 0},
+    ]
+    wifi_config.write_text(json.dumps(cfg))
+
+    with patch("src.wifi_manager.subprocess.run", return_value=_ok(stdout="wlan0\n")):
+        mgr = WiFiManager(config_path=wifi_config)
+
+    assert "saved_networks" not in mgr.config
+    assert "hunter22" not in wifi_config.read_text()
+    on_disk = json.loads(wifi_config.read_text())
+    assert "saved_networks" not in on_disk
+    # Everything else survives the scrub.
+    assert on_disk["ap_ssid"] == "LEDMatrix-Setup"
+    assert on_disk["auto_enable_ap_mode"] is True
+
+
+@pytest.mark.unit
+def test_default_config_has_no_saved_networks(tmp_path: Path) -> None:
+    config_path = tmp_path / "config" / "wifi_config.json"
+    config_path.parent.mkdir()
+
+    with patch("src.wifi_manager.subprocess.run", return_value=_ok(stdout="wlan0\n")):
+        WiFiManager(config_path=config_path)
+
+    assert "saved_networks" not in json.loads(config_path.read_text())
+
+
+@pytest.mark.unit
+def test_save_config_reports_a_failed_write(manager: WiFiManager, tmp_path: Path) -> None:
+    # A directory where the file should be: every write to it fails, as one
+    # to a root-owned wifi_config.json does for the web user.
+    blocked = tmp_path / "blocked.json"
+    blocked.mkdir()
+    manager.config_path = blocked
+
+    assert manager._save_config() is False
+    assert list(tmp_path.glob(".blocked.json.tmp.*")) == []
+
+
+@pytest.mark.unit
+def test_save_config_round_trips(manager: WiFiManager) -> None:
+    manager.config["auto_enable_ap_mode"] = False
+
+    assert manager._save_config() is True
+    assert json.loads(manager.config_path.read_text())["auto_enable_ap_mode"] is False
+
+
+@pytest.mark.unit
+def test_connecting_does_not_store_the_password(manager: WiFiManager) -> None:
+    commands = []
+
+    def fake_run(cmd, *args, **kwargs):
+        commands.append(cmd)
+        # No existing profile for the SSID, so a new connection is created.
+        if cmd[:3] == ["nmcli", "connection", "show"] and "HomeNet" in cmd:
+            return _fail()
+        return _ok(stdout="")
+
+    with patch("src.wifi_manager.subprocess.run", side_effect=fake_run), \
+         patch("src.wifi_manager.time.sleep"), \
+         patch.object(manager, "_show_led_message"):
+        manager._connect_nmcli("HomeNet", "hunter22")
+
+    assert ["nmcli", "device", "wifi", "connect", "HomeNet", "password", "hunter22"] in commands, \
+        "the new-connection path was not reached"
+    assert "hunter22" not in json.dumps(manager.config)
+    assert "hunter22" not in manager.config_path.read_text()
+
+
+# ---------------------------------------------------------------------------
+# 7. Disconnect takes the saved profile down
+# ---------------------------------------------------------------------------
+
+def _profile_nmcli(profiles: dict):
+    """A fake subprocess.run for `nmcli connection show` over ``profiles``
+    (profile name -> SSID), recording every command it is given."""
+    commands = []
+
+    def fake_run(cmd, *args, **kwargs):
+        commands.append(cmd)
+        if cmd == ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"]:
+            lines = [name.replace(":", "\\:") + ":802-11-wireless" for name in profiles]
+            lines.append("Wired connection 1:802-3-ethernet")
+            return _ok(stdout="\n".join(lines) + "\n")
+        if cmd[:4] == ["nmcli", "-g", "802-11-wireless.ssid", "connection"]:
+            return _ok(stdout=profiles.get(cmd[-1], "") + "\n")
+        if cmd[:3] == ["nmcli", "connection", "show"]:
+            return _ok() if cmd[3] in profiles else _fail()
+        # nmcli rejects 802-11-wireless.ssid as a `connection show -f` column.
+        if "802-11-wireless.ssid" in cmd:
+            return _fail(stderr="Error: invalid field '802-11-wireless.ssid'")
+        return _ok()
+
+    return fake_run, commands
+
+
+@pytest.mark.unit
+def test_find_profile_for_ssid_matches_by_ssid_not_name(manager: WiFiManager) -> None:
+    fake_run, _ = _profile_nmcli({"home: upstairs": "HomeNet", "Office": "OfficeNet"})
+    with patch("src.wifi_manager.subprocess.run", side_effect=fake_run):
+        assert manager._find_profile_for_ssid("HomeNet") == "home: upstairs"
+        assert manager._find_profile_for_ssid("OfficeNet") == "Office"
+        assert manager._find_profile_for_ssid("Elsewhere") is None
+
+
+@pytest.mark.unit
+def test_disconnect_takes_the_profile_down(manager: WiFiManager) -> None:
+    from src.wifi_manager import WiFiStatus
+
+    fake_run, commands = _profile_nmcli({"Home profile": "HomeNet"})
+    with patch("src.wifi_manager.subprocess.run", side_effect=fake_run), \
+         patch("src.wifi_manager.time.sleep"), \
+         patch.object(manager, "get_wifi_status",
+                      return_value=WiFiStatus(connected=True, ssid="HomeNet")):
+        ok, _ = manager.disconnect_from_network(skip_ap_check=True)
+
+    assert ok
+    assert ["nmcli", "connection", "down", "Home profile"] in commands
+    assert ["nmcli", "device", "disconnect", "wlan0"] in commands
+
+
+# ---------------------------------------------------------------------------
+# 8. The nmcli Wi-Fi list parser both scan paths share
+# ---------------------------------------------------------------------------
+
+@pytest.mark.unit
+def test_nmcli_wifi_list_parsing() -> None:
+    out = (
+        "HomeNet:40:WPA2:2437 MHz\n"
+        "Cafe:80::5180 MHz\n"
+        "HomeNet:90:WPA2:5180 MHz\n"   # duplicate SSID: first line wins
+        ":70:WPA2:2412 MHz\n"          # hidden network
+        "Broken:notanumber:WPA2:2412 MHz\n"
+        "Modern:60:WPA3 SAE:5745 MHz\n"
+    )
+    networks = WiFiManager._parse_nmcli_wifi_list(out)
+    assert [(n.ssid, n.signal, n.security, n.frequency) for n in networks] == [
+        ("Cafe", 80, "open", 5180.0),
+        ("Modern", 60, "wpa3", 5745.0),
+        ("HomeNet", 40, "wpa2", 2437.0),
+    ]

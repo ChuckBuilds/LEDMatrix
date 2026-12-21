@@ -50,7 +50,7 @@ def test_composer_blueprint_is_registered_under_composer_prefix():
 def test_composer_blueprint_managers_are_wired_before_registration():
     """Registered with no managers set means every route 503s or crashes.
 
-    composer.py initialises config_manager/plugin_manager/plugins_dir/
+    composer.py initialises config_manager/plugin_catalog/plugins_dir/
     project_root to None at import time specifically so app.py can set them
     -- the same pattern api_v3 and pages_v3 use.
     """
@@ -58,7 +58,7 @@ def test_composer_blueprint_managers_are_wired_before_registration():
     register_match = re.search(r"app\.register_blueprint\(\s*composer_bp", src)
     assert register_match, "app.py never registers composer_bp"
     before_registration = src[: register_match.start()]
-    for attr in ("config_manager", "plugin_manager", "plugins_dir", "project_root"):
+    for attr in ("config_manager", "plugin_catalog", "plugins_dir", "project_root"):
         assert re.search(rf"composer_bp\.{attr}\s*=", before_registration), (
             f"composer_bp.{attr} is never set before registration"
         )

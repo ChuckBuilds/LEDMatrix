@@ -13,6 +13,7 @@ its requests through a session so it can identify itself to ESPN, so patching
 the module-level requests.get would no longer intercept anything.
 """
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -114,15 +115,25 @@ class TestGetOdds:
         assert result == {'spread': -3.0}
         mock_get.assert_not_called()
 
-    def test_cached_no_odds_sentinel_returned_verbatim(
+    def test_cached_no_odds_marker_is_a_hit_but_not_odds(
             self, manager, cache_manager, mock_get):
+        # The marker keeps a game with no odds from being re-requested every
+        # update, but it isn't odds: returned as-is, callers saw a truthy
+        # dict and treated the game as having some.
         cache_manager.get_with_auto_strategy.return_value = {'no_odds': True}
 
         result = manager.get_odds('football', 'nfl', '401')
 
-        assert result == {'no_odds': True}
+        assert result is None
         mock_get.assert_not_called()
         assert manager.is_odds_available(result) is False
+
+    def test_the_no_odds_marker_is_not_the_stale_fallback_either(
+            self, manager, cache_manager, mock_get):
+        mock_get.side_effect = requests.exceptions.ConnectionError("down")
+        cache_manager.get_with_auto_strategy.side_effect = [None, {'no_odds': True}]
+
+        assert manager.get_odds('football', 'nfl', '401') is None
 
     def test_success_caches_extracted_data_with_interval_ttl(
             self, manager, cache_manager, mock_get):
@@ -160,6 +171,52 @@ class TestGetOdds:
 
         assert result == {'stale': True}
         assert cache_manager.get_with_auto_strategy.call_count == 2
+
+    def test_a_bad_body_is_reported_as_a_parse_error(
+            self, manager, cache_manager, mock_get, caplog):
+        # requests' JSONDecodeError is a RequestException, so the JSON branch
+        # sat unreachable behind it and a bad body read as a failed fetch.
+        response = _make_response(None)
+        response.json.side_effect = requests.exceptions.JSONDecodeError('x', 'doc', 0)
+        mock_get.return_value = response
+        cache_manager.get_with_auto_strategy.side_effect = [None, {'stale': True}]
+
+        with caplog.at_level(logging.ERROR, logger=manager.logger.name):
+            result = manager.get_odds('football', 'nfl', '401')
+
+        assert result == {'stale': True}
+        messages = [r.getMessage() for r in caplog.records]
+        assert any('decoding JSON' in m for m in messages), messages
+        assert not any('Error fetching odds' in m for m in messages), messages
+        # The hold-off is unchanged: a bad body still backs off like a failed
+        # fetch did.
+        assert manager._skip_network_until > 0
+
+    def test_routine_fetches_log_nothing_at_info(
+            self, manager, cache_manager, mock_get, caplog):
+        with caplog.at_level(logging.INFO, logger=manager.logger.name):
+            manager.get_odds('football', 'nfl', '401')          # miss + fetch
+            cache_manager.get_with_auto_strategy.return_value = {'spread': 1}
+            manager.get_odds('football', 'nfl', '401')          # hit
+        assert [r for r in caplog.records if r.levelno == logging.INFO] == []
+
+    def test_debug_off_does_not_serialize_the_response(
+            self, manager, mock_get, caplog):
+        # json.dumps(indent=2) of every odds body ran even with DEBUG off.
+        with caplog.at_level(logging.INFO, logger=manager.logger.name), \
+                patch('src.base_odds_manager.json.dumps') as dumps:
+            assert manager.get_odds('football', 'nfl', '401') == FULL_EXTRACTED
+        dumps.assert_not_called()
+
+    def test_debug_on_still_logs_the_raw_response(
+            self, manager, mock_get, caplog):
+        with caplog.at_level(logging.DEBUG, logger=manager.logger.name):
+            manager.get_odds('football', 'nfl', '401')
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(m.startswith('Received raw odds data from ESPN: {')
+                   for m in messages), messages
+        assert any(m.startswith('Returning extracted odds data: {')
+                   for m in messages), messages
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +399,6 @@ class TestLoadConfiguration:
             'base_odds_manager': {
                 'update_interval': 100,
                 'timeout': 5,
-                'cache_ttl': 42,
             }
         }
 
@@ -352,7 +408,6 @@ class TestLoadConfiguration:
         # Key/attr mismatch pin: the config key is 'timeout' but the
         # attribute is request_timeout.
         assert manager.request_timeout == 5
-        assert manager.cache_ttl == 42
 
     def test_get_config_raising_keeps_defaults(self, cache_manager):
         config_manager = MagicMock()
@@ -362,4 +417,3 @@ class TestLoadConfiguration:
 
         assert manager.update_interval == 3600
         assert manager.request_timeout == 5
-        assert manager.cache_ttl == 1800

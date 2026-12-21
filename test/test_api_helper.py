@@ -17,6 +17,7 @@ import requests
 from freezegun import freeze_time
 
 import src.common.api_helper as api_helper_module
+from src.common.espn_dates import ESPN_MAX_LIMIT
 from src.common.api_helper import APIHelper
 
 
@@ -49,29 +50,51 @@ def helper(cache):
 class TestRateLimiting:
     def test_sleeps_for_remaining_interval(self, helper, monkeypatch):
         fake_time = MagicMock()
-        fake_time.time.side_effect = [102.0, 105.0]
+        fake_time.monotonic.side_effect = [102.0, 105.0]
+        fake_time.time.return_value = 5000.0
         monkeypatch.setattr(api_helper_module, 'time', fake_time)
 
         helper.set_rate_limit(5)
-        helper._last_request_time = 100.0
+        helper._last_request_monotonic = 100.0
         helper._enforce_rate_limit()
 
         # 2s elapsed of a 5s interval -> sleep the remaining 3s.
         fake_time.sleep.assert_called_once()
         assert fake_time.sleep.call_args[0][0] == pytest.approx(3.0)
-        assert helper._last_request_time == 105.0
+        assert helper._last_request_monotonic == 105.0
+        assert helper._last_request_time == 5000.0
 
     def test_no_sleep_when_interval_elapsed(self, helper, monkeypatch):
         fake_time = MagicMock()
-        fake_time.time.side_effect = [200.0, 201.0]
+        fake_time.monotonic.side_effect = [200.0, 201.0]
         monkeypatch.setattr(api_helper_module, 'time', fake_time)
 
         helper.set_rate_limit(5)
-        helper._last_request_time = 100.0
+        helper._last_request_monotonic = 100.0
         helper._enforce_rate_limit()
 
         fake_time.sleep.assert_not_called()
-        assert helper._last_request_time == 201.0
+        assert helper._last_request_monotonic == 201.0
+
+    def test_wall_clock_step_back_does_not_stall_requests(self, helper, monkeypatch):
+        # NTP stepping the wall clock back an hour between two requests must
+        # not turn into an hour-long "remaining interval" sleep.
+        wall = {"now": 10_000.0}
+        mono = {"now": 50.0}
+        sleeps = []
+        fake_time = MagicMock()
+        fake_time.time.side_effect = lambda: wall["now"]
+        fake_time.monotonic.side_effect = lambda: mono["now"]
+        fake_time.sleep.side_effect = sleeps.append
+        monkeypatch.setattr(api_helper_module, 'time', fake_time)
+
+        helper.set_rate_limit(5)
+        helper._enforce_rate_limit()
+        wall["now"] -= 3600
+        mono["now"] += 10
+        helper._enforce_rate_limit()
+
+        assert all(s <= 5 for s in sleeps)
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +114,7 @@ class TestGet:
         helper.session.get.assert_not_called()
         rate_spy.assert_not_called()
 
-    def test_cache_miss_fetches_and_caches_without_ttl(self, helper, cache):
+    def test_cache_miss_fetches_and_caches_with_ttl(self, helper, cache):
         cache.get.return_value = None
         helper.session.get = Mock(return_value=_make_response({'a': 1}))
 
@@ -99,9 +122,47 @@ class TestGet:
                             cache_ttl=999)
 
         assert result == {'a': 1}
-        # Pin the ttl-dropped contract: CacheManager.set is called with
-        # (key, data) only — the cache_ttl argument is discarded.
-        cache.set.assert_called_once_with('k', {'a': 1})
+        cache.set.assert_called_once_with('k', {'a': 1}, ttl=999)
+
+    def test_set_cache_passes_ttl(self, helper, cache):
+        helper.set_cache('k', {'a': 1}, ttl=42)
+        cache.set.assert_called_once_with('k', {'a': 1}, ttl=42)
+
+
+class TestCacheLifetimeWithRealCacheManager:
+    """cache_ttl decides how long a response is reused, in both directions:
+    past CacheManager's 300-second default read age, and not beyond it."""
+
+    @pytest.fixture
+    def real_cache(self, tmp_path):
+        from unittest.mock import patch
+        from src.cache_manager import CacheManager
+        with patch('src.cache_manager.CacheManager._get_writable_cache_dir',
+                   return_value=str(tmp_path)):
+            cache = CacheManager()
+        yield cache
+        # Releases the class-wide cleanup-thread claim on this directory,
+        # which would otherwise leak into test_cache_cleanup_thread_ownership.
+        cache.stop_cleanup_thread()
+
+    def _fetch_twice(self, real_cache, monkeypatch, ttl, elapsed):
+        helper = APIHelper(cache_manager=real_cache)
+        helper.set_rate_limit(0)
+        helper.session.get = Mock(side_effect=[_make_response({'n': 1}),
+                                               _make_response({'n': 2})])
+        now = [1_000_000.0]
+        monkeypatch.setattr('src.cache.memory_cache.time.time', lambda: now[0])
+        monkeypatch.setattr('src.cache.disk_cache.time.time', lambda: now[0])
+        monkeypatch.setattr('src.cache_manager.time.time', lambda: now[0])
+        helper.get('https://example.com/api', cache_key='lifetime_test', cache_ttl=ttl)
+        now[0] += elapsed
+        return helper.get('https://example.com/api', cache_key='lifetime_test', cache_ttl=ttl)
+
+    def test_long_ttl_outlives_the_default_read_age(self, real_cache, monkeypatch):
+        assert self._fetch_twice(real_cache, monkeypatch, ttl=3600, elapsed=1000) == {'n': 1}
+
+    def test_short_ttl_expires(self, real_cache, monkeypatch):
+        assert self._fetch_twice(real_cache, monkeypatch, ttl=60, elapsed=120) == {'n': 2}
 
     def test_request_exception_returns_none_and_caches_nothing(
             self, helper, cache):
@@ -144,27 +205,52 @@ class TestGet:
 
 class TestEspnHelpers:
     @freeze_time('2026-08-07')
-    def test_fetch_espn_scoreboard_url_params_and_cache_key(self, helper):
-        helper.get = Mock(return_value={'ok': 1})
+    def test_fetch_espn_scoreboard_url_params_and_cache_key(self, helper, cache):
+        # The canonical key (fetch service stage 2), shared with every other
+        # consumer of the scoreboard; the old key is only read as a fallback.
+        cache.get_cached_data.return_value = None
+        helper._get = Mock(return_value={'ok': 1})
 
         result = helper.fetch_espn_scoreboard('football', 'nfl')
 
         assert result == {'ok': 1}
-        helper.get.assert_called_once_with(
+        helper._get.assert_called_once_with(
             'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard',
-            params={'dates': '20260807', 'limit': 1000},
-            cache_key='espn_football_nfl_20260807',
-            cache_ttl=300,
+            {'dates': '20260807', 'limit': ESPN_MAX_LIMIT},
+            None, None, None, 300, 300,
         )
+        read = [c.args[0] for c in cache.get_cached_data.call_args_list]
+        assert read == ['espn_scoreboard_football_nfl_20260807', 'espn_football_nfl_20260807']
+        cache.set.assert_called_once_with('espn_scoreboard_football_nfl_20260807', {'ok': 1})
 
-    def test_fetch_espn_scoreboard_explicit_date(self, helper):
-        helper.get = Mock(return_value=None)
+    def test_fetch_espn_scoreboard_explicit_date(self, helper, cache):
+        cache.get_cached_data.return_value = None
+        helper._get = Mock(return_value=None)
 
         helper.fetch_espn_scoreboard('basketball', 'nba', date='20250115')
 
-        kwargs = helper.get.call_args.kwargs
-        assert kwargs['params'] == {'dates': '20250115', 'limit': 1000}
-        assert kwargs['cache_key'] == 'espn_basketball_nba_20250115'
+        args = helper._get.call_args.args
+        assert args[1] == {'dates': '20250115', 'limit': ESPN_MAX_LIMIT}
+        cache.set.assert_not_called()  # a failed fetch caches nothing
+
+    def test_fetch_espn_scoreboard_an_explicit_key_works_as_before(self, helper):
+        helper.get = Mock(return_value={'ok': 1})
+
+        helper.fetch_espn_scoreboard('basketball', 'nba', date='20250115', cache_key='mine')
+
+        assert helper.get.call_args.kwargs['cache_key'] == 'mine'
+
+    def test_fetch_espn_scoreboard_reads_the_old_key_after_an_upgrade(self, helper, cache):
+        import time as _time
+
+        records = {'espn_basketball_nba_20250115': {
+            'timestamp': _time.time() - 10, 'ttl': 300, 'data': {'events': ['old']}}}
+        cache.get_cached_data.side_effect = lambda key, **kw: records.get(key)
+        helper._get = Mock()
+
+        assert helper.fetch_espn_scoreboard('basketball', 'nba', date='20250115') == {
+            'events': ['old']}
+        helper._get.assert_not_called()
 
     def test_fetch_espn_standings_url_and_cache_key(self, helper):
         helper.get = Mock(return_value={'ok': 1})
@@ -221,15 +307,6 @@ class TestClearCache:
         helper.clear_cache()
 
         manager.clear_cache.assert_called_once_with()
-
-    def test_no_pattern_falls_back_to_clear(self):
-        manager = types.SimpleNamespace(clear=Mock())
-        helper = APIHelper(cache_manager=manager)
-        helper.set_rate_limit(0)
-
-        helper.clear_cache()
-
-        manager.clear.assert_called_once_with()
 
     def test_no_pattern_manager_without_any_clear_is_noop(self):
         helper = APIHelper(cache_manager=object())

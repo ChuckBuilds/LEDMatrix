@@ -12,107 +12,41 @@
                             if (!target) {
                                 console.warn('[HTMX] Target is null, skipping swap');
                                 event.detail.shouldSwap = false;
-                                return false;
+                                return;
                             }
                             
                             // Check if target is a valid DOM element
                             if (!(target instanceof Element)) {
                                 console.warn('[HTMX] Target is not a valid Element, skipping swap');
                                 event.detail.shouldSwap = false;
-                                return false;
+                                return;
                             }
                             
                             // Check if target has a parent node (required for insertBefore)
                             if (!target.parentNode) {
                                 console.warn('[HTMX] Target has no parent node, skipping swap');
                                 event.detail.shouldSwap = false;
-                                return false;
+                                return;
                             }
                             
                             // Ensure target is in the DOM
                             if (!document.body.contains(target) && !document.head.contains(target)) {
                                 console.warn('[HTMX] Target is not in DOM, skipping swap');
                                 event.detail.shouldSwap = false;
-                                return false;
+                                return;
                             }
                             
                             // Additional check: ensure parent is also in DOM
                             if (target.parentNode && !document.body.contains(target.parentNode) && !document.head.contains(target.parentNode)) {
                                 console.warn('[HTMX] Target parent is not in DOM, skipping swap');
                                 event.detail.shouldSwap = false;
-                                return false;
                             }
-                            
-                            // All checks passed, allow swap
-                            return true;
                         } catch (e) {
                             // If validation fails, cancel swap
                             console.warn('[HTMX] Error validating target:', e);
                             event.detail.shouldSwap = false;
-                            return false;
                         }
                     });
-                    
-                    // Suppress HTMX insertBefore errors and other noisy errors - they're harmless but noisy
-                    const originalError = console.error;
-                    const originalWarn = console.warn;
-                    
-                    console.error = function(...args) {
-                        const errorStr = args.join(' ');
-                        const errorStack = args.find(arg => arg && typeof arg === 'string' && arg.includes('htmx')) || '';
-                        
-                        // Suppress HTMX insertBefore errors (comprehensive check)
-                        // These occur when HTMX tries to swap content but the target element is null
-                        // Usually happens due to timing/race conditions and is harmless
-                        if (errorStr.includes("insertBefore") || 
-                            errorStr.includes("Cannot read properties of null") ||
-                            errorStr.includes("reading 'insertBefore'")) {
-                            // Check if it's from HTMX by looking at stack trace or error string
-                            // Also check the call stack if available
-                            const isHtmxError = errorStr.includes('htmx') ||
-                                               errorStack.includes('htmx') ||
-                                               args.some(arg => {
-                                                   if (typeof arg === 'string') {
-                                                       return arg.includes('htmx');
-                                                   }
-                                                   // Check error objects for stack traces
-                                                   if (arg && typeof arg === 'object' && arg.stack) {
-                                                       return arg.stack.includes('htmx');
-                                                   }
-                                                   return false;
-                                               });
-                            
-                            if (isHtmxError) {
-                                return; // Suppress - this is a harmless HTMX timing/race condition issue
-                            }
-                        }
-                        
-                        // Suppress script execution errors from malformed HTML
-                        if (errorStr.includes("Failed to execute 'appendChild' on 'Node'") ||
-                            errorStr.includes("Failed to execute 'insertBefore' on 'Node'")) {
-                            if (errorStr.includes('Unexpected token')) {
-                                return; // Suppress malformed HTML errors
-                            }
-                        }
-                        originalError.apply(console, args);
-                    };
-                    
-                    console.warn = function(...args) {
-                        const warnStr = args.join(' ');
-                        // Suppress Permissions-Policy warnings (harmless browser warnings)
-                        if (warnStr.includes('Permissions-Policy header') ||
-                            warnStr.includes('Unrecognized feature') ||
-                            warnStr.includes('Origin trial controlled feature') ||
-                            warnStr.includes('browsing-topics') ||
-                            warnStr.includes('run-ad-auction') ||
-                            warnStr.includes('join-ad-interest-group') ||
-                            warnStr.includes('private-state-token') ||
-                            warnStr.includes('private-aggregation') ||
-                            warnStr.includes('attribution-reporting')) {
-                            return; // Suppress - these are harmless browser feature warnings
-                        }
-                        originalWarn.apply(console, args);
-                    };
                     
                     // Handle HTMX errors gracefully with detailed logging
                     document.body.addEventListener('htmx:responseError', function(event) {
@@ -174,12 +108,15 @@
                     // that same partial would have that script still un-run
                     // when Alpine evaluates x-data, permanently failing with
                     // "wifiSetup is not defined" (Alpine does not retry).
-                    // Disable htmx's own native script re-execution so the
-                    // same script doesn't also run a second time via settle.
-                    if (typeof htmx !== 'undefined' && htmx.config) {
-                        htmx.config.allowScriptTags = false;
-                    }
+                    // htmx's own script handling is switched off here, in the
+                    // handler, rather than once at setup: base.html injects
+                    // htmx with a dynamic <script>, so at setup htmx is usually
+                    // not defined yet and the switch never took effect. htmx
+                    // then tried to run each script again in its settle phase,
+                    // found it already replaced (no parent) and threw, which
+                    // also skipped the rest of that swap's settle tasks.
                     document.body.addEventListener('htmx:afterSwap', function(event) {
+                        htmx.config.allowScriptTags = false;
                         const target = event.detail && event.detail.target;
                         if (!target || !(target instanceof Element)) return;
                         target.querySelectorAll('script').forEach(function(oldScript) {

@@ -32,7 +32,7 @@ composer_bp = Blueprint('composer', __name__)
 
 # Module-level attributes injected by app.py at registration time
 composer_bp.config_manager = None
-composer_bp.plugin_manager = None
+composer_bp.plugin_catalog = None
 composer_bp.plugins_dir = None
 composer_bp.project_root = None
 
@@ -900,9 +900,9 @@ def install_locally():
         return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
 
     # Trigger plugin discovery so it shows up in the Plugin Manager immediately
-    if composer_bp.plugin_manager:
+    if composer_bp.plugin_catalog:
         try:
-            composer_bp.plugin_manager.discover_plugins()
+            composer_bp.plugin_catalog.discover_plugins()
         except Exception as exc:
             logger.warning('discover_plugins() failed after composer install: %s', exc)
 

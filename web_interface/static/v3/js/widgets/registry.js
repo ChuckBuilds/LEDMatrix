@@ -1,3 +1,4 @@
+/* global debugLog */
 /**
  * LEDMatrix Widget Registry
  * 
@@ -50,7 +51,7 @@
                 this._handlers.set(widgetName, definition.handlers);
             }
             
-            console.log(`[WidgetRegistry] Registered widget: ${widgetName}`);
+            if (window.debugLog) window.debugLog(`[WidgetRegistry] Registered widget: ${widgetName}`);
             return true;
         },
         
@@ -183,7 +184,7 @@
             const removed = this._widgets.delete(widgetName);
             this._handlers.delete(widgetName);
             if (removed) {
-                console.log(`[WidgetRegistry] Unregistered widget: ${widgetName}`);
+                debugLog(`[WidgetRegistry] Unregistered widget: ${widgetName}`);
             }
             return removed;
         },
@@ -194,7 +195,7 @@
         clear: function() {
             this._widgets.clear();
             this._handlers.clear();
-            console.log('[WidgetRegistry] Cleared all widgets');
+            debugLog('[WidgetRegistry] Cleared all widgets');
         }
     };
     
@@ -212,6 +213,4 @@
             })));
         };
     }
-    
-    console.log('[WidgetRegistry] Widget registry initialized');
 })();

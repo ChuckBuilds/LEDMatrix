@@ -14,6 +14,20 @@ project_dir = os.path.dirname(os.path.abspath(__file__))
 if project_dir not in sys.path:
     sys.path.insert(0, project_dir)
 
+# Cap glibc's malloc arenas before any thread exists (arenas already made
+# stay): the in-process twin of the unit's MALLOC_ARENA_MAX=2, for units
+# installed before that line. A no-op off glibc. See src/malloc_tuning.py.
+from src import malloc_tuning
+malloc_tuning.cap_arenas()
+
+# Under systemd the watchdog clock is already running, and start-up (plugin
+# loads, initial updates) takes far longer than the render loop's limit. Widen
+# it before anything slow is imported; the render loop narrows it again once
+# its first frame is on the panel. A no-op outside systemd. Standard library
+# only -- see src/display_watchdog.py.
+from src import display_watchdog
+display_watchdog.watchdog.begin_startup()
+
 # Parse command-line arguments BEFORE any imports
 parser = argparse.ArgumentParser(description='LEDMatrix Display Controller')
 parser.add_argument('-e', '--emulator', action='store_true',
@@ -31,8 +45,6 @@ if args.emulator:
     print("Using pygame/RGBMatrixEmulator for display")
     print("Press ESC to exit\n")
 
-# Project directory already added above
-
 # Debug output (only in debug mode or emulator mode)
 debug_mode = args.debug or args.emulator or os.environ.get('LEDMATRIX_DEBUG', '').lower() == 'true'
 if debug_mode:
@@ -40,23 +52,6 @@ if debug_mode:
     print(f"DEBUG: Python path[0]: {sys.path[0]}", flush=True)
     print(f"DEBUG: Current working directory: {os.getcwd()}", flush=True)
     print(f"DEBUG: EMULATOR mode: {os.environ.get('EMULATOR', 'false')}", flush=True)
-
-# Additional debugging for plugin system (only in debug mode)
-if debug_mode:
-    try:
-        plugin_system_path = os.path.join(project_dir, 'src', 'plugin_system')
-        if plugin_system_path not in sys.path:
-            sys.path.insert(0, plugin_system_path)
-            print(f"DEBUG: Added plugin_system path to sys.path: {plugin_system_path}", flush=True)
-
-        # Try to import the plugin system directly to get better error info
-        print("DEBUG: Attempting to import src.plugin_system...", flush=True)
-        print("DEBUG: Plugin system import successful", flush=True)
-    except ImportError as e:
-        print(f"DEBUG: Plugin system import failed: {e}", flush=True)
-        print(f"DEBUG: Import error details: {type(e).__name__}", flush=True)
-    except Exception as e:
-        print(f"DEBUG: Unexpected error during plugin system import: {e}", flush=True)
 
 # Configure logging before importing any other modules
 # Use centralized logging configuration

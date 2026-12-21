@@ -26,13 +26,6 @@
 
     const base = window.BaseWidget ? new window.BaseWidget('DatePicker', '1.0.0') : null;
 
-    function escapeHtml(text) {
-        if (base) return base.escapeHtml(text);
-        const div = document.createElement('div');
-        div.textContent = String(text);
-        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-
     function sanitizeId(id) {
         if (base) return base.sanitizeId(id);
         return String(id).replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -75,17 +68,17 @@
                 <div class="relative flex-1">
                     <input type="date"
                            id="${fieldId}_input"
-                           name="${escapeHtml(options.name || fieldId)}"
-                           value="${escapeHtml(currentValue)}"
-                           ${min ? `min="${escapeHtml(min)}"` : ''}
-                           ${max ? `max="${escapeHtml(max)}"` : ''}
-                           ${placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ''}
+                           name="${window.LEDEscape.html(options.name || fieldId)}"
+                           value="${window.LEDEscape.html(currentValue)}"
+                           ${min ? `min="${window.LEDEscape.html(min)}"` : ''}
+                           ${max ? `max="${window.LEDEscape.html(max)}"` : ''}
+                           ${placeholder ? `placeholder="${window.LEDEscape.html(placeholder)}"` : ''}
                            ${disabled ? 'disabled' : ''}
                            ${required ? 'required' : ''}
                            onchange="window.LEDMatrixWidgets.getHandlers('date-picker').onChange('${fieldId}')"
                            class="form-input w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${disabled ? 'bg-gray-100 cursor-not-allowed' : 'bg-white'} text-black pr-10">
                     <div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
-                        <i class="fas fa-calendar-alt text-gray-400"></i>
+                        <i class="fas fa-calendar-alt text-gray-400" aria-hidden="true"></i>
                     </div>
                 </div>
             `;
@@ -96,8 +89,8 @@
                             id="${fieldId}_clear"
                             onclick="window.LEDMatrixWidgets.getHandlers('date-picker').onClear('${fieldId}')"
                             class="ml-2 inline-flex items-center px-2 py-2 text-gray-400 hover:text-gray-600 ${currentValue ? '' : 'hidden'}"
-                            title="Clear">
-                        <i class="fas fa-times"></i>
+                            title="Clear" aria-label="Clear date">
+                        <i class="fas fa-times" aria-hidden="true"></i>
                     </button>
                 `;
             }
@@ -114,7 +107,7 @@
                 } else {
                     constraintText = `Until ${max}`;
                 }
-                html += `<div class="text-xs text-gray-400 mt-1">${escapeHtml(constraintText)}</div>`;
+                html += `<div class="text-xs text-gray-400 mt-1">${window.LEDEscape.html(constraintText)}</div>`;
             }
 
             // Error message area
@@ -189,6 +182,4 @@
             }
         }
     });
-
-    console.log('[DatePickerWidget] Date picker widget registered');
 })();

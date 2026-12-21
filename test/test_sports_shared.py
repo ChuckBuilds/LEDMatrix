@@ -21,8 +21,10 @@ and by 176 byte-identical safety-harness renders. What is genuinely new is:
 import ast
 import os
 import sys
+import time
 import types
 from abc import ABC
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -305,6 +307,294 @@ class TestLiveMixin:
         h._empty_live_streak = 24
         assert h._idle_live_interval() == 900
 
+    # ---- the back-off must not sleep through a kickoff -------------------
+    #
+    # The escalation counts empty looks and nothing else, so an in-season
+    # league a few hours before kickoff looks identical to one months out of
+    # season. Both reach the ceiling, and the ceiling then becomes the blind
+    # spot. Measured on two rigs on 2026-09-19: gaps of up to 928s between
+    # looks, ten of them at or above 900s. That is the "it doesn't pick up new
+    # live games until I restart it" report -- restarting being the one thing
+    # that forces an immediate look.
+
+    def _idle_host(self, streak=24, no_data_interval=300, ceiling=900):
+        h = _LiveHost(no_data_interval=no_data_interval)
+        h.live_idle_max_interval = ceiling
+        h.update_interval = 30
+        h._empty_live_streak = streak
+        return h
+
+    def test_without_a_known_kickoff_the_escalation_is_unchanged(self):
+        h = self._idle_host()
+        assert h._idle_live_interval() == 900
+
+    def test_the_wait_never_runs_past_a_known_kickoff(self):
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() + 120
+        # 900s would sleep straight through a kickoff 2 minutes out.
+        assert 30 <= h._idle_live_interval() <= 120
+
+    def test_a_distant_kickoff_does_not_shorten_the_wait(self):
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() + 6 * 3600
+        assert h._idle_live_interval() == 900
+
+    def test_the_wait_never_drops_below_the_live_cadence(self):
+        # A kickoff one second away must not turn into a one-second poll.
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() + 1
+        assert h._idle_live_interval() == h.update_interval
+
+    def test_just_after_kickoff_it_holds_the_live_cadence(self):
+        # ESPN does not flip a game to in-progress exactly at kickoff, and
+        # each early look would otherwise escalate the back-off further,
+        # precisely when the game is starting.
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() - 60
+        assert h._idle_live_interval() == h.update_interval
+
+    def test_long_after_a_kickoff_the_escalation_returns(self):
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() - (sports_shared._KICKOFF_GRACE_SECONDS + 60)
+        assert h._idle_live_interval() == 900
+
+    def test_a_pending_game_is_recorded_as_the_next_kickoff(self):
+        h = self._idle_host()
+        soon = datetime.now(timezone.utc) + timedelta(minutes=20)
+        h._note_scheduled_start_candidate({"is_live": False, "start_time_utc": soon})
+        assert h._next_scheduled_start_ts == pytest.approx(soon.timestamp(), abs=1)
+
+    def test_the_earliest_pending_game_wins(self):
+        h = self._idle_host()
+        later = datetime.now(timezone.utc) + timedelta(hours=4)
+        sooner = datetime.now(timezone.utc) + timedelta(minutes=30)
+        h._note_scheduled_start_candidate({"start_time_utc": later})
+        h._note_scheduled_start_candidate({"start_time_utc": sooner})
+        assert h._next_scheduled_start_ts == pytest.approx(sooner.timestamp(), abs=1)
+        # ... and a later one does not push the stored kickoff back out.
+        h._note_scheduled_start_candidate({"start_time_utc": later})
+        assert h._next_scheduled_start_ts == pytest.approx(sooner.timestamp(), abs=1)
+
+    def test_a_live_game_is_not_a_kickoff_to_wait_for(self):
+        h = self._idle_host()
+        start = datetime.now(timezone.utc) + timedelta(minutes=5)
+        h._note_scheduled_start_candidate({"is_live": True, "start_time_utc": start})
+        h._note_scheduled_start_candidate({"is_halftime": True, "start_time_utc": start})
+        assert getattr(h, "_next_scheduled_start_ts", None) is None
+
+    def test_a_start_already_past_is_not_recorded(self):
+        h = self._idle_host()
+        gone = datetime.now(timezone.utc) - timedelta(minutes=5)
+        h._note_scheduled_start_candidate({"start_time_utc": gone})
+        assert getattr(h, "_next_scheduled_start_ts", None) is None
+
+    def test_a_stored_kickoff_that_passed_is_replaced_not_pinned(self):
+        # A postponed game must not hold the cadence to a kickoff that never
+        # happens; the next candidate offered replaces it.
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() - 10_000
+        later = datetime.now(timezone.utc) + timedelta(hours=3)
+        h._note_scheduled_start_candidate({"start_time_utc": later})
+        assert h._next_scheduled_start_ts == pytest.approx(later.timestamp(), abs=1)
+
+    def test_junk_candidates_are_ignored_rather_than_raising(self):
+        h = self._idle_host()
+        for junk in (None, "not-a-dict", 42, {}, {"start_time_utc": None},
+                     {"start_time_utc": "2026-09-20T13:00Z"},
+                     {"start_time_utc": object()}):
+            h._note_scheduled_start_candidate(junk)
+        assert getattr(h, "_next_scheduled_start_ts", None) is None
+
+    def test_a_host_without_update_interval_still_clamps(self):
+        # The mixin documents no update_interval requirement.
+        h = _LiveHost(no_data_interval=300)
+        h.live_idle_max_interval = 900
+        h._empty_live_streak = 24
+        h._next_scheduled_start_ts = time.time() - 60
+        assert h._idle_live_interval() == sports_shared._KICKOFF_POLL_FLOOR
+
+    # The regression the 2026-09-20 soak caught: these two methods have to be
+    # tested together. Set _next_scheduled_start_ts by hand and the grace
+    # window looks fine; drive it through the candidate logic the way the live
+    # loop does, and the just-passed kickoff was replaced by the next one on
+    # the card, `now < start` went true again, and the back-off returned to its
+    # ceiling at exactly the wrong moment.
+
+    def test_a_just_passed_kickoff_is_not_replaced_by_the_next_one(self):
+        h = self._idle_host()
+        now = time.time()
+        h._next_scheduled_start_ts = now - 45          # kicked off 45s ago
+        later = datetime.now(timezone.utc) + timedelta(hours=3)
+        h._note_scheduled_start_candidate({"start_time_utc": later})
+        assert h._next_scheduled_start_ts == pytest.approx(now - 45, abs=1)
+
+    def test_and_so_the_grace_window_actually_fires(self):
+        # The end-to-end property: a kickoff moments ago keeps the live cadence
+        # even while the rest of the day's card is being offered.
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() - 45
+        for hours in (3, 4, 7):
+            h._note_scheduled_start_candidate(
+                {"start_time_utc": datetime.now(timezone.utc) + timedelta(hours=hours)})
+        assert h._idle_live_interval() == h.update_interval
+
+    def test_once_the_grace_expires_the_next_kickoff_takes_over(self):
+        h = self._idle_host()
+        h._next_scheduled_start_ts = time.time() - (sports_shared._KICKOFF_GRACE_SECONDS + 60)
+        later = datetime.now(timezone.utc) + timedelta(hours=3)
+        h._note_scheduled_start_candidate({"start_time_utc": later})
+        assert h._next_scheduled_start_ts == pytest.approx(later.timestamp(), abs=1)
+
+    def test_a_nearer_kickoff_does_not_dislodge_the_grace(self):
+        # A game ten minutes out does NOT displace one that kicked off moments
+        # ago, and that is deliberate: while the grace holds we poll at the live
+        # cadence, which is strictly tighter than anything clamping to the
+        # nearer kickoff would give. Letting the candidate win here would set
+        # the wait to ~600s at the exact moment games are starting -- the dead
+        # grace window this change exists to fix.
+        #
+        # The original form of this test asserted the opposite and still passed,
+        # because pytest.approx's default tolerance on a unix timestamp is about
+        # 1790 seconds. Every timestamp assertion here now pins abs=1.
+        h = self._idle_host()
+        passed = time.time() - 45
+        h._next_scheduled_start_ts = passed
+        soon = datetime.now(timezone.utc) + timedelta(minutes=10)
+        h._note_scheduled_start_candidate({"start_time_utc": soon})
+        assert h._next_scheduled_start_ts == pytest.approx(passed, abs=1)
+        # The safety property that makes it correct: 30s beats 600s.
+        assert h._idle_live_interval() == h.update_interval
+
+    # ---- every pending kickoff is honoured, not just the first ------------
+    #
+    # One stored kickoff held the slot through its grace and refused every
+    # later one; a later one that had passed by the time the grace ended was
+    # refused again as "already past". So of two favourites kicking off ten
+    # minutes apart, the second lost its grace: if ESPN had not flipped it live
+    # by the end of the FIRST game's grace, the back-off returned to its
+    # ceiling and the game was noticed up to that late. That bites whenever the
+    # first game is not live by then -- a rain delay, a postponement, ESPN slow
+    # to flip it -- since a live first game keeps the live cadence anyway.
+
+    @staticmethod
+    def _replay(monkeypatch, kickoffs, flips, until, poll=30, ceiling=900):
+        """Drive a live manager's idle loop over a schedule on a fake clock.
+
+        ``kickoffs`` are start offsets in seconds from t=0 (the first look),
+        ``flips`` how long after its start ESPN reports each game live (None:
+        postponed, never live). Every
+        look offers each not-yet-live game, as the live loop does, then sleeps
+        for whatever the back-off returns. Returns, per game, how long after it
+        went live it was first seen live -- None if never.
+        """
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(sports_shared.time, "time", lambda: clock[0])
+        h = _LiveHost(no_data_interval=300)
+        h.live_idle_max_interval = ceiling
+        h.update_interval = poll
+        h._empty_live_streak = 30          # idle all morning: at the ceiling
+        t0 = clock[0]
+        seen = [None] * len(kickoffs)
+        while clock[0] - t0 < until:
+            now = clock[0] - t0
+            live = [f is not None and k + f <= now for k, f in zip(kickoffs, flips)]
+            for i, is_live in enumerate(live):
+                if is_live and seen[i] is None:
+                    seen[i] = now - (kickoffs[i] + flips[i])
+                start = datetime.fromtimestamp(t0 + kickoffs[i], tz=timezone.utc)
+                h._note_scheduled_start_candidate(
+                    {"is_live": is_live, "is_halftime": False,
+                     "start_time_utc": start})
+            # A real board keeps polling at the live cadence while anything is
+            # live; a game here stays live for an hour after it flips.
+            on = any(f is not None and k + f <= now < k + f + 3600
+                     for k, f in zip(kickoffs, flips))
+            h._note_live_fetch(on)
+            clock[0] += poll if on else h._idle_live_interval()
+            assert len(getattr(h, "_later_scheduled_starts", None) or ())                 <= sports_shared._KICKOFF_QUEUE_MAX
+        return seen
+
+    @pytest.mark.parametrize("kickoffs,flips", [
+        # (start offsets, ESPN's flip delay per game), both in seconds.
+        pytest.param([1800], [120], id="one kickoff, flipped 2 min late"),
+        pytest.param([1800, 2400], [0, 840],
+                     id="first live on time, the second flipped 14 min late"),
+        pytest.param([1800, 2400], [None, 840],
+                     id="first postponed, the second 10 min later flipped 14 min late"),
+        pytest.param([1800, 2400], [1200, 840],
+                     id="first in a 20 min delay, the second flipped 14 min late"),
+        pytest.param([1800, 2100, 2520], [None, None, 600],
+                     id="three inside one grace, the last flipped 10 min late"),
+        pytest.param([1800, 1800, 2400], [None, None, 700],
+                     id="two at the same time, then one 10 min later"),
+        pytest.param([1800, 2700], [None, 840],
+                     id="second kickoff 15 min later, flipped 14 min late"),
+        pytest.param([1800 + 60 * i for i in range(20)],
+                     [None] * 19 + [840],
+                     id="twenty kickoffs a minute apart overflow the queue"),
+    ])
+    def test_every_pending_kickoff_gets_its_grace(self, monkeypatch, kickoffs, flips):
+        seen = self._replay(monkeypatch, kickoffs, flips,
+                            until=max(kickoffs) + 3 * 3600)
+        late = [s for s, f in zip(seen, flips)
+                if f is not None and (s is None or s > 30)]
+        assert not late, "games noticed late (s after going live): %r" % (seen,)
+
+    def test_a_kickoff_that_never_flips_costs_one_grace_then_backs_off(self, monkeypatch):
+        # A postponed game keeps the live cadence for its grace and no longer:
+        # remembering more kickoffs must not pin the poll to dead ones.
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(sports_shared.time, "time", lambda: clock[0])
+        h = self._idle_host()
+        t0 = clock[0]
+        for offset in (600, 900):
+            h._note_scheduled_start_candidate(
+                {"start_time_utc": datetime.fromtimestamp(t0 + offset, tz=timezone.utc)})
+        clock[0] = t0 + 900 + sports_shared._KICKOFF_GRACE_SECONDS - 1
+        assert h._idle_live_interval() == h.update_interval
+        clock[0] = t0 + 900 + sports_shared._KICKOFF_GRACE_SECONDS + 1
+        assert h._idle_live_interval() == 900
+        assert not getattr(h, "_later_scheduled_starts", None)
+
+    def test_a_queued_kickoff_past_its_own_grace_is_skipped(self, monkeypatch):
+        # After a long sleep (or a run of looks that never woke the manager)
+        # several queued kickoffs may have gone stale at once. The one still
+        # inside its grace must win, not the first stale one in the queue.
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(sports_shared.time, "time", lambda: clock[0])
+        h = self._idle_host()
+        t0 = clock[0]
+        for offset in (600, 700, 1500):
+            h._note_scheduled_start_candidate(
+                {"start_time_utc": datetime.fromtimestamp(t0 + offset, tz=timezone.utc)})
+        clock[0] = t0 + 1500 + 150     # 600 and 700 are past their grace
+        assert h._idle_live_interval() == h.update_interval
+        assert h._next_scheduled_start_ts == t0 + 1500
+
+    def test_the_queue_keeps_the_earliest_kickoffs(self, monkeypatch):
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(sports_shared.time, "time", lambda: clock[0])
+        h = self._idle_host()
+        t0 = clock[0]
+        cap = sports_shared._KICKOFF_QUEUE_MAX
+        for offset in reversed(range(1, cap + 6)):          # latest first
+            h._note_scheduled_start_candidate(
+                {"start_time_utc": datetime.fromtimestamp(t0 + 600 * offset, tz=timezone.utc)})
+        assert h._next_scheduled_start_ts == t0 + 600
+        assert h._later_scheduled_starts == [t0 + 600 * i for i in range(2, cap + 2)]
+
+    def test_a_kickoff_offered_twice_is_kept_once(self, monkeypatch):
+        clock = [1_800_000_000.0]
+        monkeypatch.setattr(sports_shared.time, "time", lambda: clock[0])
+        h = self._idle_host()
+        t0 = clock[0]
+        for _ in range(3):
+            for offset in (600, 1200):
+                h._note_scheduled_start_candidate(
+                    {"start_time_utc": datetime.fromtimestamp(t0 + offset, tz=timezone.utc)})
+        assert h._next_scheduled_start_ts == t0 + 600
+        assert h._later_scheduled_starts == [t0 + 1200]
+
     def test_finding_a_live_game_resets_the_streak(self):
         h = _LiveHost()
         h._note_live_fetch(False)
@@ -374,3 +664,91 @@ class TestPluginDirIsToldNotDeduced:
         assert host._schema_font_size("score") == 16, (
             "without the schema this is None, which is what made a configured "
             "size look user-chosen and skipped the grid snap")
+class TestUnshareKeepsTheLayoutEngine:
+    """``_unshare_element_fonts`` rebuilds a face; the rebuild must be pinned.
+
+    This body did move verbatim from the plugins, but it is the one that
+    rebuilds a font, and it rebuilt through bare ``ImageFont.truetype`` --
+    taking PIL's default layout engine rather than the one
+    ``src.common.font_layout`` pins. Raqm and Basic disagree on fractional
+    advances, so a re-instantiated face could measure differently from the
+    shared face it replaced, on any machine where Raqm is installed. That is
+    invisible on a Raqm-less runner, which is why this asserts on the loader
+    rather than on the resulting engine value.
+    """
+
+    def _host(self):
+        import logging
+        return type("H", (SportsCoreSharedMixin,), {
+            "logger": logging.getLogger("test_sports_shared")})()
+
+    def _face(self, size=10):
+        from src.common.font_layout import load_truetype
+        return load_truetype(
+            os.path.join("assets", "fonts", "PressStart2P-Regular.ttf"), size)
+
+    def test_rebuild_goes_through_the_pinned_loader(self, monkeypatch):
+        import src.common.font_layout as fl
+
+        # Built before patching: _face() uses the same loader, so patching
+        # first would let the fixture's own call satisfy the assertion.
+        shared = self._face()
+
+        calls = []
+        real = fl.load_truetype
+
+        def spy(font, size, **kwargs):
+            calls.append((font, size))
+            return real(font, size, **kwargs)
+
+        monkeypatch.setattr(fl, "load_truetype", spy)
+        fonts = {"score": shared, "time": shared}
+        self._host()._unshare_element_fonts(fonts)
+        assert fonts["time"] is not shared, "the duplicate should have been rebuilt"
+        assert calls, "the rebuild must go through the pinned loader"
+
+    def test_rebuilt_face_measures_like_the_one_it_replaced(self):
+        shared = self._face()
+        fonts = {"score": shared, "time": shared}
+        self._host()._unshare_element_fonts(fonts)
+        assert fonts["time"].getlength("88-88") == shared.getlength("88-88")
+
+
+class TestPromotedLayoutOffset:
+    """_get_layout_offset moved here so every scoreboard reads offsets the
+    way the scroll card does.
+
+    Each plugin still carries its own copy in its bundled sports.py, which
+    wins by MRO. That is the migration property: adopting this is a
+    deletion in the plugin, and until that deletion nothing changes.
+    """
+
+    CONFIG = {"customization": {
+        "layout": {"score": {"y_offset": -3}},
+        "modes": {"recent": {"layout": {"score": {"y_offset": 9}}}},
+    }}
+
+    def _host(self, **attrs):
+        return type("H", (SportsCoreSharedMixin,),
+                    dict({"config": self.CONFIG}, **attrs))()
+
+    def test_it_reads_the_configured_offset(self):
+        assert self._host()._get_layout_offset("score", "y_offset") == -3
+
+    def test_it_resolves_through_an_alias(self):
+        """What a plugin gains by deleting its own copy: the style block
+        says score_text where the layout block says score."""
+        assert self._host()._get_layout_offset("score_text", "y_offset") == -3
+
+    def test_skin_mode_selects_the_per_mode_offset(self):
+        assert self._host(SKIN_MODE="recent")._get_layout_offset(
+            "score", "y_offset") == 9
+
+    def test_a_plugins_own_copy_still_wins(self):
+        """Until a plugin deletes its copy, this changes nothing for it."""
+        host = self._host(
+            _get_layout_offset=lambda self, element, axis, default=0: 99)
+        assert host._get_layout_offset("score", "y_offset") == 99
+
+    def test_an_unset_offset_is_the_default(self):
+        assert self._host()._get_layout_offset("nothing", "y_offset", 5) == 5

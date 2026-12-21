@@ -82,7 +82,7 @@ def client():
     # the originals and restore them on teardown so this fixture can't leak
     # its mocks into tests that run afterward.
     original_config_manager = getattr(pv.pages_v3, "config_manager", None)
-    original_plugin_manager = getattr(pv.pages_v3, "plugin_manager", None)
+    original_plugin_manager = getattr(pv.pages_v3, "plugin_catalog", None)
 
     mock_cm = MagicMock()
     mock_cm.load_config.return_value = SMOKE_CONFIG
@@ -92,7 +92,6 @@ def client():
     pv.pages_v3.config_manager = mock_cm
 
     mock_pm = MagicMock()
-    mock_pm.plugins = {}
     mock_pm.get_all_plugin_info.return_value = [
         {"id": "clock", "name": "Clock"},
         {"id": "ledmatrix-weather", "name": "Weather"},
@@ -100,7 +99,7 @@ def client():
     mock_pm.get_plugin_display_modes.side_effect = (
         lambda pid: PLUGIN_MODES.get(pid, [])
     )
-    pv.pages_v3.plugin_manager = mock_pm
+    pv.pages_v3.plugin_catalog = mock_pm
 
     # Same dual registration as web_interface/app.py: un-prefixed primary,
     # /v3 kept as a working legacy alias.
@@ -110,7 +109,7 @@ def client():
         yield app.test_client()
     finally:
         pv.pages_v3.config_manager = original_config_manager
-        pv.pages_v3.plugin_manager = original_plugin_manager
+        pv.pages_v3.plugin_catalog = original_plugin_manager
 
 
 # (path, [markers that must appear in the body])
@@ -144,6 +143,8 @@ def test_legacy_v3_alias_serves_the_same_partials(client, path):
 
 STATIC_ASSETS = [
     "/static/v3/app.css",
+    "/static/v3/tailwind.css",
+    "/static/v3/plugin-frame.css",
     "/static/v3/app.js",
     "/static/v3/manifest.json",
     "/static/v3/icons/icon-192.png",
@@ -164,6 +165,18 @@ def test_static_asset_served(client, asset):
     assert len(resp.data) > 0
 
 
+def test_widget_bundle_is_served_and_requested(client):
+    """base.html loads every widget through one versioned bundle request."""
+    page = client.get("/").get_data(as_text=True)
+    assert "/assets/widgets.js?v=" in page
+    resp = client.get("/assets/widgets.js")
+    assert resp.status_code == 200
+    assert resp.mimetype == "application/javascript"
+    body = resp.get_data(as_text=True)
+    assert body.index("/* registry.js */") < body.index("/* notification.js */")
+    assert "/* plugin-loader.js */" in body
+
+
 def test_durations_page_groups_by_plugin(client):
     """One duration input per display mode of each enabled plugin, plus the
     leftover group for saved keys no enabled plugin owns."""
@@ -172,6 +185,28 @@ def test_durations_page_groups_by_plugin(client):
         [m for modes in PLUGIN_MODES.values() for m in modes]
     )  # each mode: id= and name=
     assert "Other saved entries" in body
+
+
+def test_durations_page_leaves_unsaved_modes_blank(client):
+    """A saved duration overrides the plugin's own, so the page must not
+    pre-fill one for every mode: the first save would pin them all. Unsaved
+    modes are blank, with the plugin's duration as the placeholder."""
+    import copy
+    from web_interface.blueprints import pages_v3 as pv
+    config = copy.deepcopy(SMOKE_CONFIG)
+    config["clock"]["display_duration"] = 20
+    config["display"]["display_durations"] = {"weather_current": 40}
+    pv.pages_v3.config_manager.load_config.return_value = config
+    body = client.get("/partials/durations").get_data(as_text=True)
+
+    def field(mode):
+        start = body.index(f'id="duration__{mode}"')
+        return body[start:body.index(">", start)]
+
+    assert 'value=""' in field("clock") and 'placeholder="20"' in field("clock")
+    assert 'value="40"' in field("weather_current")
+    assert 'value=""' in field("weather_daily")
+    assert 'placeholder="15"' in field("weather_daily")
 
 
 def test_display_advanced_section_contains_tuning_fields(client):

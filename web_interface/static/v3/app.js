@@ -1,21 +1,38 @@
-/* global showNotification, updateSystemStats, updateDisplayPreview, htmx, debugLog */
-// LED Matrix v3 JavaScript
-// Additional helpers for HTMX and Alpine.js integration
-
-// Global notification system
-window.showNotification = function(message, type = 'info') {
-    // Use Alpine.js notification if available
-    if (window.Alpine) {
-        // This would trigger the Alpine.js notification system
-        const event = new CustomEvent('show-notification', {
-            detail: { message, type }
-        });
-        document.dispatchEvent(event);
-    } else {
-        // Fallback notification — user-facing last resort, so never gated
-        console.info(`${type}: ${message}`);
-    }
-};
+/* global showNotification */
+/*
+ * app.js -- page-wide behaviour that is not the Alpine app itself.
+ *
+ * Deferred, first of the scripts at the end of <body>; after app-shell.js
+ * and Alpine.
+ *
+ * Load order (templates/v3/base.html):
+ *   <head>, blocking:  debugLog and theme inline scripts; the htmx loader
+ *                      (injects htmx.min.js with a dynamic <script>);
+ *                      js/htmx-config.js; the loadPartialDirect fallback;
+ *                      js/app-early.js
+ *   <head>, defer:     js/app-shell.js, then js/alpinejs.min.js (Alpine
+ *                      starts as soon as it runs, so app-shell.js's app()
+ *                      is the one Alpine uses)
+ *   end of <body>, defer, in this order: app.js, js/tooltips.js,
+ *                      js/settings-search.js, js/utils/dialog.js,
+ *                      js/plugins/api_client.js,
+ *                      state_manager.js, install_manager.js, list_filter.js,
+ *                      the widget bundle (web_interface/widget_bundle.py),
+ *                      plugins_manager.js
+ *   Tab partials arrive later through htmx; their inline scripts run on
+ *   htmx:afterSwap (js/htmx-config.js).
+ *
+ * Owns: button loading states and the fallback result toast for htmx
+ * requests; the unsaved-changes guard for plugin config forms; the "restart
+ * the display" banner; the floating live preview; aria-current on the nav;
+ * the mobile nav drawer's keyboard handling; header widget placement.
+ *
+ * Globals: showSaveResult, showRestartPending, noteRestartRequired,
+ * dismissRestartPending, restartPendingNow, toggleFloatingPreview,
+ * applyFloatingPreviewSize,
+ * cycleFloatingPreviewSize, updateFloatingPreviewVisibility,
+ * previewPluginNow, updateNavAriaCurrent, placeHeaderWidgets.
+ */
 
 // HTMX response handlers
 document.body.addEventListener('htmx:beforeRequest', function(event) {
@@ -37,9 +54,17 @@ document.body.addEventListener('htmx:afterRequest', function(event) {
         if (textEl) textEl.style.opacity = '1';
     }
 
-    // Handle response notifications
+    // Show the server's message, unless the element that made the request
+    // (or its form) has its own after-request handler: every such handler in
+    // the templates reports the result itself, and this used to repeat it,
+    // so each save showed two toasts. A form whose page module reports the
+    // result instead (a js/pages/*.js listener for htmx:afterRequest) is
+    // marked data-reports-result.
     const response = event.detail.xhr;
-    if (response && response.responseText) {
+    const elt = event.detail.elt;
+    const reportsItself = elt && elt.closest &&
+        elt.closest('[hx-on\\:\\:after-request], [hx-on\\:htmx\\:after-request], [data-reports-result]');
+    if (!reportsItself && response && response.responseText) {
         try {
             const data = JSON.parse(response.responseText);
             if (data.message) {
@@ -50,18 +75,54 @@ document.body.addEventListener('htmx:afterRequest', function(event) {
         }
     }
 
-    // Main-config saves (display hardware, rotation/durations, general) only
-    // take effect after a display-service restart — surface the reminder
-    // banner. Plugin config saves apply live and are deliberately excluded.
+    // A response that needs a display restart to take effect says so with
+    // restart_required (main-config saves, store operations the display
+    // cannot pick up live); surface the reminder banner for it.
     try {
-        const cfg = event.detail.requestConfig;
-        if (cfg && cfg.verb === 'post' &&
-            (cfg.path || '').includes('/api/v3/config/main') &&
-            response && response.status >= 200 && response.status < 300) {
-            window.showRestartPending();
+        if (response && response.status >= 200 && response.status < 300 && response.responseText) {
+            window.noteRestartRequired(JSON.parse(response.responseText));
         }
-    } catch { /* banner is best-effort */ }
+    } catch { /* not JSON; the banner is best-effort */ }
 });
+
+/**
+ * Shows the restart-pending banner when an API response says the change
+ * needs a display restart (`restart_required: true`), with the response's
+ * `restart_message` as its wording when there is one. Every caller of an
+ * endpoint that can answer this way passes the parsed body here, so the
+ * server alone decides when the banner appears.
+ * @param {Object} data - a parsed JSON response body (or an operation result)
+ * @returns {boolean} whether the banner was shown
+ */
+window.noteRestartRequired = function(data) {
+    if (!data || data.restart_required !== true) return false;
+    window.showRestartPending(typeof data.restart_message === 'string' ? data.restart_message : undefined);
+    return true;
+};
+
+/**
+ * Shows the outcome of a settings form save as one notification. Used by the
+ * hx-on:htmx:after-request of the Display, Rotation & Durations and General
+ * forms. Only a 2xx response counts as saved (a network failure is status 0);
+ * the server's message is shown when there is one, and its status can refine
+ * a success but never overturn a failure.
+ * @param {XMLHttpRequest} xhr - event.detail.xhr
+ * @param {string} savedText - message for a success without one
+ * @param {string} failedText - message for a failure without one
+ */
+window.showSaveResult = function(xhr, savedText, failedText) {
+    const httpSuccess = xhr.status >= 200 && xhr.status < 300;
+    let message = httpSuccess ? savedText : failedText;
+    let status = httpSuccess ? 'success' : 'error';
+    try {
+        const data = JSON.parse(xhr.responseText);
+        if (data.message) message = data.message;
+        if (httpSuccess && data.status) status = data.status;
+    } catch {
+        // Non-JSON body: keep the status-code verdict.
+    }
+    showNotification(message, status);
+};
 
 // ===== Unsaved-changes guard =====
 // Plugin config panels are Alpine x-if templates: navigating away DESTROYS
@@ -180,227 +241,42 @@ document.addEventListener('DOMContentLoaded', function() {
     } catch { /* no-op */ }
 });
 
-// SSE reconnection helper — closes and reopens both SSE streams,
-// reattaching the open/error handlers defined in base.html.
-window.reconnectSSE = function() {
-    if (window.statsSource) {
-        window.statsSource.close();
-        window.statsSource = new EventSource('/api/v3/stream/stats');
-        window.statsSource.onmessage = function(event) {
-            const data = JSON.parse(event.data);
-            if (typeof updateSystemStats === 'function') updateSystemStats(data);
-        };
-        if (window._statsOpenHandler) window.statsSource.addEventListener('open', window._statsOpenHandler);
-        if (window._statsErrorHandler) window.statsSource.addEventListener('error', window._statsErrorHandler);
-    }
-
-    if (window.displaySource) {
-        window.displaySource.close();
-        window.displaySource = new EventSource('/api/v3/stream/display');
-        window.displaySource.onmessage = function(event) {
-            const data = JSON.parse(event.data);
-            if (typeof updateDisplayPreview === 'function') updateDisplayPreview(data);
-        };
-        if (window._displayErrorHandler) window.displaySource.addEventListener('error', window._displayErrorHandler);
-    }
-};
-
-// Utility functions
-window.hexToRgb = function(hex) {
-    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-    return result ? {
-        r: parseInt(result[1], 16),
-        g: parseInt(result[2], 16),
-        b: parseInt(result[3], 16)
-    } : null;
-};
-
-window.rgbToHex = function(r, g, b) {
-    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
-};
-
-// Form validation helpers
-window.validateForm = function(form) {
-    const inputs = form.querySelectorAll('input[required], select[required], textarea[required]');
-    let isValid = true;
-
-    inputs.forEach(input => {
-        if (!input.value.trim()) {
-            input.classList.add('border-red-500');
-            isValid = false;
-        } else {
-            input.classList.remove('border-red-500');
-        }
-    });
-
-    return isValid;
-};
-
-// Auto-resize textareas
-document.addEventListener('DOMContentLoaded', function() {
-    const textareas = document.querySelectorAll('textarea');
-    textareas.forEach(textarea => {
-        textarea.addEventListener('input', function() {
-            this.style.height = 'auto';
-            this.style.height = this.scrollHeight + 'px';
-        });
-    });
-});
+// SSE streams (and window.reconnectSSE) are owned by window.LEDStreams in
+// js/app-shell.js — do not open EventSources for stats/display here.
 
 // Keyboard shortcuts
 document.addEventListener('keydown', function(e) {
-    // Ctrl/Cmd + R to refresh
-    if ((e.ctrlKey || e.metaKey) && e.key === 'r') {
-        e.preventDefault();
-        location.reload();
-    }
-
-    // Ctrl/Cmd + S to save current form
+    // Ctrl/Cmd + S to save the form on the active tab: the first visible form
+    // in that tab's panel (#<tab>-content, or #plugin-config-<id> for a plugin
+    // tab). The panel is looked up by activeTab rather than by visibility
+    // alone because during the x-transition between tabs both are visible.
+    // requestSubmit() runs validation and onsubmit guards like a real submit;
+    // with no visible form, do nothing. Inside a modal dialog the shortcut is
+    // the dialog's, so the tab's form is left alone.
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
-        const form = document.querySelector('form');
-        if (form) {
-            form.dispatchEvent(new Event('submit'));
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('[aria-modal="true"]')) {
+            return;
+        }
+        const app = typeof window.getApp === 'function' ? window.getApp() : null;
+        const tab = app && app.activeTab;
+        const panel = (tab && (document.getElementById(tab + '-content') ||
+                               document.getElementById('plugin-config-' + tab))) ||
+                      document.getElementById('tab-content');
+        if (!panel) return;
+        const form = Array.from(panel.querySelectorAll('form'))
+            .find(f => f.getClientRects().length > 0);
+        if (form && typeof form.requestSubmit === 'function') {
+            form.requestSubmit();
         }
     }
 });
-
-// Plugin management helpers
-window.installPlugin = function(pluginId) {
-    fetch('/api/v3/plugins/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plugin_id: pluginId })
-    })
-    .then(response => response.json())
-    .then(data => {
-        showNotification(data.message, data.status);
-        if (data.status === 'success') {
-            // Refresh plugin list
-            htmx.ajax('GET', '/v3/partials/plugins', '#plugins-content');
-        }
-    })
-    .catch(error => {
-        showNotification('Error installing plugin: ' + error.message, 'error');
-    });
-};
-
-// Font management helpers
-window.uploadFont = function(fileInput) {
-    const file = fileInput.files[0];
-    if (!file) return;
-
-    const formData = new FormData();
-    formData.append('font_file', file);
-    formData.append('font_family', file.name.replace(/\.[^/.]+$/, '').toLowerCase().replace(/[^a-z0-9]/g, '_'));
-
-    fetch('/api/v3/fonts/upload', {
-        method: 'POST',
-        body: formData
-    })
-    .then(response => response.json())
-    .then(data => {
-        showNotification(data.message, data.status);
-        if (data.status === 'success') {
-            // Refresh fonts list
-            htmx.ajax('GET', '/v3/partials/fonts', '#fonts-content');
-        }
-    })
-    .catch(error => {
-        showNotification('Error uploading font: ' + error.message, 'error');
-    });
-};
-
-// Tab switching helper
-window.switchTab = function(tabName) {
-    // Update Alpine.js active tab if available
-    if (window.Alpine) {
-        // Dispatch event for Alpine.js
-        const event = new CustomEvent('switch-tab', {
-            detail: { tab: tabName }
-        });
-        document.dispatchEvent(event);
-    }
-};
 
 // Error handling for unhandled promise rejections
 window.addEventListener('unhandledrejection', function(event) {
     console.error('Unhandled promise rejection:', event.reason);
     showNotification('An unexpected error occurred', 'error');
-});
-
-// Performance monitoring
-window.performanceMonitor = {
-    startTime: performance.now(),
-
-    mark: function(name) {
-        if (window.performance.mark) {
-            performance.mark(name);
-        }
-    },
-
-    measure: function(name, start, end) {
-        if (window.performance.measure) {
-            performance.measure(name, start, end);
-        }
-    },
-
-    getMeasures: function() {
-        if (window.performance && window.performance.getEntriesByType) {
-            return window.performance.getEntriesByType('measure');
-        }
-        return [];
-    },
-    
-    getMetrics: function() {
-        if (!window.performance || !window.performance.getEntriesByType) {
-            return {};
-        }
-        
-        const navigation = window.performance.getEntriesByType('navigation')[0];
-        const paint = window.performance.getEntriesByType('paint');
-        const resources = window.performance.getEntriesByType('resource');
-        
-        return {
-            domContentLoaded: navigation ? navigation.domContentLoadedEventEnd - navigation.domContentLoadedEventStart : 0,
-            loadComplete: navigation ? navigation.loadEventEnd - navigation.fetchStart : 0,
-            firstPaint: paint.find(p => p.name === 'first-paint')?.startTime || 0,
-            firstContentfulPaint: paint.find(p => p.name === 'first-contentful-paint')?.startTime || 0,
-            resourceCount: resources.length,
-            totalResourceSize: resources.reduce((sum, r) => sum + (r.transferSize || 0), 0),
-            measures: this.measures
-        };
-    },
-    
-    logMetrics: function() {
-        const metrics = this.getMetrics();
-        console.group('Performance Metrics');
-        debugLog('DOM Content Loaded:', metrics.domContentLoaded?.toFixed(2) || 'N/A', 'ms');
-        debugLog('Load Complete:', metrics.loadComplete?.toFixed(2) || 'N/A', 'ms');
-        debugLog('First Paint:', metrics.firstPaint?.toFixed(2) || 'N/A', 'ms');
-        debugLog('First Contentful Paint:', metrics.firstContentfulPaint?.toFixed(2) || 'N/A', 'ms');
-        debugLog('Resources:', metrics.resourceCount || 0, 'files,', (metrics.totalResourceSize / 1024).toFixed(2) || '0', 'KB');
-        if (Object.keys(metrics.measures || {}).length > 0) {
-            debugLog('Custom Measures:', metrics.measures);
-        }
-        console.groupEnd();
-    }
-};
-
-// Initialize performance monitoring
-document.addEventListener('DOMContentLoaded', function() {
-    window.performanceMonitor.mark('app-start');
-    
-    // Log metrics after page load
-    window.addEventListener('load', function() {
-        setTimeout(() => {
-            window.performanceMonitor.mark('app-loaded');
-            window.performanceMonitor.measure('app-load-time', 'app-start', 'app-loaded');
-            if (window.location.search.includes('debug=perf')) {
-                window.performanceMonitor.logMetrics();
-            }
-        }, 100);
-    });
 });
 
 // ===== Floating live preview =====
@@ -442,9 +318,8 @@ window.updateFloatingPreviewVisibility = function(tab) {
     if (!panel || !toggle) return;
     let active = tab;
     if (!active) {
-        const el = document.querySelector('[x-data="app()"]') || document.querySelector('[x-data]');
-        const data = el && el._x_dataStack && el._x_dataStack[0];
-        active = data && data.activeTab;
+        const app = window.getApp();
+        active = app && app.activeTab;
     }
     const onOverview = active === 'overview';
     let open = false;
@@ -462,6 +337,8 @@ window.updateFloatingPreviewVisibility = function(tab) {
             img.src = 'data:image/png;base64,' + window._lastPreviewFrame;
         }
     }
+    // The display SSE stream is only open while a preview is on screen
+    if (window.LEDStreams) window.LEDStreams.refresh();
 };
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -478,9 +355,12 @@ window.previewPluginNow = function(pluginId) {
     })
     .then(r => r.json())
     .then(data => {
+        // 'starting' (202): the display service is starting and the request
+        // follows once it listens.
+        const starting = data.status === 'starting';
         showNotification(data.message || ('Previewing ' + pluginId + ' for 60 seconds'),
-                         data.status || 'success');
-        if (data.status === 'success') window.toggleFloatingPreview(true);
+                         starting ? 'info' : (data.status || 'success'));
+        if (data.status === 'success' || starting) window.toggleFloatingPreview(true);
     })
     .catch(err => {
         showNotification('Preview failed: ' + err.message, 'error');
@@ -506,13 +386,9 @@ window.updateNavAriaCurrent = function(tab) {
 // Escape closes the mobile nav drawer and returns focus to the hamburger;
 // opening the drawer moves focus to its first tab.
 (function() {
-    function appData() {
-        const el = document.querySelector('[x-data="app()"]') || document.querySelector('[x-data]');
-        return el && el._x_dataStack && el._x_dataStack[0];
-    }
     document.addEventListener('keydown', function(e) {
         if (e.key !== 'Escape') return;
-        const data = appData();
+        const data = window.getApp();
         if (data && data.mobileNavOpen) {
             data.mobileNavOpen = false;
             const burger = document.querySelector('[aria-controls="site-nav"]');
@@ -526,7 +402,7 @@ window.updateNavAriaCurrent = function(tab) {
         // The click handler toggles mobileNavOpen; focus the first tab once
         // the drawer has slid in (matches the CSS transition timing).
         setTimeout(function() {
-            const data = appData();
+            const data = window.getApp();
             if (data && data.mobileNavOpen) {
                 const first = document.querySelector('#site-nav .nav-tab');
                 if (first) first.focus();

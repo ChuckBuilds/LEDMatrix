@@ -116,17 +116,14 @@
         }
         
         /**
-         * Escape HTML to prevent XSS
-         * Always escapes the input, even for non-strings, by coercing to string first
-         * @param {*} text - Text to escape (will be coerced to string)
-         * @returns {string} Escaped text
+         * Escape text for HTML content or a quoted attribute value.
+         * Kept for widgets that call it as a method; it is window.LEDEscape.html
+         * (app-early.js).
+         * @param {*} text - Text to escape (null/undefined become '')
+         * @returns {string} Escaped text, safe for text and attribute contexts
          */
         escapeHtml(text) {
-            // Always coerce to string first, then escape
-            const textStr = String(text);
-            const div = document.createElement('div');
-            div.textContent = textStr;
-            return div.innerHTML;
+            return window.LEDEscape.html(text);
         }
         
         /**
@@ -161,9 +158,7 @@
          * @returns {Function|null} Notification function or null
          */
         getNotificationFunction() {
-            if (typeof window.showNotification === 'function') {
-                return window.showNotification;
-            }
+            return window.showNotification;
             return null;
         }
         
@@ -189,6 +184,4 @@
     if (typeof window !== 'undefined') {
         window.BaseWidget = BaseWidget;
     }
-    
-    console.log('[BaseWidget] Base widget class loaded');
 })();

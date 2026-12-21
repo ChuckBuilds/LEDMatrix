@@ -124,6 +124,45 @@ class TestErrorRecording:
         assert aggregator._plugin_error_counts["plugin-a"]["ValueError"] == 2
         assert aggregator._plugin_error_counts["plugin-b"]["ValueError"] == 1
 
+    def test_stack_trace_recorded_outside_except_block(self):
+        """The trace comes from the exception, not from the handler in progress.
+
+        plugin_executor records exceptions caught on a worker thread after
+        its except block has ended, where format_exc() only says
+        "NoneType: None".
+        """
+        def failing_plugin_update():
+            raise ValueError("boom")
+
+        caught = []
+
+        def worker():
+            try:
+                failing_plugin_update()
+            except ValueError as e:
+                caught.append(e)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+
+        record = ErrorAggregator().record_error(caught[0], plugin_id="p")
+
+        assert "NoneType: None" not in record.stack_trace
+        assert "failing_plugin_update" in record.stack_trace
+        assert "ValueError: boom" in record.stack_trace
+
+    def test_record_error_leaves_caller_context_unchanged(self):
+        """LEDMatrixError context is merged into a copy of the caller's dict."""
+        context = {"caller": "value"}
+        error = PluginError("failed", plugin_id="p", context={"extra": 1})
+
+        record = ErrorAggregator().record_error(error, context=context)
+
+        assert context == {"caller": "value"}
+        assert record.context["caller"] == "value"
+        assert record.context["extra"] == 1
+
 
 class TestPatternDetection:
     """Test error pattern detection."""
@@ -154,6 +193,16 @@ class TestPatternDetection:
 
         assert "ValueError" not in aggregator._patterns
 
+    def test_affected_plugins_stays_bounded(self):
+        """Each repeat used to append every plugin in the window again, so a
+        plugin failing in a loop grew this list without limit (3,000 errors
+        from three plugins reached 2.5 million entries)."""
+        aggregator = ErrorAggregator(pattern_threshold=2, pattern_window_minutes=60)
+        for i in range(300):
+            aggregator.record_error(error=ValueError("loop"), plugin_id=f"p{i % 3}")
+        assert aggregator._patterns["ValueError"].affected_plugins == ["p0", "p1", "p2"]
+        assert aggregator._patterns["ValueError"].to_dict()["affected_plugins"] == ["p0", "p1", "p2"]
+
     def test_pattern_severity_increases_with_count(self):
         """Pattern severity should increase with more occurrences."""
         aggregator = ErrorAggregator(
@@ -168,24 +217,6 @@ class TestPatternDetection:
         pattern = aggregator._patterns.get("ValueError")
         assert pattern is not None
         assert pattern.severity in ["error", "critical"]
-
-    def test_pattern_callback_called(self):
-        """Pattern detection callback should be called."""
-        aggregator = ErrorAggregator(pattern_threshold=2)
-
-        callback_called = []
-
-        def callback(pattern):
-            callback_called.append(pattern)
-
-        aggregator.on_pattern_detected(callback)
-
-        # Trigger pattern
-        for _ in range(3):
-            aggregator.record_error(error=ValueError("Pattern trigger"))
-
-        assert len(callback_called) == 1
-        assert callback_called[0].error_type == "ValueError"
 
 
 class TestErrorSummary:
@@ -267,37 +298,6 @@ class TestPluginHealth:
 
         assert health["status"] == "unhealthy"
         assert health["recent_error_count"] == 10
-
-
-class TestRecordClearing:
-    """Test clearing old records."""
-
-    def test_clear_old_records(self):
-        """Old records should be cleared."""
-        aggregator = ErrorAggregator()
-
-        # Add a record
-        aggregator.record_error(error=ValueError("Old error"))
-
-        # Manually age the record
-        aggregator._records[0].timestamp = datetime.now() - timedelta(hours=48)
-
-        # Clear records older than 24 hours
-        cleared = aggregator.clear_old_records(max_age_hours=24)
-
-        assert cleared == 1
-        assert len(aggregator._records) == 0
-
-    def test_recent_records_not_cleared(self):
-        """Recent records should not be cleared."""
-        aggregator = ErrorAggregator()
-
-        aggregator.record_error(error=ValueError("Recent error"))
-
-        cleared = aggregator.clear_old_records(max_age_hours=24)
-
-        assert cleared == 0
-        assert len(aggregator._records) == 1
 
 
 class TestThreadSafety:

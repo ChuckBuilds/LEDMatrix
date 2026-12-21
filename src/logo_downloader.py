@@ -7,24 +7,167 @@ with special support for FCS teams and other NCAA divisions.
 
 import os
 import re
+import tempfile
+import threading
 import time
 import logging
 import requests
 import json
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
+from src.common.font_layout import load_truetype, resolve_asset_path
 from PIL.PngImagePlugin import PngInfo
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+from src.common.api_helper import DEFAULT_HTTP_HEADERS
+from src.common.json_body import response_json
+from src.common.logo_helper import MAX_LOGO_BYTES
 from src.common.permission_utils import (
     ensure_directory_permissions,
     ensure_file_permissions,
     get_assets_dir_mode,
     get_assets_file_mode
 )
+from src.deprecation import deprecated
 
 logger = logging.getLogger(__name__)
+
+#: Accept header for logo image requests (the JSON default is for the API).
+LOGO_ACCEPT = 'image/png,image/*;q=0.8'
+
+
+def _is_image_content_type(content_type: str) -> bool:
+    """True for an ``image/*`` media type, ignoring parameters and case.
+
+    Only a cheap gate before the body is read; Pillow decoding the bytes is
+    what actually decides whether they are an image.
+    """
+    return content_type.split(';', 1)[0].strip().lower().startswith('image/')
+
+
+def _to_rgba(img: Image.Image) -> Image.Image:
+    """``img`` as RGBA, keeping its transparency.
+
+    One conversion covers every mode: Pillow folds a palette's or a
+    greyscale/RGB image's ``transparency`` entry into the alpha channel when
+    converting to RGBA, and an image without one gets an opaque alpha. Plugins
+    paste logos with the image as its own mask, so the alpha is the part that
+    has to survive.
+    """
+    return img.copy() if img.mode == 'RGBA' else img.convert('RGBA')
+
+
+def _publish(tmp_path: Path, filepath: Path) -> None:
+    """Give a finished temp file the asset mode, then move it into place.
+
+    ``mkstemp`` creates files 0600, so the mode is set before the rename: the
+    logo must never be visible under its real name unreadable to the web
+    service's user. ``os.replace`` within one directory is atomic, so a reader
+    sees the old file or the new one, never a half-written one.
+    """
+    ensure_file_permissions(tmp_path, get_assets_file_mode())
+    os.replace(tmp_path, filepath)
+
+
+def _temp_beside(filepath: Path) -> Tuple[int, Path]:
+    """A unique temp file in ``filepath``'s directory.
+
+    Unique rather than a fixed ``<name>.part`` because two plugins can ask for
+    the same logo at once; a shared name would let them interleave writes into
+    one file, or delete each other's partial. The same directory keeps
+    ``os.replace`` atomic.
+    """
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(filepath.parent), prefix=filepath.name + '.', suffix='.part')
+    return fd, Path(tmp_name)
+
+
+def save_png_atomically(image: Image.Image, filepath: Path,
+                        pnginfo: Optional[PngInfo] = None) -> None:
+    """Save ``image`` as a PNG at ``filepath`` without ever exposing a partial file.
+
+    Raises on failure (including PermissionError for an unwritable
+    directory), leaving any previous file at ``filepath`` untouched and no
+    temp file behind.
+    """
+    filepath = Path(filepath)
+    fd, tmp_path = _temp_beside(filepath)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            if pnginfo is not None:
+                image.save(f, 'PNG', pnginfo=pnginfo)
+            else:
+                image.save(f, 'PNG')
+        _publish(tmp_path, filepath)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def fetch_logo(session: requests.Session, url: str, filepath: Path, *,
+               headers: Optional[Dict[str, str]] = None, timeout: float = 30,
+               max_bytes: Optional[int] = None) -> None:
+    """Download the image at ``url`` and save it at ``filepath`` as an RGBA PNG.
+
+    The one hardened logo download; ``LogoDownloader.download_logo`` and
+    ``LogoHelper._download_logo`` both go through it. A logo URL is remote
+    input, and whatever lands at ``filepath`` is cached and loaded on every
+    later frame, so nothing is written there until the bytes have been
+    size-checked and decoded:
+
+    - the response must be ``image/*`` and is streamed, counted as it
+      arrives, and abandoned past ``max_bytes`` (``MAX_LOGO_BYTES`` by
+      default) -- ``response.content`` would buffer a body that never ends
+      before any check could run;
+    - the bytes go to a unique temp file beside ``filepath`` and must decode
+      with Pillow (which also enforces its decompression-bomb limit);
+    - the image is converted to RGBA once, rewritten as PNG, and moved into
+      place atomically.
+
+    Raises on any failure, with no temp file left and any previous file at
+    ``filepath`` intact. The caller creates the directory.
+    """
+    if max_bytes is None:
+        max_bytes = MAX_LOGO_BYTES
+    filepath = Path(filepath)
+    fd, tmp_path = _temp_beside(filepath)
+    try:
+        # fdopen outermost so the descriptor is adopted and closed even when
+        # the request itself raises.
+        with os.fdopen(fd, 'wb') as f:
+            with session.get(url, headers=headers, timeout=timeout,
+                             stream=True) as response:
+                response.raise_for_status()
+                content_type = response.headers.get('content-type') or ''
+                if not _is_image_content_type(content_type):
+                    raise ValueError(
+                        f"Logo at {url} is not an image "
+                        f"(content-type {content_type!r}); not saved")
+                received = 0
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if not chunk:
+                        continue
+                    received += len(chunk)
+                    if received > max_bytes:
+                        raise ValueError(
+                            f"Logo at {url} exceeds the "
+                            f"{max_bytes}-byte limit; not saved")
+                    f.write(chunk)
+
+        # UnidentifiedImageError (an OSError) for bytes that are not an
+        # image, DecompressionBombError past Pillow's pixel limit, OSError for
+        # a truncated one.
+        with Image.open(tmp_path) as img:
+            img.load()
+            rgba = _to_rgba(img)
+        with open(tmp_path, 'wb') as f:
+            rgba.save(f, 'PNG')
+        _publish(tmp_path, filepath)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
 
 #: PNG text key stamped into a generated placeholder so a later run can tell it
 #: apart from a real logo that happens to be small.
@@ -94,7 +237,10 @@ def refresh_placeholder_timestamp(filepath: Path) -> bool:
         metadata = PngInfo()
         metadata.add_text(PLACEHOLDER_MARKER, str(time.time()))
         with Image.open(filepath) as img:
-            img.copy().save(filepath, "PNG", pnginfo=metadata)
+            image = img.copy()
+        # Atomically, like every other logo write: a renderer can open this
+        # file at any moment, and an in-place save exposes a truncated PNG.
+        save_png_atomically(image, filepath, pnginfo=metadata)
         return True
     except Exception:
         logger.debug("Could not refresh placeholder timestamp for %s", filepath,
@@ -198,14 +344,8 @@ class LogoDownloader:
         self.session.mount("https://", adapter)
         self.session.mount("http://", adapter)
         
-        # Set up headers
-        self.headers = {
-            'User-Agent': 'LEDMatrix/1.0 (https://github.com/yourusername/LEDMatrix; contact@example.com)',
-            'Accept': 'application/json',
-            'Accept-Language': 'en-US,en;q=0.9',
-            'Accept-Encoding': 'gzip, deflate, br',
-            'Connection': 'keep-alive'
-        }
+        # Core's shared API headers; a plain dict so callers may adjust theirs.
+        self.headers = dict(DEFAULT_HTTP_HEADERS)
     
     @staticmethod
     def normalize_abbreviation(abbreviation: str) -> str:
@@ -235,22 +375,15 @@ class LogoDownloader:
     
     @staticmethod
     def get_logo_filename_variations(abbreviation: str) -> list:
-        """Get possible filename variations for a team abbreviation."""
-        variations = []
+        """Filenames a logo for ``abbreviation`` may be stored under: the
+        upper-cased abbreviation as given, then its normalize_abbreviation()
+        form (``TA&M.png``, then ``TAANDM.png``)."""
         original = abbreviation.upper()
         normalized = LogoDownloader.normalize_abbreviation(abbreviation)
-        
-        # Add original and normalized versions
-        variations.extend([f"{original}.png", f"{normalized}.png"])
-        
-        # Special handling for known cases
-        if original == 'TA&M':
-            # TA&M has a file named TA&M.png, but normalize creates TAANDM.png
-            variations = [f"{original}.png", f"{normalized}.png"]
-        
-        return variations
+        return [f"{original}.png", f"{normalized}.png"]
     
-    # Allowlist for league names used in filesystem paths: alphanumerics, underscores, dashes only
+    # Allowlist for a league name or code that goes into a filesystem path or
+    # an ESPN URL: lower-case alphanumerics, underscores and dashes only.
     _SAFE_LEAGUE_RE = re.compile(r'^[a-z0-9_-]+$')
 
     def get_logo_directory(self, league: str) -> str:
@@ -300,50 +433,19 @@ class LogoDownloader:
             return False
     
     def download_logo(self, logo_url: str, filepath: Path, team_abbreviation: str) -> bool:
-        """Download a single logo from URL and save to filepath."""
+        """Download a single logo from URL and save it to filepath as an RGBA PNG.
+
+        Returns False (and logs why) on any failure; see ``fetch_logo`` for
+        the guarantees -- in particular a failure never leaves a partial file,
+        and never replaces a logo already at ``filepath``.
+        """
+        filepath = Path(filepath)
         try:
-            response = self.session.get(logo_url, headers=self.headers, timeout=self.request_timeout)
-            response.raise_for_status()
-            
-            # Verify it's actually an image
-            content_type = response.headers.get('content-type', '').lower()
-            if not any(img_type in content_type for img_type in ['image/png', 'image/jpeg', 'image/jpg', 'image/gif']):
-                logger.warning(f"Downloaded content for {team_abbreviation} is not an image: {content_type}")
-                return False
-            
-            with open(filepath, 'wb') as f:
-                f.write(response.content)
-            
-            # Verify and convert the downloaded image to RGBA format
-            try:
-                with Image.open(filepath) as img:
-                    # Convert to RGBA to avoid PIL warnings about palette images with transparency
-                    if img.mode in ('P', 'LA', 'L'):
-                        # Convert palette or grayscale images to RGBA
-                        img = img.convert('RGBA')
-                    elif img.mode == 'RGB':
-                        # Convert RGB to RGBA (add alpha channel)
-                        img = img.convert('RGBA')
-                    elif img.mode != 'RGBA':
-                        # For any other mode, convert to RGBA
-                        img = img.convert('RGBA')
-                    
-                    # Save the converted image
-                    img.save(filepath, 'PNG')
-                
-                # Set proper file permissions after saving
-                ensure_file_permissions(filepath, get_assets_file_mode())
-                
-                logger.info(f"Successfully downloaded and converted logo for {team_abbreviation} -> {filepath.name}")
-                return True
-            except Exception as e:
-                logger.error(f"Downloaded file for {team_abbreviation} is not a valid image or conversion failed: {e}")
-                try:
-                    os.remove(filepath)  # Remove invalid file
-                except OSError:
-                    pass
-                return False
-            
+            fetch_logo(self.session, logo_url, filepath,
+                       headers={**self.headers, 'Accept': LOGO_ACCEPT},
+                       timeout=self.request_timeout)
+            logger.info(f"Successfully downloaded and converted logo for {team_abbreviation} -> {filepath.name}")
+            return True
         except PermissionError as e:
             logger.error(f"Permission denied downloading logo for {team_abbreviation}: {e}")
             logger.error("Please run: sudo ./scripts/fix_perms/fix_assets_permissions.sh")
@@ -351,25 +453,26 @@ class LogoDownloader:
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to download logo for {team_abbreviation}: {e}")
             return False
+        except (ValueError, UnidentifiedImageError, Image.DecompressionBombError) as e:
+            logger.error(f"Rejected downloaded logo for {team_abbreviation}: {e}")
+            return False
         except Exception as e:
             logger.error(f"Unexpected error downloading logo for {team_abbreviation}: {e}")
             return False
-    
-    # Allowlist for the league_code segment interpolated into ESPN API URLs
-    _SAFE_LEAGUE_CODE_RE = re.compile(r'^[a-z0-9_-]+$')
 
     def _resolve_api_url(self, league: str) -> Optional[str]:
         """Resolve the ESPN API teams URL for a league, with dynamic fallback for custom soccer leagues."""
         api_url = self.API_ENDPOINTS.get(league)
         if not api_url and league.startswith('soccer_'):
             league_code = league[len('soccer_'):]
-            if not self._SAFE_LEAGUE_CODE_RE.match(league_code):
+            if not self._SAFE_LEAGUE_RE.match(league_code):
                 logger.warning(f"Rejecting unsafe league_code for ESPN URL construction: {league_code!r}")
                 return None
             api_url = f'https://site.api.espn.com/apis/site/v2/sports/soccer/{league_code}/teams'
             logger.info(f"Using dynamic ESPN endpoint for custom soccer league: {league}")
         return api_url
 
+    @deprecated("3.10.0", "download logos one at a time with download_missing_logo()")
     def fetch_teams_data(self, league: str) -> Optional[Dict]:
         """Fetch team data from ESPN API for a specific league."""
         api_url = self._resolve_api_url(league)
@@ -381,7 +484,7 @@ class LogoDownloader:
             logger.info(f"Fetching team data for {league} from ESPN API...")
             response = self.session.get(api_url, params={'limit':1000},headers=self.headers, timeout=self.request_timeout)
             response.raise_for_status()
-            data = response.json()
+            data: Dict = response_json(response)
             
             logger.info(f"Successfully fetched team data for {league}")
             return data
@@ -394,7 +497,8 @@ class LogoDownloader:
             return None
     
     def fetch_single_team(self, league: str, team_id: str) -> Optional[Dict]:
-        """Fetch team data from ESPN API for a specific league."""
+        """Fetch one team's record (``<teams endpoint>/<team_id>``) from the
+        ESPN API; None on any request or parse failure."""
         api_url = self._resolve_api_url(league)
         if not api_url:
             logger.error(f"No API endpoint configured for league: {league}")
@@ -404,7 +508,7 @@ class LogoDownloader:
             logger.info(f"Fetching team data for team {team_id} in {league} from ESPN API...")
             response = self.session.get(f"{api_url}/{team_id}", headers=self.headers, timeout=self.request_timeout)
             response.raise_for_status()
-            data = response.json()
+            data: Dict = response_json(response)
             
             logger.info(f"Successfully fetched team data for {team_id} in {league}")
             return data
@@ -413,9 +517,10 @@ class LogoDownloader:
             logger.error(f"Error fetching team data for {team_id} in {league}: {e}")
             return None
         except json.JSONDecodeError as e:
-            logger.error(f"Error parsing JSON response for{team_id} in {league}: {e}")
+            logger.error(f"Error parsing JSON response for {team_id} in {league}: {e}")
             return None
     
+    @deprecated("3.10.0", "download logos one at a time with download_missing_logo()")
     def extract_teams_from_data(self, data: Dict, league: str) -> List[Dict[str, str]]:
         """Extract team information from ESPN API response."""
         teams = []
@@ -519,42 +624,7 @@ class LogoDownloader:
         # Default to FBS for unknown conferences
         return 'FBS'
     
-    def _get_team_name_variations(self, abbreviation: str) -> List[str]:
-        """Generate common variations of a team abbreviation for matching."""
-        variations = set()
-        abbr = abbreviation.upper()
-        variations.add(abbr)
-        
-        # Add normalized version
-        variations.add(self.normalize_abbreviation(abbr))
-        
-        # Common substitutions
-        substitutions = {
-            '&': ['AND', 'A'],
-            'A&M': ['TAMU', 'TA&M', 'TEXASAM'],
-            'STATE': ['ST', 'ST.'],
-            'UNIVERSITY': ['U', 'UNIV'],
-            'COLLEGE': ['C', 'COL'],
-            'TECHNICAL': ['TECH', 'T'],
-            'NORTHERN': ['NORTH', 'N'],
-            'SOUTHERN': ['SOUTH', 'S'],
-            'EASTERN': ['EAST', 'E'],
-            'WESTERN': ['WEST', 'W']
-        }
-        
-        # Apply substitutions
-        for original, replacements in substitutions.items():
-            if original in abbr:
-                for replacement in replacements:
-                    variations.add(abbr.replace(original, replacement))
-                    variations.add(abbr.replace(original, ''))  # Remove the word entirely
-        
-        # Add common abbreviations for Texas A&M
-        if 'A&M' in abbr or 'TAMU' in abbr:
-            variations.update(['TAMU', 'TA&M', 'TEXASAM', 'TEXAS_A&M', 'TEXAS_AM'])
-        
-        return list(variations)
-    
+    @deprecated("3.10.0", "download logos one at a time with download_missing_logo()")
     def download_missing_logos_for_league(self, league: str, force_download: bool = False) -> Tuple[int, int]:
         """Download missing logos for a specific league."""
         logger.info(f"Starting logo download for league: {league}")
@@ -609,6 +679,7 @@ class LogoDownloader:
         logger.info(f"Logo download complete for {league}: {downloaded_count} downloaded, {failed_count} failed")
         return downloaded_count, failed_count
     
+    @deprecated("3.10.0", "download logos one at a time with download_missing_logo()")
     def download_all_ncaa_football_logos(self, include_fcs: bool = True, force_download: bool = False) -> Tuple[int, int]:
         """Download all NCAA football team logos including FCS teams."""
         logger.info(f"Starting comprehensive NCAA football logo download (FCS: {include_fcs})")
@@ -687,7 +758,9 @@ class LogoDownloader:
             return False
         try:
             logo_url = data["team"]["logos"][0]["href"]
-        except KeyError:
+        except (KeyError, IndexError, TypeError):
+            # A team without logos comes back with an empty list.
+            logger.debug(f"No logo URL for team {team_id} in {league}")
             return False
         # Download the logo
         success = self.download_logo(logo_url, logo_path, team_abbreviation)
@@ -695,6 +768,7 @@ class LogoDownloader:
             time.sleep(0.1)  # Small delay
         return success
     
+    @deprecated("3.10.0", "download logos one at a time with download_missing_logo()")
     def download_all_missing_logos(self, leagues: List[str] | None = None, force_download: bool = False) -> Dict[str, Tuple[int, int]]:
         """Download missing logos for all specified leagues."""
         if leagues is None:
@@ -717,37 +791,40 @@ class LogoDownloader:
         logger.info(f"Overall logo download results: {total_downloaded} downloaded, {total_failed} failed")
         return results
     
-    def create_placeholder_logo(self, team_abbreviation: str, logo_dir: str) -> bool:
-        """Create a placeholder logo when real logo cannot be downloaded."""
+    def create_placeholder_logo(self, team_abbreviation: str, logo_dir: str,
+                                filepath: Optional[Path] = None) -> bool:
+        """Write a grey placeholder with the team abbreviation on it, for when
+        the real logo cannot be downloaded.
+
+        Args:
+            team_abbreviation: Drawn on the placeholder.
+            logo_dir: Directory for the file when ``filepath`` is not given;
+                the file is then ``<normalize_abbreviation(abbr)>.png``.
+            filepath: The exact path to write, which is where the caller will
+                look for the logo. ``logo_dir`` is ignored when it is given.
+
+        Returns:
+            True if the placeholder was written, False otherwise (logged).
+        """
+        if filepath is not None:
+            filepath = Path(filepath)
+            logo_dir = str(filepath.parent)
         try:
-            # Ensure the logo directory exists
             if not self.ensure_logo_directory(logo_dir):
                 logger.error(f"Failed to create logo directory: {logo_dir}")
                 return False
-            
-            filename = f"{self.normalize_abbreviation(team_abbreviation)}.png"
-            filepath = Path(logo_dir) / filename
-            
-            # Check if we can write to the directory
-            try:
-                # Test write permissions by creating a temporary file
-                test_file = filepath.parent / "test_write.tmp"
-                test_file.touch()
-                test_file.unlink()  # Remove the test file
-            except PermissionError:
-                logger.error(f"Permission denied: Cannot write to directory {logo_dir}")
-                return False
-            except Exception as e:
-                logger.error(f"Directory access error for {logo_dir}: {e}")
-                return False
-            
-            # Create a simple placeholder logo
-            logo = Image.new('RGBA', (64, 64), (100, 100, 100, 255))  # Gray background
+
+            if filepath is None:
+                filename = f"{self.normalize_abbreviation(team_abbreviation)}.png"
+                filepath = Path(logo_dir) / filename
+
+            logo = Image.new('RGBA', PLACEHOLDER_SIZE, PLACEHOLDER_BG)
             draw = ImageDraw.Draw(logo)
             
             # Try to load a font, fallback to default
+            font: Optional[Union[ImageFont.FreeTypeFont, ImageFont.ImageFont]]
             try:
-                font = ImageFont.truetype("assets/fonts/PressStart2P-Regular.ttf", 12)
+                font = load_truetype(resolve_asset_path("assets/fonts/PressStart2P-Regular.ttf"), 12)
             except (OSError, IOError):
                 try:
                     font = ImageFont.load_default()
@@ -761,8 +838,8 @@ class LogoDownloader:
                 bbox = draw.textbbox((0, 0), text, font=font)
                 text_width = bbox[2] - bbox[0]
                 text_height = bbox[3] - bbox[1]
-                x = (64 - text_width) // 2
-                y = (64 - text_height) // 2
+                x = (PLACEHOLDER_SIZE[0] - text_width) // 2
+                y = (PLACEHOLDER_SIZE[1] - text_height) // 2
                 draw.text((x, y), text, font=font, fill=(255, 255, 255, 255))
             else:
                 # Fallback without font
@@ -773,18 +850,21 @@ class LogoDownloader:
             # proof the logo was fetched.
             metadata = PngInfo()
             metadata.add_text(PLACEHOLDER_MARKER, str(time.time()))
-            logo.save(filepath, "PNG", pnginfo=metadata)
-
-            # Set proper file permissions after saving
-            ensure_file_permissions(filepath, get_assets_file_mode())
+            # Atomic, and it sets the asset mode; an unwritable directory
+            # surfaces here as PermissionError.
+            save_png_atomically(logo, filepath, pnginfo=metadata)
 
             logger.info(f"Created placeholder logo for {team_abbreviation} at {filepath}")
             return True
-            
+
+        except PermissionError as e:
+            logger.error(f"Permission denied: Cannot write placeholder logo to {logo_dir}: {e}")
+            return False
         except Exception as e:
             logger.error(f"Failed to create placeholder logo for {team_abbreviation}: {e}")
             return False
     
+    @deprecated("3.10.0")
     def convert_image_to_rgba(self, filepath: Path) -> bool:
         """Convert an image file to RGBA format to avoid PIL warnings."""
         try:
@@ -802,6 +882,7 @@ class LogoDownloader:
             logger.error(f"Failed to convert {filepath.name} to RGBA: {e}")
             return False
     
+    @deprecated("3.10.0")
     def convert_all_logos_to_rgba(self, league: str) -> Tuple[int, int]:
         """Convert all logos in a league directory to RGBA format."""
         logo_dir = Path(self.get_logo_directory(league))
@@ -836,23 +917,53 @@ def get_soccer_league_key(league_code: str) -> str:
     return f"soccer_{league_code}"
 
 
+_thread_state = threading.local()
+
+
+def shared_downloader() -> LogoDownloader:
+    """The calling thread's reusable LogoDownloader.
+
+    ``download_missing_logo`` used to build a new downloader -- a new
+    ``requests.Session``, retry adapter and connection pool -- for every logo.
+    Reusing one keeps connections to ESPN's CDN alive between logos.
+
+    One per thread rather than one behind a lock: ``requests.Session`` is not
+    documented as safe for concurrent use, and plugins download on worker
+    threads (football-scoreboard runs a small pool precisely so downloads
+    overlap). A lock would serialise every plugin's downloads behind the
+    slowest one -- up to 30s per attempt, with retries. Pool threads persist,
+    so each still reuses its own session; a thread's downloader goes with the
+    thread.
+    """
+    downloader = getattr(_thread_state, 'downloader', None)
+    if downloader is None:
+        downloader = LogoDownloader()
+        _thread_state.downloader = downloader
+    return downloader
+
+
 # Convenience function for easy integration
 def download_missing_logo(league: str, team_id: str, team_abbreviation: str, logo_path: Path, logo_url: str | None = None, create_placeholder: bool = True) -> bool:
     """
     Convenience function to download a missing team logo.
     
     Args:
-        team_abbreviation: Team abbreviation (e.g., 'UGA', 'BAMA', 'TA&M')
         league: League identifier (e.g., 'ncaa_fb', 'nfl')
-        logo_path: Full path to where the logo should be saved
+        team_id: ESPN team id, used to look up the logo URL when
+            ``logo_url`` is not given
+        team_abbreviation: Team abbreviation (e.g., 'UGA', 'BAMA', 'TA&M')
+        logo_path: Where the logo (or placeholder) is written; relative paths
+            are relative to the install root
         logo_url: Optional direct URL to the logo
         create_placeholder: Whether to create a placeholder if download fails
         
     Returns:
-        True if logo exists or was successfully downloaded, False otherwise
+        True if a logo or placeholder is at ``logo_path`` afterwards (it was
+        already there, was downloaded, or a placeholder was written),
+        False otherwise.
     """
-    downloader = LogoDownloader()
-    
+    downloader = shared_downloader()
+
     # Use the directory from the logo_path parameter (respects config settings)
     logo_path = Path(logo_path)
     if not logo_path.is_absolute():
@@ -890,7 +1001,7 @@ def download_missing_logo(league: str, team_id: str, team_abbreviation: str, log
             time.sleep(0.1)  # Small delay
         if not success and create_placeholder:
             logger.info(f"Creating placeholder logo for {team_abbreviation}")
-            success = downloader.create_placeholder_logo(team_abbreviation, logo_dir)
+            success = downloader.create_placeholder_logo(team_abbreviation, logo_dir, filepath=filepath)
         return success
 
     success = downloader.download_missing_logo_for_team(league, team_id, team_abbreviation, logo_path)
@@ -898,7 +1009,7 @@ def download_missing_logo(league: str, team_id: str, team_abbreviation: str, log
     if not success and create_placeholder:
         logger.info(f"Creating placeholder logo for {team_abbreviation}")
         # Create placeholder as fallback
-        success = downloader.create_placeholder_logo(team_abbreviation, logo_dir)
+        success = downloader.create_placeholder_logo(team_abbreviation, logo_dir, filepath=filepath)
     
     if success:
         logger.info(f"Successfully handled logo for {team_abbreviation}")
@@ -919,5 +1030,5 @@ def download_all_logos_for_league(league: str, force_download: bool = False) -> 
     Returns:
         Tuple of (downloaded_count, failed_count)
     """
-    downloader = LogoDownloader()
+    downloader = shared_downloader()
     return downloader.download_missing_logos_for_league(league, force_download)

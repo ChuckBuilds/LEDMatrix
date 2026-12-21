@@ -3,6 +3,7 @@ Tests for the Vegas mode density work: dead-space trimming in PluginAdapter
 and the configurable lead-in gap in ScrollHelper.
 """
 
+import dataclasses
 from contextlib import contextmanager
 
 import pytest
@@ -298,9 +299,6 @@ class TestPluginBoundaryGaps:
             def get_grouped_content_for_composition(self):
                 return grouped
 
-            def get_active_plugin_ids(self):
-                return [pid for pid, _ in grouped]
-
         class DM:
             width = DISPLAY_W
             height = DISPLAY_H
@@ -416,7 +414,7 @@ class TestStreamGrouping:
         from src.plugin_system.base_plugin import VegasDisplayMode
         imgs = [Image.new('RGB', (10, 8)) for _ in range(count)]
         return ContentSegment(
-            plugin_id=plugin_id, images=imgs, total_width=10 * count,
+            plugin_id=plugin_id, images=imgs,
             display_mode=mode or VegasDisplayMode.SCROLL)
 
     def test_grouping_preserves_plugin_boundaries(self):
@@ -436,10 +434,6 @@ class TestStreamGrouping:
     def test_imageless_segments_are_skipped(self):
         sm = self._stream([self._seg('a', 0), self._seg('b', 2)])
         assert [pid for pid, _ in sm.get_grouped_content_for_composition()] == ['b']
-
-    def test_flat_accessor_still_matches_grouped_total(self):
-        sm = self._stream([self._seg('a', 3), self._seg('b', 2)])
-        assert len(sm.get_all_content_for_composition()) == 5
 
 
 class TestApiBoundsMatchValidate:
@@ -470,7 +464,10 @@ class TestApiBoundsMatchValidate:
         """Extract the numeric_fields map from api_v3 without importing Flask."""
         import ast
         import pathlib
-        src = pathlib.Path('web_interface/blueprints/api_v3.py').read_text()
+        # api_v3 is a package; the routes are spread across its modules.
+        src = '\n'.join(
+            p.read_text() for p in
+            sorted(pathlib.Path('web_interface/blueprints/api_v3').glob('*.py')))
         tree = ast.parse(src)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Assign):
@@ -616,17 +613,12 @@ class TestConfigSurface:
         assert cfg.lead_in_width == 0
         assert cfg.content_padding == 8
 
-    def test_round_trips_through_to_dict(self):
+    def test_round_trips_through_asdict(self):
         cfg = VegasModeConfig(trim_threshold=20, lead_in_width=64)
         restored = VegasModeConfig.from_config(
-            {'display': {'vegas_scroll': cfg.to_dict()}})
+            {'display': {'vegas_scroll': dataclasses.asdict(cfg)}})
         assert restored.trim_threshold == 20
         assert restored.lead_in_width == 64
-
-    def test_update_applies_new_keys(self):
-        cfg = VegasModeConfig()
-        cfg.update({'display': {'vegas_scroll': {'content_padding': 16}}})
-        assert cfg.content_padding == 16
 
     @pytest.mark.parametrize('overrides,bad_key', [
         ({'trim_threshold': 300}, 'trim_threshold'),
@@ -703,9 +695,6 @@ class TestMeasuredSeparation:
         class FakeStream:
             def get_grouped_content_for_composition(self):
                 return grouped
-
-            def get_active_plugin_ids(self):
-                return [pid for pid, _ in grouped]
 
         class DM:
             width = DISPLAY_W
@@ -822,9 +811,6 @@ class TestCycleEndsBeforeWrap:
             def get_grouped_content_for_composition(self):
                 return [('a', [Image.new('RGB', (strip_width, DISPLAY_H), (255, 255, 255))])]
 
-            def get_active_plugin_ids(self):
-                return ['a']
-
         class DM:
             width = DISPLAY_W
             height = DISPLAY_H
@@ -843,6 +829,10 @@ class TestCycleEndsBeforeWrap:
         return p
 
     def _advance_to(self, pipeline, distance):
+        # render_frame() steps before it checks, and a whole-pixel pace steps
+        # a fixed amount; start one step short so the checked frame is at
+        # `distance`.
+        distance -= pipeline.scroll_helper.fixed_pixels_per_frame or 0
         pipeline.scroll_helper.total_distance_scrolled = distance
         pipeline.scroll_helper.scroll_position = float(distance)
 
@@ -964,9 +954,6 @@ class TestBudgetUsesMeasuredGaps:
             def get_grouped_content_for_composition(self):
                 return [('rows', selected)]
 
-            def get_active_plugin_ids(self):
-                return ['rows']
-
         class DM:
             width = DISPLAY_W
             height = DISPLAY_H
@@ -982,8 +969,8 @@ class TestRotationAcrossMultipleCycles:
     """
     The single-image crop advances a window across cycles. The second and later
     passes are where start + budget can land exactly on the image width, which
-    crashed find_blank_cut in the field and lost that plugin's content for the
-    cycle. First-pass-only tests never reach it.
+    once crashed the cut and lost that plugin's content for the cycle.
+    First-pass-only tests never reach it.
     """
 
     def test_window_advances_over_many_cycles_without_error(self):
@@ -1260,9 +1247,6 @@ class TestContinuousExtension:
             def get_grouped_content_for_composition(self):
                 return groups[0] if groups else []
 
-            def get_active_plugin_ids(self):
-                return [pid for pid, _ in (groups[0] if groups else [])]
-
             def take_next_group(self, count=None, offscreen_only=False):
                 self.calls.append(offscreen_only)
                 if self._i >= len(groups):
@@ -1387,6 +1371,41 @@ class TestContinuousExtension:
             widths.append(p.scroll_helper.total_scroll_width)
         assert max(widths) < 6000, f"strip grew unbounded: {max(widths)}"
 
+    def test_reset_drops_the_previous_runs_prepared_content(self):
+        # Vegas off then on: the group lined up for the old run, and any
+        # canvas-bound plugins still queued, must not reach the new one.
+        groups = [[('a', [self._block(600)])], [('old', [self._block(600)])]]
+        p, _ = self._pipeline(groups, continuous_scroll=True)
+        p.compose_scroll_content()
+        p.start_prefetch()
+        if p._prefetch_thread:
+            p._prefetch_thread.join(timeout=5)
+        p._deferred_queue.append('old-canvas')
+        assert p._prepared_group is not None
+
+        p.reset()
+        assert p._prepared_group is None
+        assert not p.has_deferred()
+
+    def test_a_prefetch_in_flight_across_reset_is_discarded(self):
+        import threading
+        release = threading.Event()
+        groups = [[('a', [self._block(600)])], [('old', [self._block(600)])]]
+        p, stream = self._pipeline(groups, continuous_scroll=True)
+        p.compose_scroll_content()
+        take = stream.take_next_group
+
+        def slow_take(count=None, offscreen_only=False):
+            release.wait(timeout=5)
+            return take(count, offscreen_only)
+        stream.take_next_group = slow_take
+
+        p.start_prefetch()
+        p.reset()          # Vegas stops while the fetch is still running
+        release.set()
+        p._prefetch_thread.join(timeout=5)
+        assert p._prepared_group is None
+
 
 class TestDeferredDraining:
     """
@@ -1416,9 +1435,6 @@ class TestDeferredDraining:
 
             def get_grouped_content_for_composition(self):
                 return [('seed', [Image.new('RGB', (600, DISPLAY_H), (255, 255, 255))])]
-
-            def get_active_plugin_ids(self):
-                return ['seed']
 
             def take_next_group(self, count=None, offscreen_only=False):
                 if self._served:

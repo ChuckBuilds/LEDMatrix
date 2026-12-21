@@ -38,6 +38,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from test._api_v3_test_helpers import api_v3_client, api_v3_module  # noqa: F401
 from src.common import sync_manager
 from src.common.sync_manager import (
     DisplaySyncManager,
@@ -77,7 +78,6 @@ def make_manager(role=SyncRole.STANDALONE, hw_config=None):
     mgr._last_leader_frame_time = 0.0
     mgr._frame_lock = threading.Lock()
     mgr._leader_ip = None
-    mgr._on_new_cycle = None
     mgr._on_scroll_image = None
     mgr._pending_scroll_image = None
     mgr._scroll_image_lock = threading.Lock()
@@ -119,7 +119,7 @@ def raise_n_then_stop(mgr, exc, count):
     return _side_effect
 
 
-def fake_clock(monkeypatch, *, time_fn=None, sleep_fn=None):
+def fake_clock(monkeypatch, *, time_fn=None, sleep_fn=None, monotonic_fn=None):
     """Swap sync_manager's own `time` reference for a private stand-in.
 
     sync_manager.time IS the stdlib module, so patching attributes on it
@@ -128,9 +128,14 @@ def fake_clock(monkeypatch, *, time_fn=None, sleep_fn=None):
     hard-to-trace source of cross-test flakiness. Rebinding the module's
     reference keeps the patch scoped to the code under test. Anything not
     overridden falls through to the real functions.
+
+    ``time_fn`` drives both clocks unless ``monotonic_fn`` is given: the
+    timers read time.monotonic(), and a test that only needs "a frozen
+    clock" shouldn't care which one.
     """
     monkeypatch.setattr(sync_manager, "time", SimpleNamespace(
         time=time_fn or time.time,
+        monotonic=monotonic_fn or time_fn or time.monotonic,
         sleep=sleep_fn or time.sleep,
     ))
 
@@ -309,6 +314,34 @@ class TestWatchdogs:
         assert mgr._leader_state is LeaderState.CONNECTED
         assert mgr._peer_ip == "10.0.0.1"
 
+    def test_wall_clock_jump_does_not_time_out_the_peer(self, monkeypatch):
+        # A Pi has no RTC: NTP can step the wall clock by hours after the
+        # peer connected. Only elapsed (monotonic) time counts toward the
+        # heartbeat timeout.
+        mgr = make_manager(role=SyncRole.LEADER)
+        mgr._leader_state = LeaderState.CONNECTED
+        mgr._peer_ip = "10.0.0.1"
+        mgr._last_heartbeat_time = 100.0
+        fake_clock(monkeypatch,
+                   time_fn=lambda: 100.0 + 3600,
+                   monotonic_fn=lambda: 101.0,
+                   sleep_fn=lambda _: setattr(mgr, "_running", False))
+        mgr._running = True
+        mgr._leader_watchdog()
+        assert mgr._leader_state is LeaderState.CONNECTED
+
+    def test_wall_clock_jump_does_not_drop_the_leader(self, monkeypatch):
+        mgr = make_manager(role=SyncRole.FOLLOWER)
+        mgr._follower_state = FollowerState.FOLLOWER
+        mgr._last_leader_frame_time = 100.0
+        fake_clock(monkeypatch,
+                   time_fn=lambda: 100.0 + 3600,
+                   monotonic_fn=lambda: 101.0,
+                   sleep_fn=lambda _: setattr(mgr, "_running", False))
+        mgr._running = True
+        mgr._follower_watchdog()
+        assert mgr._follower_state is FollowerState.FOLLOWER
+
     def test_leader_watchdog_ignores_disconnected_state(self, monkeypatch):
         mgr = make_manager(role=SyncRole.LEADER)
         mgr._leader_state = LeaderState.INCOMPATIBLE
@@ -334,6 +367,42 @@ class TestWatchdogs:
         run_watchdog_once(monkeypatch, mgr, mgr._follower_watchdog, now=101.0)
         assert mgr._follower_state is FollowerState.FOLLOWER
         assert mgr.get_latest_frame() is not None
+
+
+class TestFollowerAnnounce:
+    """Heartbeats go straight to a known leader: Wi-Fi retries a unicast frame,
+    but sends a broadcast once at the lowest rate, and three lost in a row
+    read as a disconnect that re-sends the whole scroll image."""
+
+    def _sent(self, monkeypatch, mgr):
+        mgr._send_sock = MagicMock()
+        mgr._running = True
+
+        def stop(_seconds):
+            mgr._running = False
+        monkeypatch.setattr(sync_manager.time, "sleep", stop)
+        mgr._follower_announce_loop()
+        return [(json.loads(c.args[0])["t"], c.args[1])
+                for c in mgr._send_sock.sendto.call_args_list]
+
+    def test_a_following_heartbeat_is_sent_to_the_leader(self, monkeypatch):
+        mgr = make_manager(role=SyncRole.FOLLOWER)
+        mgr._follower_state = FollowerState.FOLLOWER
+        mgr._leader_ip = "10.0.0.2"
+        sent = self._sent(monkeypatch, mgr)
+        assert ("hb", ("10.0.0.2", mgr.port)) in sent
+        assert ("hello", ("<broadcast>", mgr.port)) in sent  # discovery stays broadcast
+
+    @pytest.mark.parametrize("state, leader_ip", [
+        (FollowerState.STANDALONE, None),
+        (FollowerState.STANDALONE, "10.0.0.2"),  # leader timed out: rediscover
+        (FollowerState.FOLLOWER, None),
+    ])
+    def test_without_a_live_leader_the_heartbeat_is_broadcast(self, monkeypatch, state, leader_ip):
+        mgr = make_manager(role=SyncRole.FOLLOWER)
+        mgr._follower_state = state
+        mgr._leader_ip = leader_ip
+        assert ("hb", ("<broadcast>", mgr.port)) in self._sent(monkeypatch, mgr)
 
 
 class TestLeaderRecvLoop:
@@ -461,31 +530,35 @@ class TestFollowerRecvLoop:
         assert mgr._peer_compatible is True
         assert mgr.logger.error.called is False
 
-    def test_scroll_x_switches_to_follower_and_builds_cycle(self):
+    def test_scroll_x_switches_to_follower(self):
         mgr = make_manager(role=SyncRole.FOLLOWER)
-        calls = []
-        mgr._on_new_cycle = lambda: calls.append(1)
         self._drive(mgr, json.dumps({"t": "sx", "x": 12.34}).encode())
         assert mgr._follower_state is FollowerState.FOLLOWER
         assert mgr.get_latest_scroll_x() == 12.34
-        assert calls == [1]
 
-    def test_scroll_x_while_already_following_does_not_rebuild(self):
+    def test_scroll_x_while_already_following_updates_the_position(self):
         mgr = make_manager(role=SyncRole.FOLLOWER)
         mgr._follower_state = FollowerState.FOLLOWER
-        calls = []
-        mgr._on_new_cycle = lambda: calls.append(1)
         self._drive(mgr, json.dumps({"t": "sx", "x": 5.0}).encode())
         assert mgr.get_latest_scroll_x() == 5.0
-        assert calls == []
 
-    def test_new_cycle_message_triggers_callback(self):
+    @pytest.mark.parametrize("payload", [{"t": "nc"}, {"t": "some-future-type"}])
+    def test_an_older_or_newer_leaders_message_is_ignored(self, payload):
+        # Older leaders send "nc" at each new cycle. Nothing uses it, and a
+        # follower must take it -- or any type it does not know -- quietly:
+        # not as a frame, not as a malformed packet, no error back-off.
         mgr = make_manager(role=SyncRole.FOLLOWER)
         mgr._follower_state = FollowerState.FOLLOWER
-        calls = []
-        mgr._on_new_cycle = lambda: calls.append(1)
-        self._drive(mgr, json.dumps({"t": "nc"}).encode())
-        assert calls == [1]
+        sleeps = MagicMock()
+        with patch.object(sync_manager, "time",
+                          SimpleNamespace(time=time.time, monotonic=time.monotonic,
+                                          sleep=sleeps)):
+            self._drive(mgr, json.dumps(payload).encode())
+        assert mgr._follower_state is FollowerState.FOLLOWER
+        assert mgr.get_latest_frame() is None
+        assert mgr.get_latest_scroll_x() is None
+        assert not mgr.logger.debug.called
+        sleeps.assert_not_called()
 
     def test_non_object_json_does_not_reach_the_outer_handler(self):
         # A bare JSON scalar parses, then msg.get() raises AttributeError.
@@ -495,7 +568,8 @@ class TestFollowerRecvLoop:
         mgr = make_manager(role=SyncRole.FOLLOWER)
         sleeps = MagicMock()
         with patch.object(sync_manager, "time",
-                          SimpleNamespace(time=time.time, sleep=sleeps)):
+                          SimpleNamespace(time=time.time, monotonic=time.monotonic,
+                                          sleep=sleeps)):
             self._drive(mgr, b"12345")
         assert mgr.get_latest_frame() is None
         sleeps.assert_not_called()
@@ -506,32 +580,11 @@ class TestFollowerRecvLoop:
             mgr = make_manager(role=SyncRole.FOLLOWER)
             sleeps = MagicMock()
             with patch.object(sync_manager, "time",
-                              SimpleNamespace(time=time.time, sleep=sleeps)):
+                              SimpleNamespace(time=time.time, monotonic=time.monotonic,
+                                              sleep=sleeps)):
                 self._drive(mgr, json.dumps(payload).encode())
             assert mgr.get_latest_scroll_x() is None
             sleeps.assert_not_called()
-
-    def test_callback_failure_is_not_mistaken_for_a_malformed_packet(self, monkeypatch):
-        # A payload that parses is a control message, full stop. If the
-        # callback it triggers raises one of the types the field guard
-        # catches, that fault belongs to the callback: it must not send
-        # the packet to the image decoder, which would report it as a
-        # decode error and bury the real cause. The loop still survives
-        # it — the outer handler catches it like any other fault.
-        mgr = make_manager(role=SyncRole.FOLLOWER)
-        mgr._follower_state = FollowerState.FOLLOWER
-
-        def boom():
-            raise ValueError("callback is broken")
-
-        mgr._on_new_cycle = boom
-        fake_clock(monkeypatch, sleep_fn=MagicMock())
-        self._drive(mgr, json.dumps({"t": "nc"}).encode())
-
-        logged = " | ".join(str(c) for c in mgr.logger.debug.call_args_list)
-        assert "callback is broken" in logged
-        assert "frame decode error" not in logged
-        assert "malformed control message" not in logged
 
     def test_oversized_legacy_frame_is_rejected_before_decode(self, monkeypatch):
         # The UDP path is reachable by any host on the LAN, so it caps
@@ -567,12 +620,9 @@ class TestFollowerRecvLoop:
         for payload in (b'{"t": "sx", "x": ' + literal.encode() + b'}',
                         json.dumps({"t": "sx", "x": literal}).encode()):
             mgr = make_manager(role=SyncRole.FOLLOWER)
-            calls = []
-            mgr._on_new_cycle = lambda: calls.append(1)
             self._drive(mgr, payload)
             assert mgr.get_latest_scroll_x() is None
             assert mgr._follower_state is FollowerState.STANDALONE
-            assert calls == []
 
     def test_non_finite_scroll_x_leaves_a_good_value_in_place(self):
         # The reject must not clear the last usable position either — a
@@ -661,17 +711,10 @@ class TestSendControlMessages:
         msg = json.loads(mgr._send_sock.sendto.call_args[0][0].decode())
         assert msg == {"t": "sx", "x": 3.14}
 
-    def test_send_new_cycle(self):
-        mgr = self._connected_leader()
-        mgr.send_new_cycle()
-        msg = json.loads(mgr._send_sock.sendto.call_args[0][0].decode())
-        assert msg == {"t": "nc"}
-
     def test_control_messages_noop_when_disconnected(self):
         mgr = self._connected_leader()
         mgr._leader_state = LeaderState.NO_PEER
         mgr.send_scroll_x(1.0)
-        mgr.send_new_cycle()
         assert not mgr._send_sock.sendto.called
 
     def test_set_leader_width(self):
@@ -874,9 +917,58 @@ class TestWriteStatusFile:
 
     def test_write_failure_is_swallowed(self, monkeypatch):
         mgr = make_manager(role=SyncRole.STANDALONE)
-        monkeypatch.setattr("builtins.open", MagicMock(side_effect=OSError("disk full")))
+        monkeypatch.setattr(sync_manager.json, "dump",
+                            MagicMock(side_effect=OSError("disk full")))
         mgr.write_status_file()  # must not raise
         assert mgr.logger.debug.called
+        # ...and the half-written temp file is not left behind.
+        assert list(Path(sync_manager.STATUS_FILE).parent.iterdir()) == []
+
+    def test_concurrent_writers_each_use_their_own_temp_file(self):
+        """The receive loop, watchdog and hello handler all write. With one
+        fixed ".tmp" name, one writer's os.replace() could move the other's
+        half-written file into place, or find it already gone."""
+        mgr = make_manager(role=SyncRole.LEADER)
+        errors = []
+        mgr.logger.debug.side_effect = lambda *a: errors.append(a)
+
+        def hammer():
+            for _ in range(50):
+                mgr.write_status_file()
+        threads = [threading.Thread(target=hammer) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert errors == []
+        assert [p.name for p in Path(sync_manager.STATUS_FILE).parent.iterdir()] == [
+            Path(sync_manager.STATUS_FILE).name]
+        assert json.loads(Path(sync_manager.STATUS_FILE).read_text())["role"] == "leader"
+
+    def test_stop_withdraws_the_status_file(self):
+        """Left behind, the web UI kept reporting a connected peer after the
+        display service had stopped."""
+        mgr = make_manager(role=SyncRole.LEADER)
+        mgr.write_status_file()
+        assert Path(sync_manager.STATUS_FILE).exists()
+        mgr.stop()
+        assert not Path(sync_manager.STATUS_FILE).exists()
+        mgr.write_status_file()  # a late write from a thread still winding down
+        assert not Path(sync_manager.STATUS_FILE).exists()
+
+    def test_standalone_removes_a_stale_status_file(self):
+        Path(sync_manager.STATUS_FILE).write_text('{"role": "leader", "state": "connected"}')
+        DisplaySyncManager("standalone", {}, {}, MagicMock())
+        assert not Path(sync_manager.STATUS_FILE).exists()
+
+    def test_web_status_endpoint_reads_the_file_that_was_written(self, api_v3_client):
+        """GET /sync/status reads STATUS_FILE, which lives under
+        tempfile.gettempdir() -- not always /tmp."""
+        mgr = make_manager(role=SyncRole.LEADER)
+        mgr.write_status_file()
+        response = api_v3_client.get("/api/v3/sync/status")
+        assert response.get_json()["data"]["role"] == "leader"
 
 
 class TestStop:

@@ -63,6 +63,15 @@ class TestValidateConfig:
         assert "Missing required configuration key: display" in errors
         assert "Missing required configuration key: timezone" in errors
 
+    @pytest.mark.parametrize("config,expected", [
+        ({'timezone': 'UTC'}, "Missing required configuration key: display"),
+        ({'display': {}, 'timezone': 'UTC'}, "Display configuration is empty"),
+    ])
+    def test_a_missing_display_section_is_reported_once(self, good_cache, config, expected):
+        validator = StartupValidator(make_config_manager(config))
+        _, errors, _ = validator.validate_all()
+        assert errors == [expected]
+
     def test_config_error_does_not_propagate(self, good_cache):
         mgr = make_config_manager(GOOD_CONFIG)
         mgr.load_config.side_effect = ConfigError("bad json")
@@ -232,6 +241,28 @@ class TestPlugins:
         is_valid, errors, warnings = validator.validate_all()
         assert is_valid is True
         assert errors == []
+
+    def test_a_null_plugin_block_does_not_abandon_the_checks(self, good_cache, tmp_path):
+        # config.get(id, {}) returns None for "known": null, and .get() on it
+        # raised -- caught as "Could not validate plugins", skipping every
+        # plugin after it.
+        pm = MagicMock()
+        pm.discover_plugins.return_value = ['nulled', 'known']
+        plugin_dir = tmp_path / "known"
+        plugin_dir.mkdir()  # no manifest.json
+        pm.get_plugin_directory.return_value = str(plugin_dir)
+
+        config = dict(GOOD_CONFIG, nulled=None, known={'enabled': True})
+        validator = StartupValidator(make_config_manager(config), pm)
+        validator._validate_plugins()
+        assert not any('Could not validate plugins' in w for w in validator.warnings)
+        assert "Plugin 'known' manifest.json not found" in validator.errors
+
+    def test_a_passed_discovery_is_reused(self, good_cache):
+        pm = MagicMock()
+        validator = StartupValidator(make_config_manager(dict(GOOD_CONFIG)), pm)
+        validator._validate_plugins(discovered_plugins=[])
+        pm.discover_plugins.assert_not_called()
 
 
 class TestIdempotence:

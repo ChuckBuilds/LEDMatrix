@@ -1,19 +1,34 @@
 """
 State reconciliation system.
 
-Detects and fixes inconsistencies between:
-- Config file state
-- Plugin manager state
-- Disk state (installed plugins)
-- State manager state
+Compares what the user wants with what is there and what runs:
+
+- desired: config.json (which plugins are configured, and enabled) plus the
+  plugins directory on disk (which are installed, at which version);
+- observed: the runtime snapshot the display publishes
+  (src/plugin_system/plugin_runtime.py) -- which plugins it has loaded, at
+  which version, and why one failed. Only a live snapshot is compared; a
+  stale, stopped or missing one is unknown and yields no findings.
+
+Desired-state gaps (on disk but not in config, in config but not on disk)
+are fixed here. Observed-state gaps (enabled but not loaded, loaded at an
+older version) are reported, never "fixed": the display reconciles its own
+loaded set against config, and a version gap needs a display restart.
+
+There is no third, persisted record any more. ``data/plugin_state.json``
+held a copy of config's enabled flags and the disk's versions, and this
+module mostly synced it back to config; it is no longer read or written.
 """
 
-from typing import Dict, Any, List, Set
+import json
+from typing import Any, Callable, Dict, List, Optional, Set
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from src.plugin_system.state_manager import PluginStateManager
+from src.core_config_keys import CORE_CONFIG_KEYS, CORE_SECRETS_KEYS
+from src.plugin_system.plugin_dirs import PluginDirectoryIndex
+from src.plugin_system.plugin_runtime import PluginRuntimeView, UNKNOWN
 from src.logging_config import get_logger
 
 
@@ -23,7 +38,6 @@ class InconsistencyType(Enum):
     PLUGIN_MISSING_ON_DISK = "plugin_missing_on_disk"
     PLUGIN_ENABLED_MISMATCH = "plugin_enabled_mismatch"
     PLUGIN_VERSION_MISMATCH = "plugin_version_mismatch"
-    PLUGIN_STATE_CORRUPTED = "plugin_state_corrupted"
 
 
 class FixAction(Enum):
@@ -42,7 +56,6 @@ class Inconsistency:
     fix_action: FixAction
     current_state: Dict[str, Any]
     expected_state: Dict[str, Any]
-    can_auto_fix: bool = False
 
 
 @dataclass
@@ -55,36 +68,142 @@ class ReconciliationResult:
     message: str
 
 
+def secrets_top_level_keys(config_manager) -> Set[str]:
+    """Top-level keys load_config() merges in from the secrets file.
+
+    Deliberately fail-safe: an unreadable, absent, malformed or non-path
+    secrets location narrows this set rather than raising, because a failure
+    here must never break reconciliation.
+    """
+    try:
+        path = config_manager.get_secrets_path()
+        with open(path, 'r') as f:
+            secrets = json.load(f)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return set()
+    return set(secrets) if isinstance(secrets, dict) else set()
+
+
+def ignored_config_keys(config_manager, installed_ids=frozenset()) -> Set[str]:
+    """Config keys that are not plugin ids: core keys plus secrets keys.
+
+    A secrets key that is also an installed plugin's id is not ignored: plugin
+    secrets are namespaced by plugin id, so that key is the plugin's own entry.
+    Ignoring it made every installed plugin with secrets read as "installed but
+    missing from config" on each run.
+    """
+    secrets_only = secrets_top_level_keys(config_manager) - set(installed_ids)
+    return set(StateReconciliation._SYSTEM_CONFIG_KEYS) | secrets_only
+
+
+def config_plugin_ids(config: Dict[str, Any], ignored_keys: Set[str]) -> Set[str]:
+    """Plugin ids a loaded config declares.
+
+    Shared with the web interface so a stored verdict is re-checked against the
+    same definition that produced it. ``set(config)`` is NOT equivalent: it also
+    contains system keys, the secrets-file keys load_config() merges in, and
+    non-dict values. Counting any of those as a plugin is exactly what turned a
+    'data' key in the secrets file into a phantom plugin, and using the loose
+    set to re-check findings would clear ones that are still true.
+    """
+    return {k for k, v in (config or {}).items()
+            if isinstance(v, dict) and k not in ignored_keys}
+
+
+def disk_plugin_ids(plugins_dir) -> Set[str]:
+    """Plugin ids actually installed on disk.
+
+    A directory counts only when it is not a standalone backup (or hidden)
+    and its manifest.json parses. A corrupt manifest must not read as
+    installed, or a live "in config but not on disk" finding gets cleared on
+    the strength of an unreadable file.
+
+    The id is the manifest's ``id`` -- what discovery registers and what the
+    config is keyed by -- and the directory name only when the manifest has
+    none. Directory names alone made a plugin living in ``ledmatrix-stocks/``
+    with id ``stocks`` read as both "stocks in config but not on disk" and
+    "ledmatrix-stocks on disk but not in config".
+    """
+    try:
+        return _disk_index(plugins_dir).installed_ids(require_parseable_manifest=True)
+    except OSError:
+        return set()
+
+
+def _disk_index(plugins_dir) -> PluginDirectoryIndex:
+    return PluginDirectoryIndex.scan(Path(plugins_dir))
+
+
+def still_unresolved(entries: List[Dict[str, Any]],
+                     config_keys: Set[str],
+                     installed_ids: Set[str]) -> List[Dict[str, Any]]:
+    """Drop stored reconciliation findings that are no longer true.
+
+    The verdict is written once to a status file and served to the web UI from
+    there, and a run that fails to apply a fix also declares it "will not retry
+    automatically". Together those froze a single moment forever: a device whose
+    plugins were all present in config kept being told, for hours, that four of
+    them were missing and should be removed from config.json.
+
+    An "in config but not on disk" finding is stale once the plugin is
+    installed, and equally once the id is no longer a plugin entry in config --
+    whether the user removed it or it was never a plugin (a core key such as
+    ``auto_update`` that an older build misread). Without the second check a
+    verdict written by such a build kept telling users to delete a real core
+    setting until the next full reconciliation run.
+
+    Entry kinds this cannot re-check are kept, so filtering only ever removes
+    findings that are provably stale.
+    """
+    live: List[Dict[str, Any]] = []
+    for entry in entries:
+        kind = entry.get('type')
+        plugin_id = entry.get('plugin_id')
+        if kind == InconsistencyType.PLUGIN_MISSING_IN_CONFIG.value:
+            if plugin_id not in config_keys:
+                live.append(entry)
+        elif kind == InconsistencyType.PLUGIN_MISSING_ON_DISK.value:
+            if plugin_id in config_keys and plugin_id not in installed_ids:
+                live.append(entry)
+        else:
+            live.append(entry)
+    return live
+
+
+RuntimeSource = Callable[[], PluginRuntimeView]
+
+
 class StateReconciliation:
     """
     State reconciliation system.
-    
-    Compares state from multiple sources and detects/fixes inconsistencies.
+
+    Compares desired state (config + disk) with observed state (the
+    display's runtime snapshot) and fixes what can safely be fixed.
     """
-    
+
     def __init__(
         self,
-        state_manager: PluginStateManager,
+        *,
         config_manager,
-        plugin_manager,
         plugins_dir: Path,
-        store_manager=None
+        store_manager=None,
+        runtime_source: Optional[RuntimeSource] = None,
     ):
         """
         Initialize reconciliation system.
 
         Args:
-            state_manager: PluginStateManager instance
             config_manager: ConfigManager instance
-            plugin_manager: PluginManager instance
             plugins_dir: Path to plugins directory
             store_manager: Optional PluginStoreManager for auto-repair
+            runtime_source: Returns the display's runtime snapshot as a
+                PluginRuntimeView (plugin_runtime.read_plugin_runtime bound to
+                a cache manager). None: observed state is unknown.
         """
-        self.state_manager = state_manager
         self.config_manager = config_manager
-        self.plugin_manager = plugin_manager
         self.plugins_dir = Path(plugins_dir)
         self.store_manager = store_manager
+        self.runtime_source = runtime_source
         self.logger = get_logger(__name__)
 
         # Plugin IDs that failed auto-repair and should NOT be retried this
@@ -125,33 +244,31 @@ class StateReconciliation:
         manual_fix_required = []
         
         try:
-            # Get state from all sources
+            # Desired: config + disk. Observed: the display's snapshot.
             config_state = self._get_config_state()
             disk_state = self._get_disk_state()
-            manager_state = self._get_manager_state()
-            state_manager_state = self._get_state_manager_state()
-            
-            # Find all unique plugin IDs
-            all_plugin_ids = set()
+            observed = self._get_observed_state()
+
+            # Plugins the display reports but neither config nor disk knows
+            # (removed while it still runs them) are not a finding of their
+            # own: the display unloads them when their section goes.
+            all_plugin_ids: Set[str] = set()
             all_plugin_ids.update(config_state.keys())
             all_plugin_ids.update(disk_state.keys())
-            all_plugin_ids.update(manager_state.keys())
-            all_plugin_ids.update(state_manager_state.keys())
-            
+
             # Check each plugin for inconsistencies
             for plugin_id in all_plugin_ids:
                 plugin_inconsistencies = self._check_plugin_consistency(
                     plugin_id,
                     config_state,
                     disk_state,
-                    manager_state,
-                    state_manager_state
+                    observed,
                 )
                 inconsistencies.extend(plugin_inconsistencies)
-            
+
             # Attempt to fix auto-fixable inconsistencies
             for inconsistency in inconsistencies:
-                if inconsistency.can_auto_fix and inconsistency.fix_action == FixAction.AUTO_FIX:
+                if inconsistency.fix_action == FixAction.AUTO_FIX:
                     if self._fix_inconsistency(inconsistency):
                         fixed.append(inconsistency)
                     else:
@@ -185,34 +302,28 @@ class StateReconciliation:
                 message=f"Reconciliation failed: {str(e)}"
             )
     
-    # Top-level config keys that are NOT plugins.
-    # Includes both config.json structural keys and config_secrets.json top-level
-    # keys (load_config() deep-merges secrets in, so secrets keys appear here too).
-    _SYSTEM_CONFIG_KEYS = frozenset({
-        'web_display_autostart', 'timezone', 'location', 'display',
-        'plugin_system', 'vegas_scroll_speed', 'vegas_separator_width',
-        'vegas_target_fps', 'vegas_buffer_ahead', 'vegas_plugin_order',
-        'vegas_excluded_plugins', 'vegas_scroll_enabled', 'logging',
-        'dim_schedule', 'network', 'system', 'schedule',
-        # Multi-display sync config (config.json structural key)
-        'sync',
-        # Secrets file top-level keys (merged in by load_config)
-        'github', 'youtube',
-    })
+    # Top-level config keys that are NOT plugins. The core keys come from the
+    # shared list in src/core_config_keys.py -- a private copy here missed
+    # #581's 'auto_update' and reported it as a plugin missing from disk.
+    # CORE_SECRETS_KEYS are the core's own secrets-file keys. The secrets file
+    # itself is read at run time too (ignored_config_keys): load_config() merges
+    # it in, and naming its keys one by one let a 'data' key become a phantom
+    # plugin permanently reported as "in config but not on disk".
+    _SYSTEM_CONFIG_KEYS = CORE_CONFIG_KEYS | CORE_SECRETS_KEYS
 
     def _get_config_state(self) -> Dict[str, Dict[str, Any]]:
         """Get plugin state from config file."""
         state = {}
         try:
             config = self.config_manager.load_config()
-            for plugin_id, plugin_config in config.items():
-                if not isinstance(plugin_config, dict):
-                    continue
-                if plugin_id in self._SYSTEM_CONFIG_KEYS:
-                    continue
+            ignored = ignored_config_keys(self.config_manager,
+                                          disk_plugin_ids(self.plugins_dir))
+            for plugin_id in config_plugin_ids(config, ignored):
+                plugin_config = config[plugin_id]
                 state[plugin_id] = {
-                    'enabled': plugin_config.get('enabled', True),
-                    'version': plugin_config.get('version'),
+                    # The display's rule: it runs a plugin only when its
+                    # section says "enabled": true.
+                    'enabled': bool(plugin_config.get('enabled', False)),
                     'exists_in_config': True
                 }
         except Exception as e:
@@ -223,75 +334,88 @@ class StateReconciliation:
         """Get plugin state from disk (installed plugins)."""
         state = {}
         try:
-            if self.plugins_dir.exists():
-                for plugin_dir in self.plugins_dir.iterdir():
-                    if plugin_dir.is_dir():
-                        plugin_id = plugin_dir.name
-                        if '.standalone-backup-' in plugin_id:
-                            continue
-                        manifest_path = plugin_dir / "manifest.json"
-                        if manifest_path.exists():
-                            import json
-                            try:
-                                with open(manifest_path, 'r') as f:
-                                    manifest = json.load(f)
-                                state[plugin_id] = {
-                                    'exists_on_disk': True,
-                                    'version': manifest.get('version'),
-                                    'name': manifest.get('name')
-                                }
-                            except Exception:  # nosec B110 - corrupt/unreadable manifest; skip this plugin, outer except logs
-                                pass
+            # Membership uses the same index and rule as disk_plugin_ids, so
+            # the web interface re-checks stored findings against this same
+            # definition; each manifest is read once, by the scan.
+            index = _disk_index(self.plugins_dir)
+            for plugin_id in index.installed_ids(require_parseable_manifest=True):
+                entry = index.entry_for_installed_id(plugin_id)
+                manifest = entry.manifest if entry is not None else None
+                if not isinstance(manifest, dict):
+                    manifest = {}
+                state[plugin_id] = {
+                    'exists_on_disk': True,
+                    'version': manifest.get('version'),
+                    'name': manifest.get('name')
+                }
         except Exception as e:
             self.logger.warning(f"Error reading disk state: {e}")
         return state
     
-    def _get_manager_state(self) -> Dict[str, Dict[str, Any]]:
-        """Get plugin state from plugin manager."""
-        state = {}
+    def _get_observed_state(self) -> PluginRuntimeView:
+        """The display's runtime snapshot; unknown when there is no source or
+        it cannot be read. Only a live view is compared."""
+        if self.runtime_source is None:
+            return PluginRuntimeView(status=UNKNOWN)
         try:
-            if self.plugin_manager:
-                # Get discovered plugins
-                if hasattr(self.plugin_manager, 'plugin_manifests'):
-                    for plugin_id in self.plugin_manager.plugin_manifests.keys():
-                        state[plugin_id] = {
-                            'exists_in_manager': True,
-                            'loaded': plugin_id in getattr(self.plugin_manager, 'plugins', {})
-                        }
+            return self.runtime_source()
         except Exception as e:
-            self.logger.warning(f"Error reading manager state: {e}")
-        return state
-    
-    def _get_state_manager_state(self) -> Dict[str, Dict[str, Any]]:
-        """Get plugin state from state manager."""
-        state = {}
-        try:
-            all_states = self.state_manager.get_all_states()
-            for plugin_id, plugin_state in all_states.items():
-                state[plugin_id] = {
-                    'enabled': plugin_state.enabled,
-                    'status': plugin_state.status.value,
-                    'version': plugin_state.version,
-                    'exists_in_state_manager': True
-                }
-        except Exception as e:
-            self.logger.warning(f"Error reading state manager state: {e}")
-        return state
-    
+            self.logger.warning(f"Error reading the display's runtime state: {e}")
+            return PluginRuntimeView(status=UNKNOWN)
+
+    def plugin_states(self) -> Dict[str, Dict[str, Any]]:
+        """Desired and observed state for every plugin config or disk knows.
+
+        Per plugin: ``installed`` and ``version`` (disk), ``in_config`` and
+        ``enabled`` (config, by the display's rule), and the display's
+        ``loaded`` / ``state`` / ``error_info`` / ``loaded_version`` /
+        ``loaded_at`` (None unless its snapshot is live). What
+        /api/v3/plugins/state serves, in place of plugin_state.json.
+        """
+        config_state = self._get_config_state()
+        disk_state = self._get_disk_state()
+        observed = self._get_observed_state()
+        states: Dict[str, Dict[str, Any]] = {}
+        for plugin_id in sorted(set(config_state) | set(disk_state)):
+            if plugin_id in CORE_CONFIG_KEYS:
+                continue
+            config = config_state.get(plugin_id, {})
+            disk = disk_state.get(plugin_id, {})
+            states[plugin_id] = {
+                'plugin_id': plugin_id,
+                'installed': bool(disk.get('exists_on_disk')),
+                'version': disk.get('version'),
+                'in_config': bool(config.get('exists_in_config')),
+                'enabled': bool(config.get('enabled', False)),
+                **observed.plugin(plugin_id),
+            }
+        return states
+
     def _check_plugin_consistency(
         self,
         plugin_id: str,
         config_state: Dict[str, Dict[str, Any]],
         disk_state: Dict[str, Dict[str, Any]],
-        manager_state: Dict[str, Dict[str, Any]],
-        state_manager_state: Dict[str, Dict[str, Any]]
+        observed: PluginRuntimeView,
     ) -> List[Inconsistency]:
         """Check consistency for a single plugin."""
-        inconsistencies = []
-        
+        inconsistencies: List[Inconsistency] = []
+
+        if plugin_id in CORE_CONFIG_KEYS:
+            # A plugin whose id is a core setting's key ('display', 'sync',
+            # ...) can never have a config section of its own: that section
+            # is the core setting. Every check below would misfire -- "not in
+            # config" forever, and an auto-fix that writes {'enabled': False}
+            # where a core setting belongs -- so report it in the log instead.
+            if disk_state.get(plugin_id, {}).get('exists_on_disk'):
+                self.logger.warning(
+                    "Plugin id %r is reserved for a core config setting; "
+                    "the plugin cannot be configured and is skipped by "
+                    "reconciliation. Rename the plugin.", plugin_id)
+            return inconsistencies
+
         config = config_state.get(plugin_id, {})
         disk = disk_state.get(plugin_id, {})
-        state_mgr = state_manager_state.get(plugin_id, {})
         
         # Check: Plugin exists on disk but not in config
         if disk.get('exists_on_disk') and not config.get('exists_in_config'):
@@ -302,7 +426,6 @@ class StateReconciliation:
                 fix_action=FixAction.AUTO_FIX,
                 current_state={'exists_in_config': False},
                 expected_state={'exists_in_config': True, 'enabled': False},
-                can_auto_fix=True
             ))
         
         # Check: Plugin in config but not on disk
@@ -313,18 +436,9 @@ class StateReconciliation:
             # error. The entry is still surfaced as MANUAL_FIX_REQUIRED so the
             # UI can show it, but no auto-repair will run.
             previously_unrecoverable = plugin_id in self._unrecoverable_missing_on_disk
-            # Also refuse to re-install a plugin that the user just uninstalled
-            # through the UI — prevents a race where the reconciler fires
-            # between file removal and config cleanup and resurrects the
-            # plugin the user just deleted.
-            recently_uninstalled = (
-                self.store_manager is not None
-                and hasattr(self.store_manager, 'was_recently_uninstalled')
-                and self.store_manager.was_recently_uninstalled(plugin_id)
-            )
             # Also refuse to resurrect a plugin the user has persistently
-            # uninstalled. Unlike the in-memory race guard above, this record
-            # survives restarts, so the user's removal sticks across updates.
+            # uninstalled. The record survives restarts, so the user's
+            # removal sticks across updates.
             persistently_uninstalled = (
                 self.store_manager is not None
                 and hasattr(self.store_manager, 'is_plugin_uninstalled')
@@ -333,7 +447,6 @@ class StateReconciliation:
             can_repair = (
                 self.store_manager is not None
                 and not previously_unrecoverable
-                and not recently_uninstalled
                 and not persistently_uninstalled
             )
             inconsistencies.append(Inconsistency(
@@ -343,32 +456,71 @@ class StateReconciliation:
                 fix_action=FixAction.AUTO_FIX if can_repair else FixAction.MANUAL_FIX_REQUIRED,
                 current_state={'exists_on_disk': False},
                 expected_state={'exists_on_disk': True},
-                can_auto_fix=can_repair
             ))
         
-        # Check: Enabled state mismatch
-        config_enabled = config.get('enabled', False)
-        state_mgr_enabled = state_mgr.get('enabled')
+        # Observed checks: only against a live snapshot, and only for a plugin
+        # that is both configured and installed (the checks above cover the
+        # rest). Reported, never fixed here: the display loads and unloads by
+        # config on its own, so a gap is either transient (it is catching up)
+        # or something only the user can act on (a failed load, a restart).
+        if (observed.live and config.get('exists_in_config')
+                and disk.get('exists_on_disk')):
+            runtime = observed.plugin(plugin_id)
+            config_enabled = bool(config.get('enabled', False))
+            loaded = bool(runtime.get('loaded'))
+            if config_enabled != loaded:
+                error = runtime.get('error_info') or {}
+                why = f" ({error.get('message')})" if error.get('message') else ""
+                inconsistencies.append(Inconsistency(
+                    plugin_id=plugin_id,
+                    inconsistency_type=InconsistencyType.PLUGIN_ENABLED_MISMATCH,
+                    description=(
+                        f"Plugin {plugin_id} is {'enabled' if config_enabled else 'disabled'} "
+                        f"in config but the display has it "
+                        f"{'loaded' if loaded else 'not loaded'} "
+                        f"(state {runtime.get('state')}){why}"),
+                    fix_action=FixAction.NO_ACTION,
+                    current_state={'loaded': loaded, 'state': runtime.get('state')},
+                    expected_state={'loaded': config_enabled},
+                ))
+            loaded_version = runtime.get('loaded_version')
+            disk_version = disk.get('version')
+            if loaded and loaded_version and disk_version and loaded_version != disk_version:
+                inconsistencies.append(Inconsistency(
+                    plugin_id=plugin_id,
+                    inconsistency_type=InconsistencyType.PLUGIN_VERSION_MISMATCH,
+                    description=(
+                        f"Plugin {plugin_id} {disk_version} is installed but the display "
+                        f"is running {loaded_version}; restart the display to run it"),
+                    fix_action=FixAction.NO_ACTION,
+                    current_state={'version': loaded_version},
+                    expected_state={'version': disk_version},
+                ))
 
-        if state_mgr_enabled is not None and config_enabled != state_mgr_enabled:
-            inconsistencies.append(Inconsistency(
-                plugin_id=plugin_id,
-                inconsistency_type=InconsistencyType.PLUGIN_ENABLED_MISMATCH,
-                description=f"Plugin {plugin_id} enabled state mismatch: config={config_enabled}, state_manager={state_mgr_enabled}",
-                fix_action=FixAction.AUTO_FIX,
-                current_state={'enabled': state_mgr_enabled},
-                expected_state={'enabled': config_enabled},
-                can_auto_fix=True
-            ))
-        
         return inconsistencies
     
     def _fix_inconsistency(self, inconsistency: Inconsistency) -> bool:
         """Attempt to fix an inconsistency."""
         try:
             if inconsistency.inconsistency_type == InconsistencyType.PLUGIN_MISSING_IN_CONFIG:
-                # Add plugin to config with default disabled state
+                if inconsistency.plugin_id in CORE_CONFIG_KEYS:
+                    # Never create or replace a core setting with a plugin stub.
+                    self.logger.warning(
+                        "Refusing to add plugin entry %r: that key is a core "
+                        "config setting", inconsistency.plugin_id)
+                    return False
                 config = self.config_manager.load_config()
+                if inconsistency.plugin_id in config:
+                    # Detection said "not in config" but it is there -- the
+                    # config changed under us, or the id came from a key merged
+                    # in from elsewhere. Assigning the stub below would replace
+                    # the real entry: one reported case would have traded 4.9KB
+                    # of league settings for {'enabled': False}. Nothing to fix.
+                    self.logger.info(
+                        "Skipped: %s is already in config; not overwriting it",
+                        inconsistency.plugin_id)
+                    return True
+                # Add plugin to config with default disabled state
                 config[inconsistency.plugin_id] = {
                     'enabled': False
                 }
@@ -378,25 +530,6 @@ class StateReconciliation:
             
             elif inconsistency.inconsistency_type == InconsistencyType.PLUGIN_MISSING_ON_DISK:
                 return self._auto_repair_missing_plugin(inconsistency.plugin_id)
-
-            elif inconsistency.inconsistency_type == InconsistencyType.PLUGIN_ENABLED_MISMATCH:
-                # config.json is the user-editable source of truth for enabled state.
-                # Bring the state manager in sync with config rather than the reverse,
-                # so that manual config edits (or the state left behind after an
-                # uninstall+reinstall cycle) don't silently override the user's intent.
-                config_enabled = inconsistency.expected_state.get('enabled')
-                success = self.state_manager.set_plugin_enabled(inconsistency.plugin_id, config_enabled)
-                if success:
-                    self.logger.info(
-                        f"Fixed: Synced state manager enabled={config_enabled} for "
-                        f"{inconsistency.plugin_id} to match config"
-                    )
-                else:
-                    self.logger.warning(
-                        f"Failed to sync state manager enabled={config_enabled} for "
-                        f"{inconsistency.plugin_id}"
-                    )
-                return success
             
         except Exception as e:
             self.logger.error(f"Error fixing inconsistency: {e}", exc_info=True)

@@ -23,17 +23,6 @@ class TestPluginManager:
             assert pm.cache_manager == mock_cache_manager
             assert pm.plugins == {}
 
-    def test_discover_plugins(self, test_plugin_manager):
-        """Test plugin discovery."""
-        pm = test_plugin_manager
-        # Mock _scan_directory_for_plugins since we can't easily create real files in fixture
-        pm._scan_directory_for_plugins = MagicMock(return_value=["plugin1", "plugin2"])
-        
-        # We need to call the real discover_plugins method, not the mock from the fixture
-        # But the fixture mocks the whole class instance.
-        # Let's create a real instance with mocked dependencies for this test
-        pass  # Handled by separate test below
-
     def test_load_plugin_success(self, mock_config_manager, mock_display_manager, mock_cache_manager):
         """Test successful plugin loading."""
         with patch('src.plugin_system.plugin_manager.ensure_directory_permissions'), \
@@ -59,7 +48,7 @@ class TestPluginManager:
             result = pm.load_plugin("test_plugin")
             
             assert result is True
-            assert "test_plugin" in pm.plugin_modules
+            assert "test_plugin" in pm.plugins
             # PluginManager sets state to ENABLED after successful load
             assert pm.state_manager.get_state("test_plugin") == PluginState.ENABLED
 
@@ -136,16 +125,6 @@ class TestPluginManager:
             assert pm.state_manager.get_state("test_plugin") == PluginState.ENABLED
 
 
-class TestPluginLoader:
-    """Test PluginLoader functionality."""
-    
-    def test_dependency_check(self):
-        """Test dependency checking logic."""
-        # Covered by test_plugin_loader.py's install_dependencies tests,
-        # which exercise requirements_has_real_deps/requirements_are_satisfied
-        # and the pip subprocess fallback.
-
-
 class TestPluginExecutor:
     """Test PluginExecutor functionality."""
     
@@ -162,6 +141,27 @@ class TestPluginExecutor:
         assert result is True
         mock_plugin.display.assert_called_once()
         
+    def test_execute_display_runs_on_a_thread_named_for_the_plugin(self):
+        """A screen's first frame is presented from this thread, so stack
+        dumps (the frame-timing stall watchdog's) should name the plugin."""
+        import threading
+        from src.plugin_system.plugin_executor import PluginExecutor
+        executor = PluginExecutor()
+        seen = []
+
+        class Plugin:
+            def display(self, display_mode=None, force_clear=False):
+                seen.append((threading.current_thread().name, display_mode))
+                return True
+
+        # Both ways display() is called: without a mode, and with one (most
+        # multi-mode plugins, the scoreboards among them).
+        assert executor.execute_display(Plugin(), "clock-simple") is True
+        assert executor.execute_display(Plugin(), "clock-simple",
+                                        display_mode="clock") is True
+        assert seen == [("display-clock-simple", None),
+                        ("display-clock-simple", "clock")]
+
     def test_execute_display_exception(self):
         """Test display execution with exception."""
         from src.plugin_system.plugin_executor import PluginExecutor
@@ -188,6 +188,24 @@ class TestPluginExecutor:
         result = executor.execute_update(mock_plugin, "test_plugin")
         
         assert result is False
+
+    def test_a_base_exception_is_a_failure_not_a_timeout(self):
+        """asyncio.CancelledError derives from BaseException. Uncaught on
+        the executor's thread it ended the thread with the call never marked
+        complete, so a call that failed at once was reported, and recorded,
+        as timing out."""
+        import asyncio
+        import pytest
+        from src.exceptions import PluginError
+        from src.plugin_system.plugin_executor import PluginExecutor
+        executor = PluginExecutor(default_timeout=5.0)
+
+        def cancelled():
+            raise asyncio.CancelledError()
+
+        with pytest.raises(PluginError) as raised:
+            executor.execute_with_timeout(cancelled, plugin_id="test_plugin")
+        assert isinstance(raised.value.__cause__, asyncio.CancelledError)
 
 
 class TestPluginHealth:

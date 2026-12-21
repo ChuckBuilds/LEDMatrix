@@ -25,13 +25,6 @@
 
     const base = window.BaseWidget ? new window.BaseWidget('ColorPicker', '1.0.0') : null;
 
-    function escapeHtml(text) {
-        if (base) return base.escapeHtml(text);
-        const div = document.createElement('div');
-        div.textContent = String(text);
-        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-
     function sanitizeId(id) {
         if (base) return base.sanitizeId(id);
         return String(id).replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -107,6 +100,8 @@
             html += `
                 <input type="color"
                        id="${fieldId}_color"
+                       title="Choose color"
+                       aria-label="Choose color"
                        value="${currentValue}"
                        ${disabled ? 'disabled' : ''}
                        onchange="window.LEDMatrixWidgets.getHandlers('color-picker').onColorChange('${fieldId}')"
@@ -122,6 +117,7 @@
                                id="${fieldId}_hex"
                                value="${currentValue.substring(1)}"
                                maxlength="6"
+                               aria-label="Hex color code"
                                ${disabled ? 'disabled' : ''}
                                onchange="window.LEDMatrixWidgets.getHandlers('color-picker').onHexChange('${fieldId}')"
                                oninput="window.LEDMatrixWidgets.getHandlers('color-picker').onHexInput('${fieldId}')"
@@ -143,7 +139,7 @@
             html += '</div>';
 
             // Hidden input for form submission
-            html += `<input type="hidden" id="${fieldId}_input" name="${escapeHtml(options.name || fieldId)}" value="${currentValue}">`;
+            html += `<input type="hidden" id="${fieldId}_input" name="${window.LEDEscape.html(options.name || fieldId)}" value="${currentValue}">`;
 
             // Preset colors - only render valid hex colors
             if (Array.isArray(presets) && presets.length > 0) {
@@ -157,11 +153,12 @@
                         html += `
                             <button type="button"
                                     ${disabled ? 'disabled' : ''}
-                                    data-color="${escapeHtml(normalized)}"
+                                    data-color="${window.LEDEscape.html(normalized)}"
                                     onclick="window.LEDMatrixWidgets.getHandlers('color-picker').onPresetClick('${fieldId}', this.dataset.color)"
                                     class="w-6 h-6 rounded border border-gray-300 hover:scale-110 transition-transform ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}"
-                                    style="background-color: ${escapeHtml(normalized)};"
-                                    title="${escapeHtml(normalized)}">
+                                    style="background-color: ${window.LEDEscape.html(normalized)};"
+                                    title="${window.LEDEscape.html(normalized)}"
+                                    aria-label="Use color ${window.LEDEscape.html(normalized)}">
                             </button>
                         `;
                     }
@@ -254,6 +251,4 @@
             }
         }
     });
-
-    console.log('[ColorPickerWidget] Color picker widget registered');
 })();

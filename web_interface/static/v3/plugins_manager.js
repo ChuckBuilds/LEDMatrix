@@ -1,4 +1,57 @@
 /* global debugLog */
+/*
+ * plugins_manager.js -- the Plugin Manager tab and everything that acts on
+ * installed plugins: the installed grid (toggle, configure, update,
+ * uninstall), the plugin store and custom registries, GitHub-URL installs
+ * and the GitHub token panel, on-demand runs, the array-of-objects and
+ * key/value config fields, plugin web-UI actions, and the Starlark apps
+ * section.
+ *
+ * Deferred and loaded last, after the widget bundle, so everything it uses
+ * (PluginAPI, ListFilter, LEDDialog, the widgets, app-shell.js's
+ * updatePlugin) already exists.
+ *
+ * Load order (templates/v3/base.html):
+ *   <head>, blocking:  debugLog and theme inline scripts; the htmx loader
+ *                      (injects htmx.min.js with a dynamic <script>);
+ *                      js/htmx-config.js; the loadPartialDirect fallback;
+ *                      js/app-early.js
+ *   <head>, defer:     js/app-shell.js, then js/alpinejs.min.js (Alpine
+ *                      starts as soon as it runs, so app-shell.js's app()
+ *                      is the one Alpine uses)
+ *   end of <body>, defer, in this order: app.js, js/tooltips.js,
+ *                      js/settings-search.js, js/utils/dialog.js,
+ *                      js/plugins/api_client.js,
+ *                      state_manager.js, install_manager.js, list_filter.js,
+ *                      the widget bundle (web_interface/widget_bundle.py),
+ *                      plugins_manager.js
+ *   end of <body>, type=module (deferred, runs last): js/core/boot.js --
+ *                      window.LEDMatrix and the page registry
+ *   Tab partials arrive later through htmx; their inline scripts run on
+ *   htmx:afterSwap (js/htmx-config.js). A partial converted to a page module
+ *   (data-page root, js/pages/<name>.js) has no inline script; the registry
+ *   starts it (js/core/registry.js, docs/WEB_FRONTEND_ARCHITECTURE.md).
+ *
+ * Layout: a few handlers defined up front, outside any IIFE, because the
+ * cards and other scripts call them through window (configurePlugin,
+ * togglePlugin, the GitHub token helpers, checkGitHubAuthStatus); then the
+ * plugin-manager IIFE (private state:
+ * installedPlugins, the store cache, the on-demand poller); then the
+ * Starlark IIFE.
+ *
+ * The installed list is published only by renderInstalledPlugins: it sets
+ * window.installedPlugins and dispatches one `pluginsUpdated` event, which
+ * app-shell.js's app() uses to draw the plugin tabs.
+ *
+ * Globals include: window.pluginManager (loadInstalledPlugins,
+ * searchPluginStore, init flags), initPluginsPage, handlePluginAction,
+ * configurePlugin, togglePlugin, uninstallPlugin, installPlugin,
+ * installFromCustomRegistry, removeSavedRepository, executePluginAction,
+ * openOnDemandModal, requestOnDemandStop, loadOnDemandStatus,
+ * installStarlarkApp, installPixlet, the GitHub token functions,
+ * and window.installedPlugins.
+ */
+
 // ─── LocalStorage Safety Wrappers ────────────────────────────────────────────
 // Handles environments where localStorage is unavailable or restricted (private browsing, etc.)
 const safeLocalStorage = {
@@ -36,209 +89,34 @@ const safeLocalStorage = {
     }
 };
 
-// Define critical functions immediately so they're available before any HTML is rendered
-// Debug logging controlled by safeLocalStorage.setItem('pluginDebug', 'true')
-const _PLUGIN_DEBUG_EARLY = safeLocalStorage.getItem('pluginDebug') === 'true';
-if (_PLUGIN_DEBUG_EARLY) debugLog('[PLUGINS SCRIPT] Defining configurePlugin and togglePlugin at top level...');
-
-// Expose on-demand functions early as stubs (will be replaced when IIFE runs)
-window.openOnDemandModal = function(pluginId) {
-    console.warn('openOnDemandModal called before initialization, waiting...');
-    // Wait for the real function to be available
-    let attempts = 0;
-    const maxAttempts = 50; // 2.5 seconds
-    const checkInterval = setInterval(() => {
-        attempts++;
-        if (window.__openOnDemandModalImpl) {
-            clearInterval(checkInterval);
-            window.__openOnDemandModalImpl(pluginId);
-        } else if (attempts >= maxAttempts) {
-            clearInterval(checkInterval);
-            console.error('openOnDemandModal not available after waiting');
-            if (typeof showNotification === 'function') {
-                showNotification('On-demand modal unavailable. Please refresh the page.', 'error');
-            }
-        }
-    }, 50);
-};
-
-window.requestOnDemandStop = function({ stopService = false } = {}) {
-    console.warn('requestOnDemandStop called before initialization, waiting...');
-    // Wait for the real function to be available
-    let attempts = 0;
-    const maxAttempts = 50; // 2.5 seconds
-    const checkInterval = setInterval(() => {
-        attempts++;
-        if (window.__requestOnDemandStopImpl) {
-            clearInterval(checkInterval);
-            return window.__requestOnDemandStopImpl({ stopService });
-        } else if (attempts >= maxAttempts) {
-            clearInterval(checkInterval);
-            console.error('requestOnDemandStop not available after waiting');
-            if (typeof showNotification === 'function') {
-                showNotification('On-demand stop unavailable. Please refresh the page.', 'error');
-            }
-            return Promise.reject(new Error('Function not available'));
-        }
-    }, 50);
-    return Promise.resolve();
-};
-
-// Define updatePlugin early as a stub to ensure it's always available
-window.updatePlugin = window.updatePlugin || function(pluginId) {
-    if (_PLUGIN_DEBUG_EARLY) debugLog('[PLUGINS STUB] updatePlugin called for', pluginId);
-
-    // Validate pluginId
-    if (!pluginId || typeof pluginId !== 'string') {
-        console.error('Invalid pluginId:', pluginId);
-        if (typeof showNotification === 'function') {
-            showNotification('Invalid plugin ID', 'error');
-        }
-        return Promise.reject(new Error('Invalid plugin ID'));
-    }
-
-    // Show immediate feedback
-    if (typeof showNotification === 'function') {
-        showNotification(`Updating ${pluginId}...`, 'info');
-    }
-
-    // Prepare request body
-    const requestBody = { plugin_id: pluginId };
-    const requestBodyJson = JSON.stringify(requestBody);
-
-    debugLog('[UPDATE] Sending request:', { url: '/api/v3/plugins/update', body: requestBodyJson });
-
-    // Make the API call directly
-    return fetch('/api/v3/plugins/update', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-        },
-        body: requestBodyJson
-    })
-    .then(async response => {
-        // Check if response is OK before parsing
-        if (!response.ok) {
-            // Try to parse error response
-            let errorData;
-            try {
-                const text = await response.text();
-                console.error('[UPDATE] Error response:', { status: response.status, statusText: response.statusText, body: text });
-                errorData = JSON.parse(text);
-            } catch (e) {
-                errorData = { message: `Server error: ${response.status} ${response.statusText}` };
-            }
-
-            if (typeof showNotification === 'function') {
-                showNotification(errorData.message || `Update failed: ${response.status}`, 'error');
-            }
-            throw new Error(errorData.message || `Update failed: ${response.status}`);
-        }
-
-        // Parse successful response
-        return response.json();
-    })
-    .then(data => {
-        if (typeof showNotification === 'function') {
-            showNotification(data.message || 'Update initiated', data.status || 'info');
-        }
-        // Refresh installed plugins if available
-        if (typeof loadInstalledPlugins === 'function') {
-            loadInstalledPlugins();
-        } else if (typeof window.pluginManager?.loadInstalledPlugins === 'function') {
-            window.pluginManager.loadInstalledPlugins();
-        }
-        return data;
-    })
-    .catch(error => {
-        console.error('[UPDATE] Error updating plugin:', error);
-        if (typeof showNotification === 'function') {
-            showNotification('Error updating plugin: ' + error.message, 'error');
-        }
-        throw error;
-    });
-};
-
-// Define uninstallPlugin early as a stub
-window.uninstallPlugin = window.uninstallPlugin || function(pluginId) {
-    if (_PLUGIN_DEBUG_EARLY) debugLog('[PLUGINS STUB] uninstallPlugin called for', pluginId);
-
-    if (!confirm(`Are you sure you want to uninstall ${pluginId}?`)) {
-        return Promise.resolve({ cancelled: true });
-    }
-
-    if (typeof showNotification === 'function') {
-        showNotification(`Uninstalling ${pluginId}...`, 'info');
-    }
-
-    return fetch('/api/v3/plugins/uninstall', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plugin_id: pluginId })
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (typeof showNotification === 'function') {
-            showNotification(data.message || 'Uninstall initiated', data.status || 'info');
-        }
-        // Refresh installed plugins if available
-        if (typeof loadInstalledPlugins === 'function') {
-            loadInstalledPlugins();
-        } else if (typeof window.pluginManager?.loadInstalledPlugins === 'function') {
-            window.pluginManager.loadInstalledPlugins();
-        }
-        return data;
-    })
-    .catch(error => {
-        console.error('Error uninstalling plugin:', error);
-        if (typeof showNotification === 'function') {
-            showNotification('Error uninstalling plugin: ' + error.message, 'error');
-        }
-        throw error;
-    });
-};
-
 // Define configurePlugin early to ensure it's always available
 window.configurePlugin = window.configurePlugin || async function(pluginId) {
-    if (_PLUGIN_DEBUG_EARLY) debugLog('[PLUGINS STUB] configurePlugin called for', pluginId);
+    debugLog('[PLUGINS] configurePlugin called for', pluginId);
 
-    // Switch to the plugin's configuration tab instead of opening a modal
-    // This matches the behavior of clicking the plugin tab at the top
-    function getAppComponent() {
-        if (window.Alpine) {
-            const appElement = document.querySelector('[x-data="app()"]');
-            if (appElement && appElement._x_dataStack && appElement._x_dataStack[0]) {
-                return appElement._x_dataStack[0];
-            }
-        }
-        return null;
-    }
-
-    const appComponent = getAppComponent();
+    // Opens the plugin's own tab, the same as clicking it in the tab row.
+    const appComponent = window.getApp();
     if (appComponent) {
         // Set the active tab to the plugin ID
         appComponent.activeTab = pluginId;
-        if (_PLUGIN_DEBUG_EARLY) debugLog('[PLUGINS STUB] Switched to plugin tab:', pluginId);
+        debugLog('[PLUGINS] Switched to plugin tab:', pluginId);
 
         // Scroll to top of page to ensure the tab is visible
         window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
         console.error('Alpine.js app instance not found');
-        if (typeof showNotification === 'function') {
-            showNotification('Unable to switch to plugin configuration. Please refresh the page.', 'error');
-        }
+        showNotification('Unable to switch to plugin configuration. Please refresh the page.', 'error');
     }
 };
 
-// Initialize per-plugin toggle request token map for race condition protection
+// Latest toggle request per plugin, so a slow response to an earlier click
+// cannot overwrite the outcome of a later one.
 if (!window._pluginToggleRequests) {
     window._pluginToggleRequests = {};
 }
 
 // Define togglePlugin early to ensure it's always available
 window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
-    if (_PLUGIN_DEBUG_EARLY) debugLog('[PLUGINS STUB] togglePlugin called for', pluginId, 'enabled:', enabled);
+    debugLog('[PLUGINS] togglePlugin called for', pluginId, 'enabled:', enabled);
 
     const plugin = (window.installedPlugins || []).find(p => p.id === pluginId);
     const pluginName = plugin ? (plugin.name || pluginId) : pluginId;
@@ -262,12 +140,10 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
         toggleCheckbox.classList.add('opacity-50', 'cursor-not-allowed');
     }
 
-    // Disable wrapper to provide visual feedback
     if (wrapperDiv) {
         wrapperDiv.classList.add('opacity-50', 'pointer-events-none');
     }
 
-    // Update wrapper background and border
     if (wrapperDiv) {
         if (enabled) {
             wrapperDiv.classList.remove('bg-gray-50', 'border-gray-300');
@@ -278,7 +154,6 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
         }
     }
 
-    // Update toggle track
     if (toggleTrack) {
         if (enabled) {
             toggleTrack.classList.remove('bg-gray-300');
@@ -289,7 +164,6 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
         }
     }
 
-    // Update toggle handle
     if (toggleHandle) {
         if (enabled) {
             toggleHandle.classList.add('translate-x-full', 'border-green-500');
@@ -302,7 +176,6 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
         }
     }
 
-    // Update label with icon and text
     if (toggleLabel) {
         if (enabled) {
             toggleLabel.className = 'text-sm font-semibold text-green-700 flex items-center gap-1.5';
@@ -313,9 +186,13 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
         }
     }
 
-    if (typeof showNotification === 'function') {
-        showNotification(`${action.charAt(0).toUpperCase() + action.slice(1)} ${pluginName}...`, 'info');
-    }
+    // The card was just edited in place, so the grid no longer matches the
+    // markup setGridHtmlIfChanged last wrote; forget that so the next render
+    // (a failed toggle's revert, below) rebuilds it instead of skipping.
+    const installedGrid = document.getElementById('installed-plugins-grid');
+    if (installedGrid) installedGrid._lastRenderedHtml = null;
+
+    showNotification(`${action.charAt(0).toUpperCase() + action.slice(1)} ${pluginName}...`, 'info');
 
     return fetch('/api/v3/plugins/toggle', {
         method: 'POST',
@@ -330,26 +207,19 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
             return;
         }
 
-        if (typeof showNotification === 'function') {
-            showNotification(data.message, data.status);
-        }
+        showNotification(data.message, data.status);
         if (data.status === 'success') {
-            // Update local state
+            // The switch was already drawn in its new state above; keep it
+            // (and keyboard focus) rather than re-rendering the grid.
             if (plugin) {
                 plugin.enabled = enabled;
             }
-            // Refresh the list to ensure consistency
-            if (typeof loadInstalledPlugins === 'function') {
-                loadInstalledPlugins();
-            }
         } else {
-            // Revert the toggle if API call failed
+            // Re-render so the switch goes back to the state the server kept.
             if (plugin) {
                 plugin.enabled = !enabled;
             }
-            if (typeof loadInstalledPlugins === 'function') {
-                loadInstalledPlugins();
-            }
+            window.pluginManager.loadInstalledPlugins().catch(() => {});
         }
 
         // Clear token and re-enable UI
@@ -372,16 +242,12 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
             return;
         }
 
-        if (typeof showNotification === 'function') {
-            showNotification('Error toggling plugin: ' + error.message, 'error');
-        }
-        // Revert the toggle if API call failed
+        showNotification('Error toggling plugin: ' + error.message, 'error');
+        // Re-render so the switch goes back to the state the server kept.
         if (plugin) {
             plugin.enabled = !enabled;
         }
-        if (typeof loadInstalledPlugins === 'function') {
-            loadInstalledPlugins();
-        }
+        window.pluginManager.loadInstalledPlugins().catch(() => {});
 
         // Clear token and re-enable UI
         delete window._pluginToggleRequests[pluginId];
@@ -399,147 +265,27 @@ window.togglePlugin = window.togglePlugin || function(pluginId, enabled) {
 // Track pending render data for when DOM isn't ready yet
 window.__pendingInstalledPlugins = window.__pendingInstalledPlugins || null;
 window.__pendingStorePlugins = window.__pendingStorePlugins || null;
-window.__pluginDomReady = window.__pluginDomReady || false;
 
-// Set up global event delegation for plugin actions (works even before plugins are loaded)
+// Document-level delegation for plugin card actions, so a card works even if
+// it was rendered before the grid's own listener was attached. It hands the
+// event to handlePluginAction, which the plugin-manager IIFE below exposes on
+// window (the function itself is IIFE-scoped and not visible from here).
 (function setupGlobalEventDelegation() {
-    // Use document-level delegation so it works for dynamically added content
     const handleGlobalPluginAction = function(event) {
-        // Only handle if it's a plugin action
-        const button = event.target.closest('button[data-action][data-plugin-id]') ||
-                       event.target.closest('input[data-action][data-plugin-id]');
-        if (!button) return;
-
-        const action = button.getAttribute('data-action');
-        const pluginId = button.getAttribute('data-plugin-id');
-
-        // For toggle and configure, ensure functions are available
-        if (action === 'toggle' || action === 'configure') {
-            const funcName = action === 'toggle' ? 'togglePlugin' : 'configurePlugin';
-            if (!window[funcName] || typeof window[funcName] !== 'function') {
-                // Prevent default and stop propagation immediately to avoid double handling
-                event.preventDefault();
-                event.stopPropagation();
-
-                console.warn(`[GLOBAL DELEGATION] ${funcName} not available yet, waiting...`);
-
-                // Capture state synchronously from plugin data (source of truth)
-                let targetChecked = false;
-                if (action === 'toggle') {
-                    const plugin = (window.installedPlugins || []).find(p => p.id === pluginId);
-
-                    let currentEnabled;
-                    if (plugin) {
-                        currentEnabled = Boolean(plugin.enabled);
-                    } else if (button.type === 'checkbox') {
-                        currentEnabled = button.checked;
-                    } else {
-                        currentEnabled = false;
-                    }
-
-                    targetChecked = !currentEnabled; // Toggle to opposite state
-                }
-
-                // Wait for function to be available
-                let attempts = 0;
-                const maxAttempts = 20; // 1 second total
-                const checkInterval = setInterval(() => {
-                    attempts++;
-                    if (window[funcName] && typeof window[funcName] === 'function') {
-                        clearInterval(checkInterval);
-                        // Call the function directly
-                        if (action === 'toggle') {
-                            window.togglePlugin(pluginId, targetChecked);
-                        } else {
-                            window.configurePlugin(pluginId);
-                        }
-                    } else if (attempts >= maxAttempts) {
-                        clearInterval(checkInterval);
-                        console.error(`[GLOBAL DELEGATION] ${funcName} not available after ${maxAttempts} attempts`);
-                        if (typeof showNotification === 'function') {
-                            showNotification(`${funcName} not loaded. Please refresh the page.`, 'error');
-                        }
-                    }
-                }, 50);
-                return; // Don't proceed with normal handling
-            }
-        }
-
-        // Prevent default and stop propagation to avoid double handling
-        event.preventDefault();
-        event.stopPropagation();
-
-        // If handlePluginAction exists, use it; otherwise handle directly
-        if (typeof handlePluginAction === 'function') {
-            handlePluginAction(event);
-        } else {
-            // Fallback: handle directly if functions are available
-            if (action === 'toggle' && window.togglePlugin) {
-                // Get the current enabled state from plugin data (source of truth)
-                const plugin = (window.installedPlugins || []).find(p => p.id === pluginId);
-
-                let currentEnabled;
-                if (plugin) {
-                    currentEnabled = Boolean(plugin.enabled);
-                } else if (button.type === 'checkbox') {
-                    currentEnabled = button.checked;
-                } else {
-                    currentEnabled = false;
-                }
-
-                // Toggle the state - we want the opposite of current state
-                const isChecked = !currentEnabled;
-
-                // Prevent default behavior to avoid double-toggling and change event
-                // (Already done at start of function, but safe to repeat)
-                event.preventDefault();
-                event.stopPropagation();
-
-                debugLog('[DEBUG toggle fallback] Plugin:', pluginId, 'Current enabled (from data):', currentEnabled, 'New state:', isChecked);
-
-                window.togglePlugin(pluginId, isChecked);
-            } else if (action === 'configure' && window.configurePlugin) {
-                event.preventDefault();
-                event.stopPropagation();
-                window.configurePlugin(pluginId);
-            } else if (action === 'update' && window.updatePlugin) {
-                event.preventDefault();
-                event.stopPropagation();
-                debugLog('[DEBUG update fallback] Updating plugin:', pluginId);
-                window.updatePlugin(pluginId);
-            } else if (action === 'uninstall' && window.uninstallPlugin) {
-                event.preventDefault();
-                event.stopPropagation();
-                debugLog('[DEBUG uninstall fallback] Uninstalling plugin:', pluginId);
-                if (confirm(`Are you sure you want to uninstall ${pluginId}?`)) {
-                    window.uninstallPlugin(pluginId);
-                }
-            }
-        }
+        const target = event.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const el = target.closest('button[data-action][data-plugin-id]') ||
+                   target.closest('input[data-action][data-plugin-id]');
+        if (!el || typeof window.handlePluginAction !== 'function') return;
+        window.handlePluginAction(event);
     };
 
-    // Set up delegation on document (capture phase for better reliability)
+    // Capture phase, so this runs before the grid's own listener;
+    // handlePluginAction stops propagation, so an action is handled once.
     document.addEventListener('click', handleGlobalPluginAction, true);
     document.addEventListener('change', handleGlobalPluginAction, true);
     debugLog('[PLUGINS SCRIPT] Global event delegation set up');
 })();
-
-// Note: configurePlugin and togglePlugin are now defined at the top of the file (after uninstallPlugin)
-// to ensure they're available immediately when the script loads
-
-// Verify functions are defined (debug only)
-if (_PLUGIN_DEBUG_EARLY) {
-    debugLog('[PLUGINS SCRIPT] Functions defined:', {
-        configurePlugin: typeof window.configurePlugin,
-        togglePlugin: typeof window.togglePlugin
-    });
-    if (typeof window.configurePlugin === 'function') {
-        debugLog('[PLUGINS SCRIPT] ✓ configurePlugin ready');
-    }
-    if (typeof window.togglePlugin === 'function') {
-        debugLog('[PLUGINS SCRIPT] ✓ togglePlugin ready');
-    }
-}
 
 // GitHub Token Collapse Handler - Define early so it's available before IIFE
 debugLog('[DEFINE] Defining attachGithubTokenCollapseHandler function...');
@@ -639,116 +385,6 @@ window.toggleGithubTokenContent = function(e) {
         debugLog('[toggleGithubTokenContent] Content hidden - added hidden, removed block, set display:none');
     }
 };
-
-// Simple standalone handler for GitHub plugin installation
-// Defined early and globally to ensure it's always available
-debugLog('[DEFINE] Defining handleGitHubPluginInstall function...');
-window.handleGitHubPluginInstall = function() {
-    debugLog('[handleGitHubPluginInstall] Function called!');
-
-    const urlInput = document.getElementById('github-plugin-url');
-    const statusDiv = document.getElementById('github-plugin-status');
-    const branchInput = document.getElementById('plugin-branch-input');
-    const installBtn = document.getElementById('install-plugin-from-url');
-
-    if (!urlInput) {
-        console.error('[handleGitHubPluginInstall] URL input not found');
-        alert('Error: Could not find URL input field');
-        return;
-    }
-
-    const repoUrl = urlInput.value.trim();
-    debugLog('[handleGitHubPluginInstall] Repo URL:', repoUrl);
-
-    if (!repoUrl) {
-        if (statusDiv) {
-            statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>Please enter a GitHub URL</span>';
-        }
-        return;
-    }
-
-    if (!isGithubUrl(repoUrl)) {
-        if (statusDiv) {
-            statusDiv.innerHTML = '<span class="text-red-600"><i class="fas fa-exclamation-circle mr-1"></i>Please enter a valid GitHub URL</span>';
-        }
-        return;
-    }
-
-    // Disable button and show loading
-    if (installBtn) {
-        installBtn.disabled = true;
-        installBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Installing...';
-    }
-    if (statusDiv) {
-        statusDiv.innerHTML = '<span class="text-blue-600"><i class="fas fa-spinner fa-spin mr-1"></i>Installing plugin...</span>';
-    }
-
-    const branch = branchInput?.value?.trim() || null;
-    const requestBody = { repo_url: repoUrl };
-    if (branch) {
-        requestBody.branch = branch;
-    }
-
-    debugLog('[handleGitHubPluginInstall] Sending request:', requestBody);
-
-    fetch('/api/v3/plugins/install-from-url', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(requestBody)
-    })
-    .then(response => {
-        debugLog('[handleGitHubPluginInstall] Response status:', response.status);
-        return response.json();
-    })
-    .then(data => {
-        debugLog('[handleGitHubPluginInstall] Response data:', data);
-        if (data.status === 'success') {
-            if (statusDiv) {
-                statusDiv.innerHTML = `<span class="text-green-600"><i class="fas fa-check-circle mr-1"></i>Successfully installed: ${data.plugin_id}</span>`;
-            }
-            urlInput.value = '';
-
-            // Show notification if available
-            if (typeof showNotification === 'function') {
-                showNotification(`Plugin ${data.plugin_id} installed successfully`, 'success');
-            }
-
-            // Refresh installed plugins list if function available
-            setTimeout(() => {
-                if (typeof loadInstalledPlugins === 'function') {
-                    loadInstalledPlugins();
-                } else if (typeof window.loadInstalledPlugins === 'function') {
-                    window.loadInstalledPlugins();
-                }
-            }, 1000);
-        } else {
-            if (statusDiv) {
-                statusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>${data.message || 'Installation failed'}</span>`;
-            }
-            if (typeof showNotification === 'function') {
-                showNotification(data.message || 'Installation failed', 'error');
-            }
-        }
-    })
-    .catch(error => {
-        console.error('[handleGitHubPluginInstall] Error:', error);
-        if (statusDiv) {
-            statusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>Error: ${error.message}</span>`;
-        }
-        if (typeof showNotification === 'function') {
-            showNotification('Error installing plugin: ' + error.message, 'error');
-        }
-    })
-    .finally(() => {
-        if (installBtn) {
-            installBtn.disabled = false;
-            installBtn.innerHTML = '<i class="fas fa-download mr-2"></i>Install';
-        }
-    });
-};
-debugLog('[DEFINE] handleGitHubPluginInstall defined and ready');
 
 // GitHub Authentication Status - Define early so it's available in IIFE
 // Shows warning banner only when token is missing or invalid
@@ -876,48 +512,18 @@ window.checkGitHubAuthStatus = function checkGitHubAuthStatus() {
 (function() {
     'use strict';
 
-    if (_PLUGIN_DEBUG_EARLY) debugLog('Plugin manager script starting...');
+    debugLog('Plugin manager script starting...');
 
     // Local variables for this instance
 let installedPlugins = [];
-window.currentPluginConfig = null;
     let pluginStoreCache = null; // Cache for plugin store to speed up subsequent loads
     let cacheTimestamp = null;
     const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes in milliseconds
-    let storeFilteredList = [];
 
     function storeCacheExpired() {
         return !cacheTimestamp || (Date.now() - cacheTimestamp >= CACHE_DURATION);
     }
 
-    // ── Plugin Store Filter State ───────────────────────────────────────────
-    const storeFilterState = {
-        sort: safeLocalStorage.getItem('storeSort') || 'a-z',
-        filterCategory: '',
-        filterInstalled: null,   // null=all, true=installed, false=not-installed
-        searchQuery: '',
-        page: 1,
-        perPage: parseInt(safeLocalStorage.getItem('storePerPage')) || 12,
-        persist() {
-            safeLocalStorage.setItem('storeSort', this.sort);
-            safeLocalStorage.setItem('storePerPage', this.perPage);
-        },
-        reset() {
-            this.sort = 'a-z';
-            this.filterCategory = '';
-            this.filterInstalled = null;
-            this.searchQuery = '';
-            this.page = 1;
-        },
-        activeCount() {
-            let n = 0;
-            if (this.searchQuery) n++;
-            if (this.filterInstalled !== null) n++;
-            if (this.filterCategory) n++;
-            if (this.sort !== 'a-z') n++;
-            return n;
-        }
-    };
     let onDemandStatusInterval = null;
     let currentOnDemandPluginId = null;
     let hasLoadedOnDemandStatus = false;
@@ -1015,7 +621,6 @@ window.initPluginsPage = function() {
         return;
     }
 
-    // Check if required elements exist
     const installedGrid = document.getElementById('installed-plugins-grid');
     if (!installedGrid) {
         debugLog('Plugin elements not ready yet');
@@ -1023,7 +628,6 @@ window.initPluginsPage = function() {
     }
 
     window.pluginManager.initializing = true;
-    window.__pluginDomReady = true;
 
     // Check GitHub auth status immediately (don't wait for full initialization)
     // This can run in parallel with other initialization
@@ -1035,8 +639,8 @@ window.initPluginsPage = function() {
     // If we fetched data before the DOM existed, render it now
     if (window.__pendingInstalledPlugins) {
         debugLog('[RENDER] Applying pending installed plugins data');
-        renderInstalledPlugins(window.__pendingInstalledPlugins);
         window.__pendingInstalledPlugins = null;
+        applyInstalledFiltersAndRender();
     }
     if (window.__pendingStorePlugins) {
         debugLog('[RENDER] Applying pending plugin store data');
@@ -1069,27 +673,15 @@ window.initPluginsPage = function() {
         restartBtn.replaceWith(restartBtn.cloneNode(true));
         document.getElementById('restart-display-btn').addEventListener('click', restartDisplay);
     }
-    // Restore persisted store sort/perPage
-    const storeSortEl = document.getElementById('store-sort');
-    if (storeSortEl) storeSortEl.value = storeFilterState.sort;
-    const storePpEl = document.getElementById('store-per-page');
-    if (storePpEl) storePpEl.value = storeFilterState.perPage;
+    // Persisted store sort/perPage are restored by the controller's syncControls().
+    setupInstalledFilterListeners();
     setupStoreFilterListeners();
 
-    if (closeOnDemandModalBtn) {
-        closeOnDemandModalBtn.replaceWith(closeOnDemandModalBtn.cloneNode(true));
-        document.getElementById('close-on-demand-modal').addEventListener('click', closeOnDemandModal);
-    }
-    if (cancelOnDemandBtn) {
-        cancelOnDemandBtn.replaceWith(cancelOnDemandBtn.cloneNode(true));
-        document.getElementById('cancel-on-demand').addEventListener('click', closeOnDemandModal);
-    }
-    if (onDemandForm) {
-        onDemandForm.replaceWith(onDemandForm.cloneNode(true));
-        document.getElementById('on-demand-form').addEventListener('submit', submitOnDemandRequest);
-    }
-    if (onDemandModal) {
-        onDemandModal.onclick = closeOnDemandModalOnBackdrop;
+    // The on-demand modal lives in base.html and survives tab swaps, so bind it
+    // through the one guarded initializer instead of cloning its controls here
+    // (cloning copied data-initialized and left two code paths owning listeners).
+    if (closeOnDemandModalBtn || cancelOnDemandBtn || onDemandForm || onDemandModal) {
+        initializeOnDemandModal();
     }
 
     // Load on-demand status silently (false = don't show notification)
@@ -1101,7 +693,6 @@ window.initPluginsPage = function() {
     return true;
 }
 
-// Consolidated initialization function
 function initializePluginPageWhenReady() {
     return window.initPluginsPage();
 }
@@ -1111,13 +702,11 @@ function initializePluginPageWhenReady() {
     let initTimer = null;
 
     function attemptInit() {
-        // Clear any pending timer
         if (initTimer) {
             clearTimeout(initTimer);
             initTimer = null;
         }
 
-        // Try immediate initialization
         initializePluginPageWhenReady();
     }
 
@@ -1152,7 +741,6 @@ function initializePluginPageWhenReady() {
     }, { once: false }); // Allow multiple swaps
 })();
 
-// Initialization guard to prevent multiple initializations
 let pluginsInitialized = false;
 
 function initializePlugins() {
@@ -1161,34 +749,16 @@ function initializePlugins() {
     if (pluginsInitialized) {
         debugLog('[initializePlugins] Already initialized, skipping (but still setting up handlers)');
         // Still set up handlers even if already initialized (in case page was HTMX swapped)
-        debugLog('[initializePlugins] Force setting up GitHub handlers anyway...');
-        if (typeof setupGitHubInstallHandlers === 'function') {
-            setupGitHubInstallHandlers();
-        } else {
-            console.error('[initializePlugins] setupGitHubInstallHandlers not found!');
-        }
+        setupGitHubInstallHandlers();
         return;
     }
     pluginsInitialized = true;
 
     debugLog('[initializePlugins] Starting initialization...');
-    pluginLog('[INIT] Initializing plugins...');
+    debugLog('[INIT] Initializing plugins...');
 
-    // Check GitHub authentication status
-    debugLog('[INIT] Checking for checkGitHubAuthStatus function...', {
-        exists: typeof window.checkGitHubAuthStatus,
-        type: typeof window.checkGitHubAuthStatus
-    });
-    if (window.checkGitHubAuthStatus) {
-        debugLog('[INIT] Calling checkGitHubAuthStatus...');
-        try {
-            window.checkGitHubAuthStatus();
-        } catch (error) {
-            console.error('[INIT] Error calling checkGitHubAuthStatus:', error);
-        }
-    } else {
-        console.warn('[INIT] checkGitHubAuthStatus not available yet');
-    }
+    // Returns a promise and handles its own errors.
+    window.checkGitHubAuthStatus();
 
     // Load both installed plugins and plugin store.
     // On HTMX re-swaps with a still-warm cache, skip GitHub metadata to avoid
@@ -1207,44 +777,23 @@ function initializePlugins() {
         .then(() => {
             // Re-render store from cache to update install/update/reinstall badges now
             // that window.installedPlugins is populated. No network call — instant.
-            if (typeof applyStoreFiltersAndSort === 'function') {
-                applyStoreFiltersAndSort(true);
-            }
+            applyStoreFiltersAndSort(true);
         });
 
-    // Setup search functionality (with guard against duplicate listeners)
-    const searchInput = document.getElementById('plugin-search');
-    const categorySelect = document.getElementById('plugin-category');
+    // #plugin-search and #plugin-category belong to the store's ListFilter
+    // controller (setupStoreFilterListeners), which filters the cached list.
+    // Do not bind searchPluginStore to them as well: it would receive the DOM
+    // event as `fetchCommitInfo` and refetch the whole store on every keystroke.
 
-    if (searchInput && !searchInput._listenerSetup) {
-        searchInput._listenerSetup = true;
-        searchInput.addEventListener('input', debounce(searchPluginStore, 300));
-    }
-    if (categorySelect && !categorySelect._listenerSetup) {
-        categorySelect._listenerSetup = true;
-        categorySelect.addEventListener('change', searchPluginStore);
-    }
+    setupGitHubInstallHandlers();
 
-    // Setup GitHub installation handlers
-    debugLog('[initializePlugins] About to call setupGitHubInstallHandlers...');
-    if (typeof setupGitHubInstallHandlers === 'function') {
-        debugLog('[initializePlugins] setupGitHubInstallHandlers is a function, calling it...');
-        setupGitHubInstallHandlers();
-        debugLog('[initializePlugins] setupGitHubInstallHandlers called');
-    } else {
-        console.error('[initializePlugins] ERROR: setupGitHubInstallHandlers is not a function! Type:', typeof setupGitHubInstallHandlers);
-    }
-
-    // Setup collapsible section handlers
     setupCollapsibleSections();
 
-    // Load saved repositories
     loadSavedRepositories();
 
-    pluginLog('[INIT] Plugins initialized');
+    debugLog('[INIT] Plugins initialized');
 }
 
-// Track in-flight requests to prevent duplicates
 // ===== PLUGIN LOADING WITH REQUEST DEDUPLICATION & CACHING =====
 // Prevents redundant API calls by caching results for a short time
 const pluginLoadCache = {
@@ -1261,35 +810,30 @@ const pluginLoadCache = {
     }
 };
 
-// Debug flag - set via safeLocalStorage.setItem('pluginDebug', 'true')
-const PLUGIN_DEBUG = typeof localStorage !== 'undefined' && safeLocalStorage.getItem('pluginDebug') === 'true';
-function pluginLog(...args) {
-    if (PLUGIN_DEBUG) debugLog(...args);
-}
-
+// Rejects after it has reported the failure itself (panel error or toast),
+// so fire-and-forget callers add .catch(() => {}) rather than leave it to
+// the global unhandledrejection handler, which would toast it again.
 function loadInstalledPlugins(forceRefresh = false) {
     // Return cached data if valid and not forcing refresh
     if (!forceRefresh && pluginLoadCache.isValid()) {
-        pluginLog('[CACHE] Returning cached plugin data');
-        // Update window.installedPlugins from cache
-        window.installedPlugins = pluginLoadCache.data;
-        // Dispatch event to notify Alpine component
-        document.dispatchEvent(new CustomEvent('pluginsUpdated', {
-            detail: { plugins: pluginLoadCache.data }
-        }));
-        pluginLog('[CACHE] Dispatched pluginsUpdated event from cache');
-        // Still render to ensure UI is updated
+        debugLog('[CACHE] Returning cached plugin data');
         renderInstalledPlugins(pluginLoadCache.data);
         return Promise.resolve(pluginLoadCache.data);
     }
 
     // If a request is already in progress, return the existing promise
     if (pluginLoadCache.promise) {
-        pluginLog('[CACHE] Request in progress, returning existing promise');
+        debugLog('[CACHE] Request in progress, returning existing promise');
         return pluginLoadCache.promise;
     }
 
-    pluginLog('[FETCH] Loading installed plugins...');
+    debugLog('[FETCH] Loading installed plugins...');
+
+    // A forced refresh must not be answered from PluginAPI's own GET cache
+    // (RequestThrottler, 5s) either, or it re-renders the list it replaces.
+    if (forceRefresh && window.PluginAPI && typeof window.PluginAPI.clearCache === 'function') {
+        window.PluginAPI.clearCache();
+    }
 
     // Use PluginAPI if available, otherwise fall back to direct fetch
     const fetchPromise = (window.PluginAPI && window.PluginAPI.getInstalledPlugins) ?
@@ -1299,60 +843,41 @@ function loadInstalledPlugins(forceRefresh = false) {
         }) :
         fetch('/api/v3/plugins/installed').then(response => response.json());
 
-    // Store the promise
     pluginLoadCache.promise = fetchPromise
         .then(data => {
             if (data.status === 'success') {
                 const pluginsData = data.data?.plugins;
                 installedPlugins = Array.isArray(pluginsData) ? pluginsData : [];
 
-                // Update cache
                 pluginLoadCache.data = installedPlugins;
                 pluginLoadCache.timestamp = Date.now();
 
-                // Always update window.installedPlugins to ensure Alpine component can detect changes
-                window.installedPlugins = installedPlugins;
+                debugLog('[FETCH] Loaded', installedPlugins.length, 'plugins');
 
-                // Dispatch event to notify Alpine component to update tabs
-                document.dispatchEvent(new CustomEvent('pluginsUpdated', {
-                    detail: { plugins: installedPlugins }
-                }));
-                pluginLog('[FETCH] Dispatched pluginsUpdated event with', installedPlugins.length, 'plugins');
-
-                pluginLog('[FETCH] Loaded', installedPlugins.length, 'plugins');
-
-                // Debug logging only when enabled
-                if (PLUGIN_DEBUG) {
-                    installedPlugins.forEach(plugin => {
-                        debugLog(`[DEBUG] Plugin ${plugin.id}: enabled=${plugin.enabled}`);
-                    });
-                }
-
+                // Also refreshes the '#installed-count' text via the filter controller.
                 renderInstalledPlugins(installedPlugins);
 
-                // Update count
-                const countEl = document.getElementById('installed-count');
-                if (countEl) {
-                    countEl.textContent = installedPlugins.length + ' installed';
-                }
                 return installedPlugins;
             } else {
-                const errorMsg = 'Failed to load installed plugins: ' + data.message;
-                showError(errorMsg);
-                throw new Error(errorMsg);
+                throw new Error('Failed to load installed plugins: ' + data.message);
             }
         })
         .catch(error => {
             console.error('Error loading installed plugins:', error);
             let errorMsg = 'Error loading plugins: ' + error.message;
-            if (error.message && error.message.includes('Failed to Fetch')) {
+            if (isNetworkFailure(error)) {
                 errorMsg += ' - Please try refreshing your browser.';
             }
-            showError(errorMsg);
+            // Replace the whole panel only when there is nothing to show yet; a
+            // failed refresh keeps the grid and the store the user is looking at.
+            if (pluginLoadCache.data === null) {
+                showInstalledLoadError(errorMsg);
+            } else {
+                showNotification(errorMsg, 'error');
+            }
             throw error;
         })
         .finally(() => {
-            // Clear the in-flight promise (but keep cache data)
             pluginLoadCache.promise = null;
         });
 
@@ -1369,41 +894,174 @@ function refreshInstalledPlugins() {
 window.pluginManager.loadInstalledPlugins = loadInstalledPlugins;
 // Note: searchPluginStore will be exposed after its definition (see below)
 
+// ── Installed Plugins: search / filter / sort ───────────────────────────
+// Sort comparators for the installed-plugins toolbar. Kept beside the render
+// code they drive rather than inside the ListFilter helper, which stays
+// section-agnostic.
+function installedSortName(plugin) {
+    return String((plugin && (plugin.name || plugin.id)) || '').toLowerCase();
+}
+
+// last_updated is the plugin's local git commit date (date_iso from
+// _get_local_git_info, see api_v3.py). It can be absent or unparseable.
+function installedUpdatedAt(plugin) {
+    const raw = plugin ? plugin.last_updated : null;
+    if (!raw) return null;
+    const t = Date.parse(raw);
+    return Number.isNaN(t) ? null : t;
+}
+
+const INSTALLED_COMPARATORS = {
+    'a-z': (a, b) => installedSortName(a).localeCompare(installedSortName(b)),
+    'z-a': (a, b) => installedSortName(b).localeCompare(installedSortName(a)),
+    'status': (a, b) => {
+        const rank = p => (p.update_available ? 0 : (p.enabled ? 1 : 2));
+        const diff = rank(a) - rank(b);
+        return diff !== 0 ? diff : installedSortName(a).localeCompare(installedSortName(b));
+    },
+    'recent': (a, b) => {
+        const ta = installedUpdatedAt(a);
+        const tb = installedUpdatedAt(b);
+        // Plugins with no usable timestamp sort to the end, never to the top.
+        if (ta === null && tb === null) return installedSortName(a).localeCompare(installedSortName(b));
+        if (ta === null) return 1;
+        if (tb === null) return -1;
+        return tb - ta;
+    },
+    'category': (a, b) => {
+        const catCmp = String(a.category || '').localeCompare(String(b.category || ''));
+        return catCmp !== 0 ? catCmp : installedSortName(a).localeCompare(installedSortName(b));
+    },
+};
+
+let _installedFilter = null;
+
+// Created lazily so a script load-order problem degrades to "no filtering"
+// instead of throwing while this file is still being evaluated.
+function getInstalledFilter() {
+    if (_installedFilter) return _installedFilter;
+    if (!window.ListFilter || typeof window.ListFilter.create !== 'function') {
+        console.warn('[PLUGINS] ListFilter helper unavailable — installed plugin filters disabled');
+        return null;
+    }
+    _installedFilter = window.ListFilter.create({
+        // Always read the canonical list, never a captured snapshot.
+        getItems: () => window.installedPlugins || installedPlugins || [],
+        render: renderInstalledCards,
+        search: {
+            el: 'installed-search',
+            clearEl: 'installed-search-clear',
+            fields: ['name', 'id', 'description', 'author', 'category', 'tags'],
+            debounceMs: 150,
+        },
+        sort: {
+            el: 'installed-sort',
+            default: 'a-z',
+            comparators: INSTALLED_COMPARATORS,
+        },
+        controls: [{
+            type: 'pills',
+            el: '#installed-filter-pills',
+            attr: 'data-installed-filter',
+            key: 'status',
+            default: 'all',
+            test: (plugin, value) => {
+                if (value === 'enabled') return Boolean(plugin.enabled);
+                if (value === 'disabled') return !plugin.enabled;
+                // update_available is computed server-side (api_v3.py) — never
+                // recompute it from version strings here.
+                if (value === 'updates') return Boolean(plugin.update_available);
+                return true;
+            },
+        }],
+        clearEl: 'installed-clear-filters',
+        countEl: 'installed-count',
+        countFormat: (shown, total, filtered) =>
+            filtered ? `${shown} of ${total} shown` : `${total} installed`,
+        onChrome: updateInstalledUpdatesBadge,
+    });
+    return _installedFilter;
+}
+
+// The Updates pill counts against the *full* list, not the filtered view, so
+// the badge keeps telling you how much work is outstanding while you browse.
+function updateInstalledUpdatesBadge() {
+    const all = window.installedPlugins || installedPlugins || [];
+    const n = all.filter(p => p && p.update_available).length;
+
+    const badge = document.getElementById('installed-updates-count');
+    if (badge) {
+        badge.textContent = String(n);
+        badge.classList.toggle('hidden', n === 0);
+    }
+
+    const pill = document.querySelector('#installed-filter-pills [data-installed-filter="updates"]');
+    if (pill) {
+        pill.classList.toggle('opacity-50', n === 0);
+        pill.title = n === 0
+            ? 'No plugins have updates available'
+            : `Show only the ${n} plugin${n !== 1 ? 's' : ''} with a newer version available`;
+    }
+}
+
+function applyInstalledFiltersAndRender() {
+    const ctl = getInstalledFilter();
+    if (ctl) {
+        ctl.apply();
+        return;
+    }
+    // Fallback: render everything, so the section still works without the helper.
+    const all = window.installedPlugins || installedPlugins || [];
+    renderInstalledCards(all, all.length);
+    const countEl = document.getElementById('installed-count');
+    if (countEl) countEl.textContent = all.length + ' installed';
+}
+
+function setupInstalledFilterListeners() {
+    const ctl = getInstalledFilter();
+    if (!ctl) return;
+    // Both are idempotent — the plugins partial is HTMX-swapped, so this runs
+    // again on every return to the tab.
+    ctl.bind();
+    ctl.syncControls();
+}
+
+// The one place the installed-plugin list is published, then rendered
+// through the active filters. It sets window.installedPlugins, which the
+// toggle handler, isStorePluginInstalled and runUpdateAllPlugins read, and
+// dispatches one pluginsUpdated event, on which the Alpine app (app-shell.js)
+// takes the list and rebuilds the plugin tab row. Both must get the FULL
+// list, never a filtered subset.
 function renderInstalledPlugins(plugins) {
-    const container = document.getElementById('installed-plugins-grid');
-    if (!container) {
-        console.warn('[RENDER] installed-plugins-grid not yet available, deferring render until plugin tab loads');
+    window.installedPlugins = plugins;
+    document.dispatchEvent(new CustomEvent('pluginsUpdated', { detail: { plugins: plugins } }));
+
+    // The Plugin Manager tab may not be loaded yet; initPluginsPage renders
+    // when it is.
+    if (!document.getElementById('installed-plugins-grid')) {
+        debugLog('[RENDER] installed-plugins-grid not loaded yet, rendering when the tab loads');
         window.__pendingInstalledPlugins = plugins;
         return;
     }
+    applyInstalledFiltersAndRender();
+}
 
-    // Always update window.installedPlugins to ensure Alpine component reactivity
-    window.installedPlugins = plugins;
-    pluginLog('[RENDER] Set window.installedPlugins to:', plugins.length, 'plugins');
+// Renders the card grid only. `plugins` is the visible (filtered) subset and
+// `total` the full installed count — this must NOT touch window.installedPlugins.
+function renderInstalledCards(plugins, total) {
+    const container = document.getElementById('installed-plugins-grid');
+    if (!container) return;
 
-    // Dispatch event to notify Alpine component to update tabs
-    document.dispatchEvent(new CustomEvent('pluginsUpdated', {
-        detail: { plugins: plugins }
-    }));
-    pluginLog('[RENDER] Dispatched pluginsUpdated event');
-
-    // Also try direct Alpine update as fallback
-    if (window.Alpine && document.querySelector('[x-data="app()"]')) {
-        const appElement = document.querySelector('[x-data="app()"]');
-        if (appElement && appElement._x_dataStack && appElement._x_dataStack[0]) {
-            appElement._x_dataStack[0].installedPlugins = plugins;
-            if (typeof appElement._x_dataStack[0].updatePluginTabs === 'function') {
-                appElement._x_dataStack[0].updatePluginTabs();
-                pluginLog('[RENDER] Triggered Alpine.js to update plugin tabs directly');
-            }
-        }
-    }
+    const totalCount = (typeof total === 'number') ? total : plugins.length;
 
     // Remove skeleton cards before rendering real content
     container.querySelectorAll('.installed-skeleton').forEach(el => el.remove());
 
+    // Attached before the early returns so the empty state's Clear button works.
+    setupInstalledEventDelegation();
+
     if (plugins.length === 0) {
-        container.innerHTML = `
+        container.innerHTML = totalCount === 0 ? `
             <div class="col-span-full empty-state">
                 <div class="empty-state-icon">
                     <i class="fas fa-plug"></i>
@@ -1411,66 +1069,57 @@ function renderInstalledPlugins(plugins) {
                 <p class="text-lg font-medium text-gray-700 mb-1">No plugins installed</p>
                 <p class="text-sm text-gray-500">Install plugins from the store to get started</p>
             </div>
+        ` : `
+            <div class="col-span-full empty-state">
+                <div class="empty-state-icon">
+                    <i class="fas fa-filter"></i>
+                </div>
+                <p class="text-lg font-medium text-gray-700 mb-1">No plugins match your filters</p>
+                <p class="text-sm text-gray-500 mb-4">${totalCount} plugin${totalCount !== 1 ? 's' : ''} installed, none matching the current search or filters.</p>
+                <button class="btn bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md text-sm font-semibold"
+                        data-action="clear-installed-filters">
+                    <i class="fas fa-times mr-2"></i>Clear filters
+                </button>
+            </div>
         `;
         return;
     }
 
-    // Helper function to escape values for use in HTML attributes
-    const escapeAttr = (text) => {
-        return (text || '')
-            .replace(/&/g, '&amp;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-    };
-
-    // Helper function to escape for JavaScript strings (use JSON.stringify for proper escaping)
-    // JSON.stringify returns a quoted string, so we can use it directly in JavaScript
-    const escapeJs = (text) => {
-        return JSON.stringify(text || '');
-    };
-
-    container.innerHTML = plugins.map(plugin => {
+    setGridHtmlIfChanged(container, plugins.map(plugin => {
         // Convert enabled to boolean for consistent rendering
         const enabledBool = Boolean(plugin.enabled);
 
-        // Debug: Log enabled status during rendering (only when debug enabled)
-        if (PLUGIN_DEBUG) {
-            debugLog(`[DEBUG RENDER] Plugin ${plugin.id}: enabled=${enabledBool}`);
-        }
-
         // Escape plugin ID for use in HTML attributes and JavaScript
-        const escapedPluginId = escapeAttr(plugin.id);
+        const escapedPluginId = window.LEDEscape.attr(plugin.id);
 
         return `
         <div class="plugin-card">
-            <div class="flex items-start justify-between mb-4">
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center flex-wrap gap-2 mb-2">
-                        <h4 class="font-semibold text-gray-900 text-base">${escapeHtml(plugin.name || plugin.id)}</h4>
+            <div class="mb-4">
+                <!-- Header row: only the name and badges share a line with the
+                     toggle, so the metadata and description below get the
+                     card's full width. -->
+                <div class="flex items-start justify-between gap-3 mb-2">
+                    <div class="flex items-center flex-wrap gap-2 min-w-0">
+                        <h4 class="font-semibold text-gray-900 text-base">${window.LEDEscape.html(plugin.name || plugin.id)}</h4>
                         ${plugin.is_starlark_app ? '<span class="badge badge-warning"><i class="fas fa-star mr-1"></i>Starlark</span>' : ''}
                         ${plugin.verified ? '<span class="badge badge-success"><i class="fas fa-check-circle mr-1"></i>Verified</span>' : ''}
                     </div>
-                    <div class="text-sm text-gray-600 space-y-1.5 mb-3">
-                        <p class="flex items-center"><i class="fas fa-user mr-2 text-gray-400 w-4"></i>${escapeHtml(plugin.author || 'Unknown')}</p>
-                        ${plugin.version ? `<p class="flex items-center flex-wrap gap-1.5"><i class="fas fa-tag mr-2 text-gray-400 w-4"></i>v${escapeHtml(plugin.version)}${plugin.update_available && plugin.latest_version ? `<span class="badge badge-info" title="Installed v${escapeAttr(plugin.version)} → latest v${escapeAttr(plugin.latest_version)}"><i class="fas fa-arrow-circle-up mr-1"></i>v${escapeHtml(plugin.latest_version)} available</span>` : ''}</p>` : ''}
-                        <p class="flex items-center"><i class="fas fa-folder mr-2 text-gray-400 w-4"></i>${escapeHtml(plugin.category || 'General')}</p>
-                    </div>
-                    <p class="text-sm text-gray-700 leading-relaxed">${escapeHtml(plugin.description || 'No description available')}</p>
-                </div>
                 <!-- Toggle Switch in Top Right -->
-                <div class="flex-shrink-0 ml-4">
+                <div class="flex-shrink-0">
                     <label class="relative inline-flex items-center cursor-pointer group">
+                        <!-- input.peer must stay immediately before the visible pill:
+                             peer-focus:* only reaches a following sibling. -->
                         <input type="checkbox"
                                class="sr-only peer"
+                               role="switch"
+                               aria-label="Enable ${window.LEDEscape.attr(plugin.name || plugin.id)}"
                                id="toggle-${escapedPluginId}"
                                ${enabledBool ? 'checked' : ''}
                                data-plugin-id="${escapedPluginId}"
                                data-action="toggle">
-                        <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg border-2 transition-all duration-200 ${enabledBool ? 'bg-green-50 border-green-500' : 'bg-gray-50 border-gray-300'} hover:shadow-md group-hover:scale-105">
+                        <div class="flex items-center gap-2 px-3 py-1.5 rounded-lg border-2 transition-all duration-200 ${enabledBool ? 'bg-green-50 border-green-500' : 'bg-gray-50 border-gray-300'} hover:shadow-md group-hover:scale-105 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300" aria-hidden="true">
                             <!-- Toggle Switch -->
-                            <div class="relative w-14 h-7 ${enabledBool ? 'bg-green-500' : 'bg-gray-300'} peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:bg-green-500 transition-colors duration-200 ease-in-out shadow-inner">
+                            <div class="relative w-14 h-7 ${enabledBool ? 'bg-green-500' : 'bg-gray-300'} rounded-full transition-colors duration-200 ease-in-out shadow-inner">
                                 <div class="absolute top-[3px] left-[3px] bg-white ${enabledBool ? 'translate-x-full' : ''} border-2 ${enabledBool ? 'border-green-500' : 'border-gray-400'} rounded-full h-5 w-5 transition-all duration-200 ease-in-out shadow-sm flex items-center justify-center">
                                     ${enabledBool ? '<i class="fas fa-check text-green-600 text-xs"></i>' : '<i class="fas fa-times text-gray-400 text-xs"></i>'}
                                 </div>
@@ -1483,12 +1132,19 @@ function renderInstalledPlugins(plugins) {
                         </div>
                     </label>
                 </div>
+                </div>
+                <div class="text-sm text-gray-600 space-y-1.5 mb-3">
+                    <p class="flex items-center"><i class="fas fa-user mr-2 text-gray-400 w-4"></i>${window.LEDEscape.html(plugin.author || 'Unknown')}</p>
+                    ${plugin.version ? `<p class="flex items-center flex-wrap gap-1.5"><i class="fas fa-tag mr-2 text-gray-400 w-4"></i>v${window.LEDEscape.html(plugin.version)}${plugin.update_available && plugin.latest_version ? `<span class="badge badge-info" title="Installed v${window.LEDEscape.attr(plugin.version)} → latest v${window.LEDEscape.attr(plugin.latest_version)}"><i class="fas fa-arrow-circle-up mr-1"></i>v${window.LEDEscape.html(plugin.latest_version)} available</span>` : ''}</p>` : ''}
+                    <p class="flex items-center"><i class="fas fa-folder mr-2 text-gray-400 w-4"></i>${window.LEDEscape.html(plugin.category || 'General')}</p>
+                </div>
+                <p class="text-sm text-gray-700 leading-relaxed">${window.LEDEscape.html(plugin.description || 'No description available')}</p>
             </div>
 
             <!-- Plugin Tags -->
             ${plugin.tags && plugin.tags.length > 0 ? `
                 <div class="flex flex-wrap gap-1.5 mb-4">
-                    ${plugin.tags.map(tag => `<span class="badge badge-info">${escapeHtml(tag)}</span>`).join('')}
+                    ${plugin.tags.map(tag => `<span class="badge badge-info">${window.LEDEscape.html(tag)}</span>`).join('')}
                 </div>
             ` : ''}
 
@@ -1505,8 +1161,8 @@ function renderInstalledPlugins(plugins) {
                             style="flex: 1;"
                             data-plugin-id="${escapedPluginId}"
                             data-action="update"
-                            title="${plugin.update_available && plugin.latest_version ? 'Update to v' + escapeAttr(plugin.latest_version) : 'Reinstall the latest published version'}">
-                        <i class="fas ${plugin.update_available ? 'fa-arrow-circle-up' : 'fa-sync'} mr-2"></i>${plugin.update_available && plugin.latest_version ? 'Update to v' + escapeHtml(plugin.latest_version) : 'Update'}
+                            title="${plugin.update_available && plugin.latest_version ? 'Update to v' + window.LEDEscape.attr(plugin.latest_version) : 'Reinstall the latest published version'}">
+                        <i class="fas ${plugin.update_available ? 'fa-arrow-circle-up' : 'fa-sync'} mr-2"></i>${plugin.update_available && plugin.latest_version ? 'Update to v' + window.LEDEscape.html(plugin.latest_version) : 'Update'}
                     </button>
                     <button class="btn bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md text-sm font-semibold"
                             style="flex: 1;"
@@ -1518,47 +1174,68 @@ function renderInstalledPlugins(plugins) {
             </div>
         </div>
         `;
-    }).join('');
-
-    // Set up event delegation for plugin action buttons (fallback if onclick doesn't work)
-    // Only set up once per container to avoid redundant listeners
-    const setupEventDelegation = () => {
-        const container = document.getElementById('installed-plugins-grid');
-        if (!container) {
-            pluginLog('[RENDER] installed-plugins-grid not found for event delegation');
-            return;
-        }
-
-        // Skip if already set up (guard against multiple calls)
-        if (container._eventDelegationSetup) {
-            pluginLog('[RENDER] Event delegation already set up, skipping');
-            return;
-        }
-
-        // Mark as set up
-        container._eventDelegationSetup = true;
-        container._pluginActionHandler = handlePluginAction;
-
-        // Add listeners for both click and change events
-        container.addEventListener('click', handlePluginAction, true);
-        container.addEventListener('change', handlePluginAction, true);
-        pluginLog('[RENDER] Event delegation set up for installed-plugins-grid');
-    };
-
-    // Set up immediately
-    setupEventDelegation();
-
-    // Also retry after a short delay to ensure it's attached even if container wasn't ready
-    setTimeout(setupEventDelegation, 100);
+    }).join(''));
 }
 
+// Filter/search changes re-run the card renderers. When the markup they
+// produce is identical to what is already in the grid (same visible set, same
+// state), skip the innerHTML rebuild: it saves layout work on small Pis and
+// keeps focus and any typed branch names in place. The cache lives on the
+// element, so an HTMX swap that replaces the grid starts fresh, and it is
+// tied to the first node it produced, so any other write to the grid (empty
+// state, loading skeleton, error message) invalidates it automatically.
+function setGridHtmlIfChanged(container, html) {
+    if (container._lastRenderedHtml === html &&
+        container._lastRenderedFirst &&
+        container._lastRenderedFirst === container.firstElementChild) {
+        return false;
+    }
+    container.innerHTML = html;
+    container._lastRenderedHtml = html;
+    container._lastRenderedFirst = container.firstElementChild;
+    return true;
+}
+// Shared with the Starlark section, which lives in a separate IIFE below.
+window.__pmSetGridHtmlIfChanged = setGridHtmlIfChanged;
+
+// Set up event delegation for plugin action buttons (fallback if onclick doesn't work)
+// Only set up once per container to avoid redundant listeners, which is what
+// makes it safe to rebuild the grid's innerHTML on every keystroke.
+function setupInstalledEventDelegation() {
+    const container = document.getElementById('installed-plugins-grid');
+    if (!container) {
+        debugLog('[RENDER] installed-plugins-grid not found for event delegation');
+        return;
+    }
+
+    if (container._eventDelegationSetup) {
+        return;
+    }
+
+    container._eventDelegationSetup = true;
+    container._pluginActionHandler = handlePluginAction;
+
+    container.addEventListener('click', handlePluginAction, true);
+    container.addEventListener('change', handlePluginAction, true);
+    debugLog('[RENDER] Event delegation set up for installed-plugins-grid');
+}
+
+
 function handlePluginAction(event) {
-    // Check for both button and input (for toggle)
     const button = event.target.closest('button[data-action]') || event.target.closest('input[data-action]');
     if (!button) return;
 
     const action = button.getAttribute('data-action');
     const pluginId = button.getAttribute('data-plugin-id');
+
+    // Grid-level actions have no plugin id (the empty state's Clear button).
+    if (action === 'clear-installed-filters') {
+        event.preventDefault();
+        event.stopPropagation();
+        const ctl = getInstalledFilter();
+        if (ctl) ctl.reset();
+        return;
+    }
 
     if (!pluginId) return;
 
@@ -1567,44 +1244,20 @@ function handlePluginAction(event) {
 
     debugLog('[EVENT DELEGATION] Plugin action:', action, 'Plugin ID:', pluginId);
 
-    // Helper function to wait for a function to be available
-    const waitForFunction = (funcName, maxAttempts = 10, delay = 50) => {
-        return new Promise((resolve, reject) => {
-            let attempts = 0;
-            const check = () => {
-                attempts++;
-                if (window[funcName] && typeof window[funcName] === 'function') {
-                    resolve(window[funcName]);
-                } else if (attempts >= maxAttempts) {
-                    reject(new Error(`${funcName} not available after ${maxAttempts} attempts`));
-                } else {
-                    setTimeout(check, delay);
-                }
-            };
-            check();
-        });
-    };
-
     switch(action) {
         case 'toggle':
-            // Get the current enabled state from plugin data (source of truth)
-            // rather than from the checkbox DOM which might be out of sync
+            // Toggling under an Enabled/Disabled filter would otherwise make the
+            // card vanish the moment the server confirms. Pin it until the user
+            // next touches the toolbar.
+            {
+                const ctl = getInstalledFilter();
+                if (ctl) ctl.sticky.add(pluginId);
+            }
+            // The new state is the opposite of the stored one. The plugin data
+            // is the source of truth; the checkbox is only a fallback, and
+            // because the click was preventDefault()ed it still shows the old
+            // state too.
             const plugin = (window.installedPlugins || []).find(p => p.id === pluginId);
-
-            // Special handling: If plugin data isn't found or is stale, fallback to DOM but be careful
-            // If the user clicked the checkbox, the 'checked' property has *already* toggled in the DOM
-            // (even though we preventDefault later, sometimes it's too late for the property read)
-            // However, we used preventDefault() in the global handler, so the checkbox state *should* be reliable if we didn't touch it.
-
-            // BUT: The issue is that 'currentEnabled' calculation might be wrong if window.installedPlugins is outdated.
-            // If the user toggles ON, enabled becomes true. If they click again, we want enabled=false.
-
-            // Let's try a simpler approach: Use the checkbox state as the source of truth for the *desired* state
-            // Since we preventDefault(), the checkbox state reflects the *old* state (before the click)
-            // wait... if we preventDefault() on 'click', the checkbox does NOT change visually or internally.
-            // So button.checked is the OLD state.
-            // We want the NEW state to be !button.checked.
-
             let currentEnabled;
 
             if (plugin) {
@@ -1615,51 +1268,17 @@ function handlePluginAction(event) {
                 currentEnabled = false;
             }
 
-            // Toggle the state - we want the opposite of current state
             const isChecked = !currentEnabled;
 
             debugLog('[DEBUG toggle] Plugin:', pluginId, 'Current enabled (from data):', currentEnabled, 'New state:', isChecked, 'Event type:', event.type);
 
-            waitForFunction('togglePlugin', 10, 50)
-                .then(toggleFunc => {
-                    toggleFunc(pluginId, isChecked);
-                })
-                .catch(error => {
-                    console.error('[EVENT DELEGATION]', error.message);
-                    if (typeof showNotification === 'function') {
-                        showNotification('Toggle function not loaded. Please refresh the page.', 'error');
-                    } else {
-                        alert('Toggle function not loaded. Please refresh the page.');
-                    }
-                });
+            window.togglePlugin(pluginId, isChecked);
             break;
         case 'configure':
-            waitForFunction('configurePlugin', 10, 50)
-                .then(configureFunc => {
-                    configureFunc(pluginId);
-                })
-                .catch(error => {
-                    console.error('[EVENT DELEGATION]', error.message);
-                    if (typeof showNotification === 'function') {
-                        showNotification('Configure function not loaded. Please refresh the page.', 'error');
-                    } else {
-                        alert('Configure function not loaded. Please refresh the page.');
-                    }
-                });
+            window.configurePlugin(pluginId);
             break;
         case 'update':
-            waitForFunction('updatePlugin', 10, 50)
-                .then(updateFunc => {
-                    updateFunc(pluginId);
-                })
-                .catch(error => {
-                    console.error('[EVENT DELEGATION]', error.message);
-                    if (typeof showNotification === 'function') {
-                        showNotification('Update function not loaded. Please refresh the page.', 'error');
-                    } else {
-                        alert('Update function not loaded. Please refresh the page.');
-                    }
-                });
+            window.updatePlugin(pluginId);
             break;
         case 'uninstall':
             if (pluginId.startsWith('starlark:')) {
@@ -1670,32 +1289,20 @@ function handlePluginAction(event) {
                     .then(r => r.json())
                     .then(data => {
                         if (data.status === 'success') {
-                            if (typeof showNotification === 'function') showNotification('Starlark app uninstalled', 'success');
-                            else alert('Starlark app uninstalled');
-                            if (typeof loadInstalledPlugins === 'function') loadInstalledPlugins();
-                            else if (typeof window.loadInstalledPlugins === 'function') window.loadInstalledPlugins();
+                            showNotification('Starlark app uninstalled', 'success');
+                            loadInstalledPlugins(true).catch(() => {});
                         } else {
                             alert('Uninstall failed: ' + (data.message || 'Unknown error'));
                         }
                     })
                     .catch(err => alert('Uninstall failed: ' + err.message));
             } else {
-                waitForFunction('uninstallPlugin', 10, 50)
-                    .then(uninstallFunc => {
-                        uninstallFunc(pluginId);
-                    })
-                    .catch(error => {
-                        console.error('[EVENT DELEGATION]', error.message);
-                        if (typeof showNotification === 'function') {
-                            showNotification('Uninstall function not loaded. Please refresh the page.', 'error');
-                        } else {
-                            alert('Uninstall function not loaded. Please refresh the page.');
-                        }
-                    });
+                window.uninstallPlugin(pluginId);
             }
             break;
     }
 }
+window.handlePluginAction = handlePluginAction;
 
 function findInstalledPlugin(pluginId) {
     const plugins = window.installedPlugins || installedPlugins || [];
@@ -1724,31 +1331,89 @@ function loadOnDemandStatus(fromRefreshButton = false) {
             if (result.status === 'success') {
                 updateOnDemandStore(result.data);
                 hasLoadedOnDemandStatus = true;
-                if (fromRefreshButton && typeof showNotification === 'function') {
+                if (fromRefreshButton) {
                     showNotification('On-demand status refreshed', 'success');
                 }
             } else {
                 const message = result.message || 'Failed to load on-demand status';
                 setOnDemandError(message);
-                if (typeof showNotification === 'function') {
-                    showNotification(message, 'error');
-                }
+                showNotification(message, 'error');
             }
         })
         .catch(error => {
             console.error('Error fetching on-demand status:', error);
             setOnDemandError(error?.message || 'Error fetching on-demand status');
-            if (typeof showNotification === 'function') {
-                showNotification('Error fetching on-demand status: ' + error.message, 'error');
-            }
+            showNotification('Error fetching on-demand status: ' + error.message, 'error');
         });
+}
+
+// The 15s on-demand status poll only runs while someone can see it: the page
+// is visible and the Plugin Manager tab is the active one. On a Pi Zero 2 W a
+// forgotten background tab should cost nothing. When it becomes visible again
+// it refreshes immediately, then resumes the interval.
+const ON_DEMAND_POLL_MS = 15000;
+
+function isPluginManagerTabVisible() {
+    if (document.hidden) return false;
+    try {
+        if (window.Alpine && typeof window.Alpine.$data === 'function') {
+            const data = window.Alpine.$data(document.body);
+            if (data && typeof data.activeTab === 'string') {
+                return data.activeTab === 'plugins';
+            }
+        }
+    } catch (e) {
+        // Alpine not initialised on body yet; fall through to the DOM check.
+    }
+    const content = document.getElementById('plugins-content');
+    return !!(content && content.offsetParent !== null);
+}
+
+function syncOnDemandStatusPolling() {
+    const shouldRun = isPluginManagerTabVisible();
+    if (shouldRun && !onDemandStatusInterval) {
+        loadOnDemandStatus(false);
+        onDemandStatusInterval = setInterval(() => {
+            if (!isPluginManagerTabVisible()) {
+                clearInterval(onDemandStatusInterval);
+                onDemandStatusInterval = null;
+                return;
+            }
+            loadOnDemandStatus(false);
+        }, ON_DEMAND_POLL_MS);
+    } else if (!shouldRun && onDemandStatusInterval) {
+        clearInterval(onDemandStatusInterval);
+        onDemandStatusInterval = null;
+    }
 }
 
 function startOnDemandStatusPolling() {
     if (onDemandStatusInterval) {
         clearInterval(onDemandStatusInterval);
+        onDemandStatusInterval = null;
     }
-    onDemandStatusInterval = setInterval(() => loadOnDemandStatus(false), 15000);
+    // The caller has just loaded status, so start the interval without a
+    // second immediate fetch; later resumes go through syncOnDemandStatusPolling.
+    if (isPluginManagerTabVisible()) {
+        onDemandStatusInterval = setInterval(() => {
+            if (!isPluginManagerTabVisible()) {
+                clearInterval(onDemandStatusInterval);
+                onDemandStatusInterval = null;
+                return;
+            }
+            loadOnDemandStatus(false);
+        }, ON_DEMAND_POLL_MS);
+    }
+
+    if (!window.__onDemandPollingListenersBound) {
+        window.__onDemandPollingListenersBound = true;
+        document.addEventListener('visibilitychange', syncOnDemandStatusPolling);
+        // Tab switches: nav clicks change Alpine's activeTab, and HTMX swaps
+        // tab content in. Defer so Alpine has applied x-show first.
+        document.addEventListener('click', () => setTimeout(syncOnDemandStatusPolling, 0));
+        document.addEventListener('htmx:afterSettle', syncOnDemandStatusPolling);
+        window.addEventListener('popstate', () => setTimeout(syncOnDemandStatusPolling, 0));
+    }
 }
 
 window.loadOnDemandStatus = loadOnDemandStatus;
@@ -1787,28 +1452,17 @@ function runUpdateAllPlugins() {
                 showNotification('No plugins to update.', 'info');
                 return;
             }
-            let updated = 0, upToDate = 0, failed = 0;
-            for (const r of results) {
-                if (!r.success) {
-                    failed++;
-                } else if (r.result && r.result.message && r.result.message.includes('already up to date')) {
-                    upToDate++;
-                } else {
-                    updated++;
-                }
-            }
-            const parts = [];
-            if (updated > 0) parts.push(`${updated} updated`);
-            if (upToDate > 0) parts.push(`${upToDate} already up to date`);
-            if (failed > 0) parts.push(`${failed} failed`);
-            const type = failed > 0 ? (updated > 0 ? 'warning' : 'error') : 'success';
-            showNotification(parts.join(', '), type);
+            // Counted by install_manager.js from each answer's update_status:
+            // a no-op update is "already up to date", not "updated".
+            const summary = window.PluginInstallManager.summarizeUpdateResults(results);
+            showNotification(summary.text, summary.type);
+            // An updated plugin the display is running keeps its old code
+            // until the display restarts.
+            window.noteRestartRequired(window.PluginInstallManager.restartRequest(results));
         })
         .catch(error => {
             console.error('Error updating all plugins:', error);
-            if (typeof showNotification === 'function') {
-                showNotification('Error updating all plugins: ' + error.message, 'error');
-            }
+            showNotification('Error updating all plugins: ' + error.message, 'error');
         })
         .finally(() => {
             button.innerHTML = originalContent;
@@ -1862,9 +1516,7 @@ window.__openOnDemandModalImpl = function(pluginId) {
     debugLog('[__openOnDemandModalImpl] Found plugin:', plugin ? plugin.id : 'NOT FOUND');
     if (!plugin) {
         console.warn('[__openOnDemandModalImpl] Plugin not found, installedPlugins:', window.installedPlugins?.length || 0);
-        if (typeof showNotification === 'function') {
-            showNotification(`Plugin ${pluginId} not found`, 'error');
-        }
+        showNotification(`Plugin ${pluginId} not found`, 'error');
         return;
     }
 
@@ -1974,6 +1626,17 @@ window.__openOnDemandModalImpl = function(pluginId) {
         modalContent.style.overflowY = 'auto';
     }
 
+    // Dialog semantics, focus trap, Escape, and focus return. Opening again
+    // while already open (e.g. a double click) keeps the existing trap so
+    // focus still returns to the control that first opened it.
+    if (modalContent && window.LEDDialog && !onDemandDialogRelease) {
+        onDemandDialogRelease = window.LEDDialog.trap(modalContent, {
+            labelledBy: 'on-demand-modal-title',
+            initialFocus: modeSelect,
+            onEscape: closeOnDemandModal
+        });
+    }
+
     // Scroll to top of page to ensure modal is visible
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -1998,8 +1661,11 @@ window.__openOnDemandModalImpl = function(pluginId) {
     });
 };
 
-// Replace the stub with the real implementation
 window.openOnDemandModal = window.__openOnDemandModalImpl;
+
+// Release handle for the on-demand modal's focus trap (window.LEDDialog).
+// Every close path funnels through closeOnDemandModal, which releases it once.
+let onDemandDialogRelease = null;
 
 function closeOnDemandModal() {
     const modal = document.getElementById('on-demand-modal');
@@ -2007,6 +1673,11 @@ function closeOnDemandModal() {
         modal.style.display = 'none';
     }
     currentOnDemandPluginId = null;
+    if (onDemandDialogRelease) {
+        const release = onDemandDialogRelease;
+        onDemandDialogRelease = null;
+        release();
+    }
 }
 
 function submitOnDemandRequest(event) {
@@ -2015,9 +1686,7 @@ function submitOnDemandRequest(event) {
 
     if (!currentOnDemandPluginId) {
         console.error('[submitOnDemandRequest] No plugin ID set');
-        if (typeof showNotification === 'function') {
-            showNotification('Select a plugin before starting on-demand mode.', 'error');
-        }
+        showNotification('Select a plugin before starting on-demand mode.', 'error');
         return;
     }
 
@@ -2066,24 +1735,25 @@ function submitOnDemandRequest(event) {
         .then(result => {
             debugLog('[submitOnDemandRequest] Response data:', result);
             if (result.status === 'success') {
-                if (typeof showNotification === 'function') {
-                    const pluginName = resolvePluginDisplayName(currentOnDemandPluginId);
-                    showNotification(`Requested on-demand mode for ${pluginName}`, 'success');
-                }
+                const pluginName = resolvePluginDisplayName(currentOnDemandPluginId);
+                showNotification(`Requested on-demand mode for ${pluginName}`, 'success');
+                closeOnDemandModal();
+                setTimeout(() => loadOnDemandStatus(true), 700);
+            } else if (result.status === 'starting') {
+                // 202: the display service is starting; the web process sends
+                // the request once it listens. The status card shows the outcome.
+                const pluginName = resolvePluginDisplayName(currentOnDemandPluginId);
+                showNotification(`Starting the display for ${pluginName}…`, 'info');
                 closeOnDemandModal();
                 setTimeout(() => loadOnDemandStatus(true), 700);
             } else {
                 console.error('[submitOnDemandRequest] Request failed:', result);
-                if (typeof showNotification === 'function') {
-                    showNotification(result.message || 'Failed to start on-demand mode', 'error');
-                }
+                showNotification(result.message || 'Failed to start on-demand mode', 'error');
             }
         })
         .catch(error => {
             console.error('[submitOnDemandRequest] Error starting on-demand mode:', error);
-            if (typeof showNotification === 'function') {
-                showNotification('Error starting on-demand mode: ' + error.message, 'error');
-            }
+            showNotification('Error starting on-demand mode: ' + error.message, 'error');
         });
 }
 
@@ -2101,34 +1771,21 @@ function requestOnDemandStop({ stopService = false } = {}) {
         .then(response => response.json())
         .then(result => {
             if (result.status === 'success') {
-                if (typeof showNotification === 'function') {
-                    const message = stopService
-                        ? 'On-demand mode stop requested and display service will be stopped.'
-                        : 'On-demand mode stop requested';
-                    showNotification(message, 'success');
-                }
+                const message = stopService
+                    ? 'On-demand mode stop requested and display service will be stopped.'
+                    : 'On-demand mode stop requested';
+                showNotification(message, 'success');
                 setTimeout(() => loadOnDemandStatus(true), 700);
             } else {
-                if (typeof showNotification === 'function') {
-                    showNotification(result.message || 'Failed to stop on-demand mode', 'error');
-                }
+                showNotification(result.message || 'Failed to stop on-demand mode', 'error');
             }
         })
         .catch(error => {
             console.error('Error stopping on-demand mode:', error);
-            if (typeof showNotification === 'function') {
-                showNotification('Error stopping on-demand mode: ' + error.message, 'error');
-            }
+            showNotification('Error stopping on-demand mode: ' + error.message, 'error');
         });
 }
 
-function stopOnDemand(event) {
-    const stopService = event && event.shiftKey;
-    requestOnDemandStop({ stopService });
-}
-
-// Store the real implementation and replace the stub
-window.__requestOnDemandStopImpl = requestOnDemandStop;
 window.requestOnDemandStop = requestOnDemandStop;
 
 function closeOnDemandModalOnBackdrop(event) {
@@ -2137,908 +1794,38 @@ function closeOnDemandModalOnBackdrop(event) {
     }
 }
 
-// configurePlugin is already defined at the top of the script - no need to redefine
-
-
-// Helper function to get the full property object from schema
-// Uses greedy longest-match to handle schema keys containing dots (e.g., "eng.1")
-function getSchemaProperty(schema, path) {
-    if (!schema || !schema.properties) return null;
-
-    const parts = path.split('.');
-    let current = schema.properties;
-    let i = 0;
-
-    while (i < parts.length) {
-        let matched = false;
-        // Try progressively longer candidates, longest first
-        for (let j = parts.length; j > i; j--) {
-            const candidate = parts.slice(i, j).join('.');
-            if (current && current[candidate]) {
-                if (j === parts.length) {
-                    // Consumed all remaining parts — done
-                    return current[candidate];
-                }
-                if (current[candidate].properties) {
-                    current = current[candidate].properties;
-                    i = j;
-                    matched = true;
-                    break;
-                } else {
-                    return null; // Can't navigate deeper
-                }
-            }
-        }
-        if (!matched) {
-            return null;
-        }
-    }
-
-    return null;
-}
-
-// Helper function to render a single item in an array of objects
-function renderArrayObjectItem(fieldId, fullKey, itemProperties, itemValue, index, itemsSchema) {
-    const item = itemValue || {};
-    const itemId = `${escapeAttribute(fieldId)}_item_${index}`;
-    // Store original item data in data attribute to preserve non-editable properties after reindexing
-    const itemDataJson = JSON.stringify(item);
-    const itemDataBase64 = btoa(unescape(encodeURIComponent(itemDataJson)));
-    let html = `<div id="${itemId}" class="border border-gray-300 rounded-lg p-4 bg-gray-50 array-object-item" data-index="${index}" data-item-data="${escapeAttribute(itemDataBase64)}">`;
-
-    // Render each property of the object
-    const propertyOrder = itemsSchema['x-propertyOrder'] || Object.keys(itemProperties);
-    propertyOrder.forEach(propKey => {
-        if (!itemProperties[propKey]) return;
-
-        const propSchema = itemProperties[propKey];
-        const propValue = item[propKey] !== undefined ? item[propKey] : propSchema.default;
-        const propLabel = propSchema.title || propKey.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-        const propDescription = propSchema.description || '';
-        const propFullKey = `${fullKey}[${index}].${propKey}`;
-
-        html += `<div class="mb-3">`;
-
-        // Handle file-upload widget (for logo field)
-        if (propSchema['x-widget'] === 'file-upload') {
-            html += `<label class="block text-sm font-medium text-gray-700 mb-1">${escapeHtml(propLabel)}</label>`;
-            if (propDescription) {
-                html += `<p class="text-xs text-gray-500 mb-2">${escapeHtml(propDescription)}</p>`;
-            }
-            const uploadConfig = propSchema['x-upload-config'] || {};
-            // Derive pluginId strictly from uploadConfig or currentPluginConfig, no hard-coded fallback
-            const pluginId = uploadConfig.plugin_id || (typeof currentPluginConfig !== 'undefined' ? currentPluginConfig?.pluginId : null) || (typeof window.currentPluginConfig !== 'undefined' ? window.currentPluginConfig?.pluginId : null) || null;
-            const logoValue = propValue || {};
-            // Use base64 encoding for JSON in data attributes to safely handle all characters
-            const logoDataJson = logoValue && Object.keys(logoValue).length > 0 ? JSON.stringify(logoValue) : '';
-            const logoDataBase64 = logoDataJson ? btoa(unescape(encodeURIComponent(logoDataJson))) : '';
-            const allowedTypes = uploadConfig.allowed_types || ['image/png', 'image/jpeg', 'image/bmp'];
-            const maxSizeMB = uploadConfig.max_size_mb || 5;
-            const pluginIdParam = pluginId ? `'${escapeAttribute(pluginId)}'` : 'null';
-            const uploadConfigJson = JSON.stringify({ allowed_types: allowedTypes, max_size_mb: maxSizeMB });
-            const uploadConfigBase64 = btoa(unescape(encodeURIComponent(uploadConfigJson)));
-
-            html += `
-                <div class="file-upload-widget-inline"${logoDataBase64 ? ` data-file-data="${escapeAttribute(logoDataBase64)}" data-prop-key="${escapeAttribute(propKey)}"` : ` data-prop-key="${escapeAttribute(propKey)}"`} data-upload-config="${escapeAttribute(uploadConfigBase64)}">
-                    <input type="file"
-                           id="${escapeAttribute(itemId)}_logo_file"
-                           accept="${escapeAttribute(allowedTypes.join(','))}"
-                           style="display: none;"
-                           onchange="handleArrayObjectFileUpload(event, '${escapeAttribute(fieldId)}', ${index}, '${escapeAttribute(propKey)}', ${pluginIdParam})">
-                    <button type="button"
-                            onclick="document.getElementById('${escapeAttribute(itemId)}_logo_file').click()"
-                            class="px-3 py-2 text-sm bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-md transition-colors">
-                        <i class="fas fa-upload mr-1"></i> Upload Logo
-                    </button>
-            `;
-
-            if (logoValue.path) {
-                html += `
-                    <div class="mt-2 flex items-center space-x-2 uploaded-image-container">
-                        <img src="/${escapeAttribute(logoValue.path.replace(/^\/+/, ''))}" alt="Logo" class="w-16 h-16 object-cover rounded border">
-                        <button type="button"
-                                onclick="removeArrayObjectFile('${escapeAttribute(fieldId)}', ${index}, '${escapeAttribute(propKey)}')"
-                                class="text-red-600 hover:text-red-800">
-                            <i class="fas fa-trash"></i> Remove
-                        </button>
-                    </div>
-                `;
-            }
-
-            html += `</div>`;
-        } else if (propSchema.type === 'boolean') {
-            // Boolean checkbox
-            html += `
-                <label class="flex items-center">
-                    <input type="checkbox"
-                           id="${escapeAttribute(itemId)}_${escapeAttribute(propKey)}"
-                           data-prop-key="${escapeAttribute(propKey)}"
-                           class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
-                           ${propValue ? 'checked' : ''}
-                           onchange="updateArrayObjectData('${escapeAttribute(fieldId)}')">
-                    <span class="ml-2 text-sm text-gray-700">${escapeHtml(propLabel)}</span>
-                </label>
-            `;
-        } else {
-            // Regular text/string input
-            html += `
-                <label for="${escapeAttribute(itemId)}_${escapeAttribute(propKey)}" class="block text-sm font-medium text-gray-700 mb-1">
-                    ${escapeHtml(propLabel)}
-                </label>
-            `;
-            if (propDescription) {
-                html += `<p class="text-xs text-gray-500 mb-1">${escapeHtml(propDescription)}</p>`;
-            }
-            const placeholder = propSchema.format === 'uri' ? 'https://example.com/feed' : '';
-            html += `
-                <input type="${propSchema.format === 'uri' ? 'url' : 'text'}"
-                       id="${escapeAttribute(itemId)}_${escapeAttribute(propKey)}"
-                       data-prop-key="${escapeAttribute(propKey)}"
-                       class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm bg-white text-black"
-                       value="${escapeAttribute(propValue || '')}"
-                       placeholder="${escapeAttribute(placeholder)}"
-                       onchange="updateArrayObjectData('${escapeAttribute(fieldId)}')">
-            `;
-        }
-
-        html += `</div>`;
-    });
-
-    // Use schema-driven label for remove button, fallback to generic "Remove item"
-    const removeLabel = itemsSchema['x-removeLabel'] || 'Remove item';
-    html += `
-        <button type="button"
-                onclick="removeArrayObjectItem('${escapeAttribute(fieldId)}', ${index})"
-                class="mt-2 px-3 py-2 text-sm text-red-600 hover:text-red-800 hover:bg-red-50 rounded-md transition-colors">
-            <i class="fas fa-trash mr-1"></i> ${escapeHtml(removeLabel)}
-        </button>
-    </div>`;
-
-    return html;
-}
-
-
-// Functions to handle patternProperties key-value pairs
-window.removeKeyValuePair = function(fieldId, index) {
-    const pairsContainer = document.getElementById(fieldId + '_pairs');
-    if (!pairsContainer) return;
-
-    const pair = pairsContainer.querySelector(`.key-value-pair[data-index="${index}"]`);
-    if (pair) {
-        pair.remove();
-        // Re-index remaining pairs
-        const remainingPairs = pairsContainer.querySelectorAll('.key-value-pair');
-        remainingPairs.forEach((p, newIndex) => {
-            p.setAttribute('data-index', newIndex);
-            const keyInput = p.querySelector('[data-key-index]');
-            const valueInput = p.querySelector('[data-value-index]');
-            if (keyInput) {
-                keyInput.setAttribute('name', keyInput.getAttribute('name').replace(/\[key_\d+\]/, `[key_${newIndex}]`));
-                keyInput.setAttribute('data-key-index', newIndex);
-                keyInput.setAttribute('onchange', `updateKeyValuePairData('${fieldId}', '${keyInput.getAttribute('name').split('[')[0]}')`);
-            }
-            if (valueInput) {
-                valueInput.setAttribute('name', valueInput.getAttribute('name').replace(/\[value_\d+\]/, `[value_${newIndex}]`));
-                valueInput.setAttribute('data-value-index', newIndex);
-                valueInput.setAttribute('onchange', `updateKeyValuePairData('${fieldId}', '${valueInput.getAttribute('name').split('[')[0]}')`);
-            }
-            const removeButton = p.querySelector('button[onclick*="removeKeyValuePair"]');
-            if (removeButton) {
-                removeButton.setAttribute('onclick', `removeKeyValuePair('${fieldId}', ${newIndex})`);
-            }
-        });
-        const hiddenInput = pairsContainer.closest('.key-value-pairs-container').querySelector('input[type="hidden"]');
-        if (hiddenInput) {
-            const hiddenName = hiddenInput.getAttribute('name').replace(/_data$/, '');
-            updateKeyValuePairData(fieldId, hiddenName);
-        }
-
-        // Update add button state
-        const addButton = pairsContainer.nextElementSibling;
-        if (addButton) {
-            const maxProperties = parseInt(addButton.getAttribute('onclick').match(/\d+/)[0]);
-            if (remainingPairs.length < maxProperties) {
-                addButton.disabled = false;
-                addButton.style.opacity = '1';
-                addButton.style.cursor = 'pointer';
-            }
-        }
-    }
-};
-
-window.updateKeyValuePairData = function(fieldId, fullKey) {
-    const pairsContainer = document.getElementById(fieldId + '_pairs');
-    const hiddenInput = document.getElementById(fieldId + '_data');
-    if (!pairsContainer || !hiddenInput) return;
-
-    const pairs = {};
-    const keyInputs = pairsContainer.querySelectorAll('[data-key-index]');
-    const valueInputs = pairsContainer.querySelectorAll('[data-value-index]');
-
-    keyInputs.forEach((keyInput, idx) => {
-        const key = keyInput.value.trim();
-        const valueInput = Array.from(valueInputs).find(v => v.getAttribute('data-value-index') === keyInput.getAttribute('data-key-index'));
-        if (key && valueInput) {
-            const value = valueInput.value.trim();
-            if (value) {
-                pairs[key] = value;
-            }
-        }
-    });
-
-    hiddenInput.value = JSON.stringify(pairs);
-};
-
-// Functions to handle array-of-objects
-window.addArrayObjectItem = function(fieldId, fullKey, maxItems) {
-    const itemsContainer = document.getElementById(fieldId + '_items');
-    const hiddenInput = document.getElementById(fieldId + '_data');
-    if (!itemsContainer || !hiddenInput) return;
-
-    const currentItems = itemsContainer.querySelectorAll('.array-object-item');
-    if (currentItems.length >= maxItems) {
-        alert(`Maximum ${maxItems} items allowed`);
-        return;
-    }
-
-    // Get schema for item properties from the hidden input's data attribute or currentPluginConfig
-    const schema = (typeof currentPluginConfig !== 'undefined' && currentPluginConfig?.schema) || (typeof window.currentPluginConfig !== 'undefined' && window.currentPluginConfig?.schema);
-    if (!schema) return;
-
-    // Navigate to the items schema
-    const keys = fullKey.split('.');
-    let itemsSchema = schema.properties;
-    for (const key of keys) {
-        if (itemsSchema && itemsSchema[key]) {
-            itemsSchema = itemsSchema[key];
-            if (itemsSchema.type === 'array' && itemsSchema.items) {
-                itemsSchema = itemsSchema.items;
-                break;
-            }
-        }
-    }
-
-    if (!itemsSchema || !itemsSchema.properties) return;
-
-    const newIndex = currentItems.length;
-    const itemHtml = renderArrayObjectItem(fieldId, fullKey, itemsSchema.properties, {}, newIndex, itemsSchema);
-    itemsContainer.insertAdjacentHTML('beforeend', itemHtml);
-    updateArrayObjectData(fieldId);
-
-    // Update add button state
-    const addButton = itemsContainer.nextElementSibling;
-    if (addButton && currentItems.length + 1 >= maxItems) {
-        addButton.disabled = true;
-        addButton.style.opacity = '0.5';
-        addButton.style.cursor = 'not-allowed';
-    }
-};
-
-window.removeArrayObjectItem = function(fieldId, index) {
-    const itemsContainer = document.getElementById(fieldId + '_items');
-    if (!itemsContainer) return;
-
-    const item = itemsContainer.querySelector(`.array-object-item[data-index="${index}"]`);
-    if (item) {
-        item.remove();
-        // Re-index remaining items
-        const remainingItems = itemsContainer.querySelectorAll('.array-object-item');
-        remainingItems.forEach((itemEl, newIndex) => {
-            itemEl.setAttribute('data-index', newIndex);
-            // Update the id attribute to match new index (used by file upload selectors)
-            const newItemId = `${fieldId}_item_${newIndex}`;
-            itemEl.id = newItemId;
-            // Update all inputs within this item - need to update name/id attributes
-            itemEl.querySelectorAll('input, select, textarea').forEach(input => {
-                const name = input.getAttribute('name') || input.id;
-                if (name) {
-                    // Update name/id attribute with new index
-                    const newName = name.replace(/\[\d+\]/, `[${newIndex}]`);
-                    if (input.getAttribute('name')) input.setAttribute('name', newName);
-                    if (input.id) input.id = input.id.replace(/\d+/, newIndex);
-                }
-            });
-            // Update button onclick attributes
-            itemEl.querySelectorAll('button[onclick]').forEach(button => {
-                const onclick = button.getAttribute('onclick');
-                if (onclick) {
-                    button.setAttribute('onclick', onclick.replace(/\d+/, newIndex));
-                }
-            });
-        });
-        updateArrayObjectData(fieldId);
-
-        // Update add button state
-        const addButton = itemsContainer.nextElementSibling;
-        if (addButton) {
-            const maxItems = parseInt(addButton.getAttribute('onclick').match(/\d+/)[0]);
-            if (remainingItems.length < maxItems) {
-                addButton.disabled = false;
-                addButton.style.opacity = '1';
-                addButton.style.cursor = 'pointer';
-            }
-        }
-    }
-};
-
-window.updateArrayObjectData = function(fieldId) {
-    const itemsContainer = document.getElementById(fieldId + '_items');
-    const hiddenInput = document.getElementById(fieldId + '_data');
-    if (!itemsContainer || !hiddenInput) return;
-
-    // Get existing items from hidden input to preserve non-editable properties
-    let existingItems = [];
-    try {
-        const existingData = hiddenInput.value.trim();
-        if (existingData) {
-            existingItems = JSON.parse(existingData);
-        }
-    } catch (e) {
-        console.error('Error parsing existing items data:', e);
-    }
-
-    const items = [];
-    const itemElements = itemsContainer.querySelectorAll('.array-object-item');
-
-    itemElements.forEach((itemEl, index) => {
-        // Start with original item data from data attribute to preserve non-editable properties
-        // This avoids index-based corruption after deletions/reindexing
-        let existingItem = {};
-        const itemDataBase64 = itemEl.getAttribute('data-item-data');
-        if (itemDataBase64) {
-            try {
-                const itemDataJson = decodeURIComponent(escape(atob(itemDataBase64)));
-                existingItem = JSON.parse(itemDataJson);
-            } catch (e) {
-                console.error('Error parsing item data from data attribute:', e);
-                // Fallback to index-based lookup if data attribute is missing/corrupt
-                if (index < existingItems.length && existingItems[index]) {
-                    existingItem = existingItems[index];
-                }
-            }
-        } else {
-            // Fallback to index-based lookup if data attribute is missing
-            if (index < existingItems.length && existingItems[index]) {
-                existingItem = existingItems[index];
-            }
-        }
-        const item = Object.assign({}, existingItem); // Copy existing item
-
-        // Get all text inputs in this item and overlay their values with type coercion
-        itemEl.querySelectorAll('input[type="text"], input[type="url"], input[type="number"]').forEach(input => {
-            const propKey = input.getAttribute('data-prop-key');
-            if (propKey && propKey !== 'logo_file') {
-                let value = input.value.trim();
-
-                // Type coercion: check input type or data-prop-type attribute
-                const inputType = input.type;
-                const propType = input.getAttribute('data-prop-type');
-
-                if (inputType === 'number' || propType === 'number') {
-                    // Use valueAsNumber if available, fallback to Number()
-                    const numValue = input.valueAsNumber !== undefined && !isNaN(input.valueAsNumber)
-                        ? input.valueAsNumber
-                        : Number(value);
-                    item[propKey] = isNaN(numValue) ? value : numValue;
-                } else if (propType === 'array' || input.getAttribute('data-prop-is-list') === 'true') {
-                    // Try to parse as JSON array, fallback to comma splitting
-                    try {
-                        const parsed = JSON.parse(value);
-                        item[propKey] = Array.isArray(parsed) ? parsed : value;
-                    } catch (e) {
-                        // Fallback to comma-splitting for arrays
-                        item[propKey] = value ? value.split(',').map(v => v.trim()).filter(v => v) : [];
-                    }
-                } else {
-                    // String value - keep as-is
-                    item[propKey] = value;
-                }
-            }
-        });
-        // Handle checkboxes
-        itemEl.querySelectorAll('input[type="checkbox"]').forEach(checkbox => {
-            const propKey = checkbox.getAttribute('data-prop-key');
-            if (propKey) {
-                item[propKey] = checkbox.checked;
-            }
-        });
-        // Handle file upload data (stored in data attributes, base64-encoded)
-        itemEl.querySelectorAll('[data-file-data]').forEach(fileEl => {
-            const fileDataBase64 = fileEl.getAttribute('data-file-data');
-            if (fileDataBase64) {
-                try {
-                    // Decode base64-encoded JSON
-                    const fileDataJson = decodeURIComponent(escape(atob(fileDataBase64)));
-                    const data = JSON.parse(fileDataJson);
-                    const propKey = fileEl.getAttribute('data-prop-key');
-                    if (propKey) {
-                        item[propKey] = data;
-                    }
-                } catch (e) {
-                    console.error('Error parsing file data:', e);
-                }
-            }
-        });
-        items.push(item);
-
-        // Update data-item-data attribute with the merged item to keep it in sync
-        try {
-            const itemDataJson = JSON.stringify(item);
-            const itemDataBase64 = btoa(unescape(encodeURIComponent(itemDataJson)));
-            itemEl.setAttribute('data-item-data', itemDataBase64);
-        } catch (e) {
-            console.error('Error updating data-item-data attribute:', e);
-        }
-    });
-
-    hiddenInput.value = JSON.stringify(items);
-};
-
-window.handleArrayObjectFileUpload = async function(event, fieldId, itemIndex, propKey, pluginId) {
-    const file = event.target.files[0];
-    if (!file) return;
-
-    // Derive item element from event instead of constructing ID (works after reindexing)
-    const itemEl = event.target.closest('.array-object-item');
-    if (!itemEl) {
-        console.error('Array object item element not found');
-        return;
-    }
-
-    // Find file upload container within the item element, scoped to propKey
-    const fileUploadContainer = itemEl.querySelector(`.file-upload-widget-inline[data-prop-key="${propKey}"]`);
-    if (!fileUploadContainer) {
-        console.error('File upload container not found for propKey:', propKey);
-        return;
-    }
-
-    // Get upload config from data attribute
-    let uploadConfig = { allowed_types: ['image/png', 'image/jpeg', 'image/jpg', 'image/bmp'], max_size_mb: 5 };
-    const uploadConfigBase64 = fileUploadContainer.getAttribute('data-upload-config');
-    if (uploadConfigBase64) {
-        try {
-            const uploadConfigJson = decodeURIComponent(escape(atob(uploadConfigBase64)));
-            uploadConfig = JSON.parse(uploadConfigJson);
-        } catch (e) {
-            console.error('Error parsing upload config from data attribute:', e);
-        }
-    }
-
-    // Validate file type using uploadConfig
-    const allowedTypes = uploadConfig.allowed_types || ['image/png', 'image/jpeg', 'image/jpg', 'image/bmp'];
-    if (!allowedTypes.includes(file.type)) {
-        if (typeof showNotification === 'function') {
-            showNotification(`File ${file.name} is not a valid image type`, 'error');
-        }
-        return;
-    }
-
-    // Validate file size using uploadConfig
-    const maxSizeMB = uploadConfig.max_size_mb || 5;
-    if (file.size > maxSizeMB * 1024 * 1024) {
-        if (typeof showNotification === 'function') {
-            showNotification(`File ${file.name} exceeds ${maxSizeMB}MB limit`, 'error');
-        }
-        return;
-    }
-
-    // Validate pluginId before upload (fail fast)
-    if (!pluginId || pluginId === 'null' || pluginId === 'undefined' || (typeof pluginId === 'string' && pluginId.trim() === '')) {
-        if (typeof showNotification === 'function') {
-            showNotification('Plugin ID is required for file upload', 'error');
-        }
-        console.error('File upload failed: pluginId is required');
-        return;
-    }
-
-    // Upload file
-    const formData = new FormData();
-    formData.append('plugin_id', pluginId);
-    formData.append('files', file);
-
-    try {
-        const response = await fetch('/api/v3/plugins/assets/upload', {
-            method: 'POST',
-            body: formData
-        });
-
-        // Check response.ok before parsing JSON to avoid parsing errors on HTTP errors
-        if (!response.ok) {
-            const errorText = await response.text();
-            let errorMessage = `Upload failed: HTTP ${response.status}`;
-            try {
-                const errorData = JSON.parse(errorText);
-                errorMessage = errorData.message || errorMessage;
-            } catch (e) {
-                // If response isn't JSON, use the text or status
-                if (errorText) {
-                    errorMessage = `Upload failed: ${errorText}`;
-                }
-            }
-            if (typeof showNotification === 'function') {
-                showNotification(errorMessage, 'error');
-            }
-            return;
-        }
-
-        const data = await response.json();
-
-        if (data.status === 'success' && data.uploaded_files && data.uploaded_files.length > 0) {
-            const uploadedFile = data.uploaded_files[0];
-
-            // Store file data in data-file-data attribute on the container (base64-encoded)
-            const fileDataJson = JSON.stringify(uploadedFile);
-            const fileDataBase64 = btoa(unescape(encodeURIComponent(fileDataJson)));
-            fileUploadContainer.setAttribute('data-file-data', fileDataBase64);
-            fileUploadContainer.setAttribute('data-prop-key', propKey);
-
-            // Update the display to show the uploaded image
-            const existingImage = fileUploadContainer.querySelector('.uploaded-image-container');
-            if (existingImage) {
-                existingImage.remove();
-            }
-
-            const imageContainer = document.createElement('div');
-            imageContainer.className = 'mt-2 flex items-center space-x-2 uploaded-image-container';
-            const escapedPath = escapeAttribute(uploadedFile.path.replace(/^\/+/, ''));
-            const escapedFieldId = escapeAttribute(fieldId);
-            const escapedPropKey = escapeAttribute(propKey);
-            // Get current item index from data-index attribute for remove button
-            const currentItemIndex = itemEl.getAttribute('data-index') || itemIndex;
-            imageContainer.innerHTML = `
-                <img src="/${escapedPath}" alt="Logo" class="w-16 h-16 object-cover rounded border">
-                <button type="button"
-                        onclick="removeArrayObjectFile('${escapedFieldId}', ${currentItemIndex}, '${escapedPropKey}')"
-                        class="text-red-600 hover:text-red-800">
-                    <i class="fas fa-trash"></i> Remove
-                </button>
-            `;
-            fileUploadContainer.appendChild(imageContainer);
-
-            // Update the hidden input with the new file data
-            updateArrayObjectData(fieldId);
-
-            if (typeof showNotification === 'function') {
-                showNotification('Logo uploaded successfully', 'success');
-            }
-        } else {
-            if (typeof showNotification === 'function') {
-                showNotification(`Upload failed: ${data.message || 'Unknown error'}`, 'error');
-            }
-        }
-    } catch (error) {
-        console.error('Upload error:', error);
-        if (typeof showNotification === 'function') {
-            showNotification(`Upload error: ${error.message}`, 'error');
-        }
-    }
-
-    // Clear file input
-    event.target.value = '';
-};
-
-window.removeArrayObjectFile = function(fieldId, itemIndex, propKey) {
-    const itemId = `${fieldId}_item_${itemIndex}`;
-    const fileUploadContainer = document.querySelector(`#${itemId} .file-upload-widget-inline`);
-    if (!fileUploadContainer) {
-        console.error('File upload container not found');
-        return;
-    }
-
-    // Remove file data from data attribute
-    fileUploadContainer.removeAttribute('data-file-data');
-
-    // Remove the image display
-    const imageContainer = fileUploadContainer.querySelector('.uploaded-image-container');
-    if (imageContainer) {
-        imageContainer.remove();
-    }
-
-    // Update the hidden input to remove the file data
-    updateArrayObjectData(fieldId);
-
-    if (typeof showNotification === 'function') {
-        showNotification('Logo removed', 'success');
-    }
-};
-
-// Function to toggle nested sections
-window.toggleNestedSection = function(sectionId, event) {
-    // Prevent event bubbling if event is provided
-    if (event) {
-        event.stopPropagation();
-        event.preventDefault();
-    }
-
-    const content = document.getElementById(sectionId);
-    const icon = document.getElementById(sectionId + '-icon');
-
-    if (!content || !icon) return;
-
-    // Prevent multiple simultaneous toggles
-    if (content.dataset.toggling === 'true') {
-        return;
-    }
-
-    // Mark as toggling
-    content.dataset.toggling = 'true';
-
-    // Check current state before making changes
-    const hasCollapsed = content.classList.contains('collapsed');
-    const hasExpanded = content.classList.contains('expanded');
-    const displayStyle = content.style.display;
-    const computedDisplay = window.getComputedStyle(content).display;
-
-    // Check if content is currently collapsed - prioritize class over display style
-    const isCollapsed = hasCollapsed || (!hasExpanded && (displayStyle === 'none' || computedDisplay === 'none'));
-
-    if (isCollapsed) {
-        // Expand the section
-        content.classList.remove('collapsed');
-        content.classList.add('expanded');
-        content.style.display = 'block';
-        content.style.overflow = 'hidden'; // Prevent content jumping during animation
-
-        // CRITICAL FIX: Use setTimeout to ensure browser has time to layout the element
-        // When element goes from display:none to display:block, scrollHeight might be 0
-        // We need to wait for the browser to calculate the layout
-        setTimeout(() => {
-            // Force reflow to ensure transition works
-            void content.offsetHeight;
-
-            // Now measure the actual content height after layout
-            const scrollHeight = content.scrollHeight;
-            if (scrollHeight > 0) {
-                content.style.maxHeight = scrollHeight + 'px';
-            } else {
-                // Fallback: if scrollHeight is still 0, try measuring again after a brief delay
-                setTimeout(() => {
-                    const retryHeight = content.scrollHeight;
-                    content.style.maxHeight = retryHeight > 0 ? retryHeight + 'px' : '500px';
-                }, 10);
-            }
-        }, 10);
-
-        icon.classList.remove('fa-chevron-right');
-        icon.classList.add('fa-chevron-down');
-
-        // Allow parent section to show overflow when expanded
-        const sectionElement = content.closest('.nested-section');
-        if (sectionElement) {
-            sectionElement.style.overflow = 'visible';
-        }
-
-        // After animation completes, remove max-height constraint to allow natural expansion
-        // This allows parent sections to automatically expand
-        setTimeout(() => {
-            // Only set to none if still expanded (prevent race condition)
-            if (content.classList.contains('expanded') && !content.classList.contains('collapsed')) {
-                content.style.maxHeight = 'none';
-                content.style.overflow = '';
-            }
-            // Clear toggling flag
-            content.dataset.toggling = 'false';
-        }, 320); // Slightly longer than transition duration
-
-        // Scroll the expanded content into view after a short delay to allow animation
-        setTimeout(() => {
-            if (sectionElement) {
-                // Find the modal container
-                const modalContent = sectionElement.closest('.modal-content');
-                if (modalContent) {
-                    // Scroll the section header into view within the modal
-                    const headerButton = sectionElement.querySelector('button');
-                    if (headerButton) {
-                        headerButton.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
-                    }
-                } else {
-                    // If not in a modal, just scroll the section
-                    sectionElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }
-            }
-        }, 350); // Wait for animation to complete
-    } else {
-        // Collapse the section
-        content.classList.add('collapsed');
-        content.classList.remove('expanded');
-        content.style.overflow = 'hidden'; // Prevent content jumping during animation
-
-        // Set max-height to current scroll height first (required for smooth animation)
-        const currentHeight = content.scrollHeight;
-        content.style.maxHeight = currentHeight + 'px';
-
-        // Force reflow to apply the height
-        void content.offsetHeight;
-
-        // Then animate to 0
-        setTimeout(() => {
-            content.style.maxHeight = '0';
-        }, 10);
-
-        // Restore parent section overflow when collapsed
-        const sectionElement = content.closest('.nested-section');
-        if (sectionElement) {
-            sectionElement.style.overflow = 'hidden';
-        }
-
-        // Use setTimeout to set display:none after transition completes
-        setTimeout(() => {
-            if (content.classList.contains('collapsed')) {
-                content.style.display = 'none';
-                content.style.overflow = '';
-            }
-            // Clear toggling flag
-            content.dataset.toggling = 'false';
-        }, 320); // Match the CSS transition duration + small buffer
-        icon.classList.remove('fa-chevron-down');
-        icon.classList.add('fa-chevron-right');
-    }
-}
-
-
 // Generic Plugin Action Handler
-window.executePluginAction = function(actionId, actionIndex, pluginIdParam = null) {
-    debugLog('[DEBUG] executePluginAction called - actionId:', actionId, 'actionIndex:', actionIndex, 'pluginIdParam:', pluginIdParam);
-
-    // Construct button ID first (we have actionId and actionIndex)
+window.executePluginAction = function(actionId, actionIndex, pluginId) {
     const actionIdFull = `action-${actionId}-${actionIndex}`;
     const statusId = `action-status-${actionId}-${actionIndex}`;
     const btn = document.getElementById(actionIdFull);
     const statusDiv = document.getElementById(statusId);
 
-    // Get plugin ID from multiple sources with comprehensive fallback logic
-    let pluginId = pluginIdParam;
-
-    // Fallback 1: Try to get from button's data-plugin-id attribute
-    if (!pluginId && btn) {
-        pluginId = btn.getAttribute('data-plugin-id');
-        if (pluginId) {
-            debugLog('[DEBUG] Got pluginId from button data attribute:', pluginId);
-        }
-    }
-
-    // Fallback 2: Try to get from closest parent with data-plugin-id
-    if (!pluginId && btn) {
-        const parentWithPluginId = btn.closest('[data-plugin-id]');
-        if (parentWithPluginId) {
-            pluginId = parentWithPluginId.getAttribute('data-plugin-id');
-            if (pluginId) {
-                debugLog('[DEBUG] Got pluginId from parent element:', pluginId);
-            }
-        }
-    }
-
-    // Fallback 3: Try to get from plugin-config-container or plugin-config-tab
-    if (!pluginId && btn) {
-        const container = btn.closest('.plugin-config-container, .plugin-config-tab, [id^="plugin-config-"]');
-        if (container) {
-            // Try data-plugin-id first
-            pluginId = container.getAttribute('data-plugin-id');
-            if (!pluginId) {
-                // Try to extract from ID like "plugin-config-{pluginId}"
-                const idMatch = container.id.match(/plugin-config-(.+)/);
-                if (idMatch) {
-                    pluginId = idMatch[1];
-                }
-            }
-            if (pluginId) {
-                debugLog('[DEBUG] Got pluginId from container:', pluginId);
-            }
-        }
-    }
-
-    // Fallback 4: Try to get from currentPluginConfig
+    // The action button (plugin_config.html) always passes its plugin's id.
     if (!pluginId) {
-        pluginId = currentPluginConfig?.pluginId;
-        if (pluginId) {
-            debugLog('[DEBUG] Got pluginId from currentPluginConfig:', pluginId);
-        }
-    }
-
-    // Fallback 5: Try to get from Alpine.js context (activeTab)
-    if (!pluginId && window.Alpine) {
-        try {
-            const appElement = document.querySelector('[x-data="app()"]');
-            if (appElement && appElement._x_dataStack && appElement._x_dataStack[0]) {
-                const appData = appElement._x_dataStack[0];
-                if (appData.activeTab && appData.activeTab !== 'overview' && appData.activeTab !== 'plugins' && appData.activeTab !== 'wifi') {
-                    pluginId = appData.activeTab;
-                    debugLog('[DEBUG] Got pluginId from Alpine activeTab:', pluginId);
-                }
-            }
-        } catch (e) {
-            console.warn('[DEBUG] Error accessing Alpine context:', e);
-        }
-    }
-
-    // Fallback 6: Try to find from plugin tab elements (scoped to button context)
-    if (!pluginId && btn) {
-        try {
-            // Search within the button's Alpine.js context (closest x-data element)
-            const buttonContext = btn.closest('[x-data]');
-            if (buttonContext) {
-                const pluginTab = buttonContext.querySelector('[x-show*="activeTab === plugin.id"]');
-                if (pluginTab && window.Alpine) {
-                    try {
-                        const pluginData = Alpine.$data(buttonContext);
-                        if (pluginData && pluginData.plugin) {
-                            pluginId = pluginData.plugin.id;
-                            if (pluginId) {
-                                debugLog('[DEBUG] Got pluginId from Alpine plugin data (scoped to button context):', pluginId);
-                            }
-                        }
-                    } catch (e) {
-                        console.warn('[DEBUG] Error accessing Alpine plugin data:', e);
-                    }
-                }
-            }
-            // If not found in button context, try container element
-            if (!pluginId) {
-                const container = btn.closest('.plugin-config-container, .plugin-config-tab, [id^="plugin-config-"]');
-                if (container) {
-                    const containerContext = container.querySelector('[x-show*="activeTab === plugin.id"]');
-                    if (containerContext && window.Alpine) {
-                        try {
-                            const containerData = Alpine.$data(container.closest('[x-data]'));
-                            if (containerData && containerData.plugin) {
-                                pluginId = containerData.plugin.id;
-                                if (pluginId) {
-                                    debugLog('[DEBUG] Got pluginId from Alpine plugin data (scoped to container):', pluginId);
-                                }
-                            }
-                        } catch (e) {
-                            console.warn('[DEBUG] Error accessing Alpine plugin data from container:', e);
-                        }
-                    }
-                }
-            }
-        } catch (e) {
-            console.warn('[DEBUG] Error in fallback 6 DOM lookup:', e);
-        }
-    }
-
-    // Final check - if still no pluginId, show error
-    if (!pluginId) {
-        console.error('No plugin ID available after all fallbacks. actionId:', actionId, 'actionIndex:', actionIndex);
-        console.error('[DEBUG] Button found:', !!btn);
-        console.error('[DEBUG] currentPluginConfig:', currentPluginConfig);
-        if (typeof showNotification === 'function') {
-            showNotification('Unable to determine plugin ID. Please refresh the page.', 'error');
-        }
+        console.error('executePluginAction called without a plugin ID. actionId:', actionId, 'actionIndex:', actionIndex);
+        showNotification('Unable to determine plugin ID. Please refresh the page.', 'error');
         return;
     }
-
-    debugLog('[DEBUG] executePluginAction - Final pluginId:', pluginId, 'actionId:', actionId, 'actionIndex:', actionIndex);
 
     if (!btn || !statusDiv) {
         console.error(`Action elements not found: ${actionIdFull}`);
         return;
     }
 
-    // Get action definition - try currentPluginConfig first, then fetch from API
-    let action = currentPluginConfig?.webUiActions?.[actionIndex];
-
-    if (!action) {
-        // Try to get from installed plugins
-        if (window.installedPlugins) {
-            const plugin = window.installedPlugins.find(p => p.id === pluginId);
-            if (plugin && plugin.web_ui_actions) {
-                action = plugin.web_ui_actions[actionIndex];
-            }
+    let action = null;
+    if (window.installedPlugins) {
+        const plugin = window.installedPlugins.find(p => p.id === pluginId);
+        if (plugin && plugin.web_ui_actions) {
+            action = plugin.web_ui_actions[actionIndex];
         }
     }
 
     if (!action) {
         console.error(`Action not found: ${actionId} for plugin ${pluginId}`);
-        debugLog('[DEBUG] currentPluginConfig:', currentPluginConfig);
-        debugLog('[DEBUG] installedPlugins:', window.installedPlugins);
-        if (typeof showNotification === 'function') {
-            showNotification(`Action ${actionId} not found. Please refresh the page.`, 'error');
-        }
+        showNotification(`Action ${actionId} not found. Please refresh the page.`, 'error');
         return;
     }
-
-    debugLog('[DEBUG] Found action:', action);
 
     // Check if we're in step 2 (completing OAuth flow)
     if (btn.dataset.step === '2') {
@@ -3066,17 +1853,15 @@ window.executePluginAction = function(actionId, actionIndex, pluginIdParam = nul
         .then(response => response.json())
         .then(data => {
             if (data.status === 'success') {
-                statusDiv.innerHTML = `<div class="text-green-600"><i class="fas fa-check-circle mr-2"></i>${data.message}</div>`;
+                statusDiv.innerHTML = `<div class="text-green-600"><i class="fas fa-check-circle mr-2"></i>${window.LEDEscape.html(data.message || 'Action completed successfully')}</div>`;
                 btn.innerHTML = originalText;
                 btn.disabled = false;
                 delete btn.dataset.step;
-                if (typeof showNotification === 'function') {
-                    showNotification(data.message || 'Action completed successfully!', 'success');
-                }
+                showNotification(data.message || 'Action completed successfully!', 'success');
             } else {
-                statusDiv.innerHTML = `<div class="text-red-600"><i class="fas fa-exclamation-circle mr-2"></i>${escapeHtml(data.message || 'Error')}</div>`;
+                statusDiv.innerHTML = `<div class="text-red-600"><i class="fas fa-exclamation-circle mr-2"></i>${window.LEDEscape.html(data.message || 'Error')}</div>`;
                 if (data.output) {
-                    statusDiv.innerHTML += `<pre class="mt-2 text-xs bg-red-50 p-2 rounded overflow-auto max-h-32">${escapeHtml(data.output)}</pre>`;
+                    statusDiv.innerHTML += `<pre class="mt-2 text-xs bg-red-50 p-2 rounded overflow-auto max-h-32">${window.LEDEscape.html(data.output)}</pre>`;
                 }
                 btn.innerHTML = originalText;
                 btn.disabled = false;
@@ -3084,7 +1869,7 @@ window.executePluginAction = function(actionId, actionIndex, pluginIdParam = nul
             }
         })
         .catch(error => {
-            statusDiv.innerHTML = `<div class="text-red-600"><i class="fas fa-exclamation-circle mr-2"></i>Error: ${error.message}</div>`;
+            statusDiv.innerHTML = `<div class="text-red-600"><i class="fas fa-exclamation-circle mr-2"></i>Error: ${window.LEDEscape.html(error.message)}</div>`;
             btn.innerHTML = originalText;
             btn.disabled = false;
             delete btn.dataset.step;
@@ -3116,12 +1901,12 @@ window.executePluginAction = function(actionId, actionIndex, pluginIdParam = nul
                 statusDiv.innerHTML = `
                     <div class="bg-blue-50 border border-blue-200 rounded p-3">
                         <div class="text-blue-900 font-medium mb-2">
-                            <i class="fas fa-link mr-2"></i>${data.message || 'Authorization URL Generated'}
+                            <i class="fas fa-link mr-2"></i>${window.LEDEscape.html(data.message || 'Authorization URL Generated')}
                         </div>
                         <div class="mb-3">
                             <p class="text-sm text-blue-700 mb-2">1. Click the link below to authorize:</p>
-                            <a href="${data.auth_url && data.auth_url.startsWith('http') ? escapeHtml(data.auth_url) : '#'}" target="_blank" class="text-blue-600 hover:text-blue-800 underline break-all">
-                                ${escapeHtml(data.auth_url || '')}
+                            <a href="${data.auth_url && data.auth_url.startsWith('http') ? window.LEDEscape.html(data.auth_url) : '#'}" target="_blank" class="text-blue-600 hover:text-blue-800 underline break-all">
+                                ${window.LEDEscape.html(data.auth_url || '')}
                             </a>
                         </div>
                         <div class="mb-2">
@@ -3130,35 +1915,31 @@ window.executePluginAction = function(actionId, actionIndex, pluginIdParam = nul
                         </div>
                     </div>
                 `;
-                btn.innerHTML = action.step2_button_text || 'Complete Authentication';
+                btn.textContent = action.step2_button_text || 'Complete Authentication';
                 btn.dataset.step = '2';
                 btn.disabled = false;
-                if (typeof showNotification === 'function') {
-                    showNotification(data.message || 'Authorization URL generated. Please authorize and paste the redirect URL.', 'info');
-                }
+                showNotification(data.message || 'Authorization URL generated. Please authorize and paste the redirect URL.', 'info');
             } else {
                 // Simple success
                 statusDiv.innerHTML = `
                     <div class="bg-green-50 border border-green-200 rounded p-3">
                         <div class="text-green-900 font-medium mb-2">
-                            <i class="fas fa-check-circle mr-2"></i>${data.message || 'Action completed successfully'}
+                            <i class="fas fa-check-circle mr-2"></i>${window.LEDEscape.html(data.message || 'Action completed successfully')}
                         </div>
-                        ${data.output ? `<pre class="mt-2 text-xs bg-green-50 p-2 rounded overflow-auto max-h-32">${escapeHtml(data.output)}</pre>` : ''}
+                        ${data.output ? `<pre class="mt-2 text-xs bg-green-50 p-2 rounded overflow-auto max-h-32">${window.LEDEscape.html(data.output)}</pre>` : ''}
                     </div>
                 `;
                 btn.innerHTML = originalText;
                 btn.disabled = false;
-                if (typeof showNotification === 'function') {
-                    showNotification(data.message || 'Action completed successfully!', 'success');
-                }
+                showNotification(data.message || 'Action completed successfully!', 'success');
             }
         } else {
             statusDiv.innerHTML = `
                 <div class="bg-red-50 border border-red-200 rounded p-3">
                     <div class="text-red-900 font-medium mb-2">
-                        <i class="fas fa-exclamation-circle mr-2"></i>${escapeHtml(data.message || 'Action failed')}
+                        <i class="fas fa-exclamation-circle mr-2"></i>${window.LEDEscape.html(data.message || 'Action failed')}
                     </div>
-                    ${data.output ? `<pre class="mt-2 text-xs bg-red-50 p-2 rounded overflow-auto max-h-32">${escapeHtml(data.output)}</pre>` : ''}
+                    ${data.output ? `<pre class="mt-2 text-xs bg-red-50 p-2 rounded overflow-auto max-h-32">${window.LEDEscape.html(data.output)}</pre>` : ''}
                 </div>
             `;
             btn.innerHTML = originalText;
@@ -3166,84 +1947,10 @@ window.executePluginAction = function(actionId, actionIndex, pluginIdParam = nul
         }
     })
     .catch(error => {
-        statusDiv.innerHTML = `<div class="text-red-600"><i class="fas fa-exclamation-circle mr-2"></i>Error: ${error.message}</div>`;
+        statusDiv.innerHTML = `<div class="text-red-600"><i class="fas fa-exclamation-circle mr-2"></i>Error: ${window.LEDEscape.html(error.message)}</div>`;
         btn.innerHTML = originalText;
         btn.disabled = false;
     });
-}
-
-// togglePlugin is already defined at the top of the script - no need to redefine
-
-// Only override updatePlugin if it doesn't already have improved error handling
-if (!window.updatePlugin || window.updatePlugin.toString().includes('[UPDATE]')) {
-    window.updatePlugin = function(pluginId) {
-        // Validate pluginId
-        if (!pluginId || typeof pluginId !== 'string') {
-            console.error('[UPDATE] Invalid pluginId:', pluginId);
-            if (typeof showNotification === 'function') {
-                showNotification('Invalid plugin ID', 'error');
-            }
-            return Promise.reject(new Error('Invalid plugin ID'));
-        }
-
-        showNotification(`Updating ${pluginId}...`, 'info');
-
-        // Prepare request body
-        const requestBody = { plugin_id: pluginId };
-        const requestBodyJson = JSON.stringify(requestBody);
-
-        debugLog('[UPDATE] Sending request:', { url: '/api/v3/plugins/update', body: requestBodyJson });
-
-        return fetch('/api/v3/plugins/update', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json'
-            },
-            body: requestBodyJson
-        })
-        .then(async response => {
-            // Check if response is OK before parsing
-            if (!response.ok) {
-                // Try to parse error response
-                let errorData;
-                try {
-                    const text = await response.text();
-                    console.error('[UPDATE] Error response:', { status: response.status, statusText: response.statusText, body: text });
-                    errorData = JSON.parse(text);
-                } catch (e) {
-                    errorData = { message: `Server error: ${response.status} ${response.statusText}` };
-                }
-
-                if (typeof showNotification === 'function') {
-                    showNotification(errorData.message || `Update failed: ${response.status}`, 'error');
-                }
-                throw new Error(errorData.message || `Update failed: ${response.status}`);
-            }
-
-            // Parse successful response
-            return response.json();
-        })
-        .then(data => {
-            showNotification(data.message || 'Update initiated', data.status || 'info');
-            if (data.status === 'success') {
-                // Refresh the list
-                if (typeof loadInstalledPlugins === 'function') {
-                    loadInstalledPlugins();
-                } else if (typeof window.pluginManager?.loadInstalledPlugins === 'function') {
-                    window.pluginManager.loadInstalledPlugins();
-                }
-            }
-            return data;
-        })
-        .catch(error => {
-            console.error('[UPDATE] Error updating plugin:', error);
-            if (typeof showNotification === 'function') {
-                showNotification('Error updating plugin: ' + error.message, 'error');
-            }
-            throw error;
-        });
-    };
 }
 
 window.uninstallPlugin = function(pluginId) {
@@ -3273,6 +1980,7 @@ window.uninstallPlugin = function(pluginId) {
             pollOperationStatus(operationId, pluginId, pluginName);
         } else if (data.status === 'success') {
             // Direct uninstall completed immediately
+            window.noteRestartRequired(data);
             handleUninstallSuccess(pluginId);
         } else {
             // Error response
@@ -3285,17 +1993,24 @@ window.uninstallPlugin = function(pluginId) {
     });
 }
 
+// How many times the store's Install polls a queued install, a second apart.
+// The server allows the plugin's dependency install 300 s on its own
+// (install_requirements_file in src/plugin_system/store_install.py), after a
+// download that fetches the plugin a file at a time; the 60 the poller
+// defaults to reported installs that then succeeded as timed out.
+const INSTALL_POLL_MAX_ATTEMPTS = 600;
+
 function pollOperationStatus(operationId, pluginId, pluginName, options = {}) {
     const maxAttempts = options.maxAttempts || 60;
     const attempt = options.attempt || 0;
     const onComplete = options.onComplete || (() => handleUninstallSuccess(pluginId));
     const onFailed = options.onFailed || ((errorMsg) => {
         showNotification(errorMsg || `Operation failed for ${pluginName}`, 'error');
-        setTimeout(() => loadInstalledPlugins(), 1000);
+        setTimeout(() => loadInstalledPlugins().catch(() => {}), 1000);
     });
     const onTimeout = options.onTimeout || (() => {
         showNotification(`Operation timed out for ${pluginName}`, 'error');
-        setTimeout(() => loadInstalledPlugins(), 1000);
+        setTimeout(() => loadInstalledPlugins().catch(() => {}), 1000);
     });
 
     if (attempt >= maxAttempts) {
@@ -3315,7 +2030,11 @@ function pollOperationStatus(operationId, pluginId, pluginName, options = {}) {
                 const status = operation.status;
 
                 if (status === 'completed') {
-                    onComplete();
+                    // The operation's result says whether the display picks
+                    // the change up by itself or needs a restart, and for an
+                    // install which id the plugin was installed as.
+                    window.noteRestartRequired(operation.result);
+                    onComplete(operation.result);
                 } else if (status === 'failed') {
                     onFailed(operation.error || operation.message);
                 } else {
@@ -3331,7 +2050,7 @@ function pollOperationStatus(operationId, pluginId, pluginName, options = {}) {
             console.error('Error polling operation status:', error);
             // On error, refresh plugin list to see actual state
             setTimeout(() => {
-                loadInstalledPlugins();
+                loadInstalledPlugins().catch(() => {});
             }, 1000);
         });
 }
@@ -3340,17 +2059,16 @@ function handleUninstallSuccess(pluginId) {
     // Remove from local array immediately for better UX
     const currentPlugins = window.installedPlugins || installedPlugins || [];
     const updatedPlugins = currentPlugins.filter(p => p.id !== pluginId);
-    // Only update if list actually changed (setter will check, but we know it changed here)
-    window.installedPlugins = updatedPlugins;
-    if (typeof installedPlugins !== 'undefined') {
-        installedPlugins = updatedPlugins;
-    }
+    installedPlugins = updatedPlugins;
     renderInstalledPlugins(updatedPlugins);
     showNotification(`Plugin uninstalled successfully`, 'success');
 
-    // Also refresh from server to ensure consistency
+    // Also refresh from server to ensure consistency. The uninstall went
+    // through a plain fetch, so both list caches still hold the plugin:
+    // refreshInstalledPlugins() bypasses them.
+    pluginLoadCache.invalidate();
     setTimeout(() => {
-        loadInstalledPlugins();
+        refreshInstalledPlugins().catch(() => {});
     }, 1000);
 }
 
@@ -3366,7 +2084,7 @@ function refreshPlugins() {
     refreshInstalledPlugins().then(() => {
         searchPluginStore(true);
         showNotification('Plugins refreshed with latest metadata from GitHub', 'success');
-    });
+    }, () => {});
 }
 
 function restartDisplay() {
@@ -3388,7 +2106,7 @@ function restartDisplay() {
 }
 
 function searchPluginStore(fetchCommitInfo = true) {
-    pluginLog('[STORE] Searching plugin store...', { fetchCommitInfo });
+    debugLog('[STORE] Searching plugin store...', { fetchCommitInfo });
 
     const now = Date.now();
     const isCacheValid = pluginStoreCache && cacheTimestamp && (now - cacheTimestamp < CACHE_DURATION);
@@ -3403,11 +2121,7 @@ function searchPluginStore(fetchCommitInfo = true) {
         }
     }
 
-    // Show loading state
-    try {
-        const countEl = document.getElementById('store-count');
-        if (countEl) countEl.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Loading...';
-    } catch (e) { /* ignore */ }
+    setStoreCount('<i class="fas fa-spinner fa-spin mr-1"></i>Loading...');
     showStoreLoading(true);
 
     let url = '/api/v3/plugins/store/list';
@@ -3431,45 +2145,37 @@ function searchPluginStore(fetchCommitInfo = true) {
 
                 const storeGrid = document.getElementById('plugin-store-grid');
                 if (!storeGrid) {
-                    pluginLog('[STORE] plugin-store-grid not ready, deferring render');
+                    debugLog('[STORE] plugin-store-grid not ready, deferring render');
                     window.__pendingStorePlugins = plugins;
                     return;
                 }
 
                 // Update total count
-                try {
-                    const countEl = document.getElementById('store-count');
-                    if (countEl) countEl.innerHTML = `${plugins.length} available`;
-                } catch (e) { /* ignore */ }
+                setStoreCount(`${plugins.length} available`);
 
                 applyStoreFiltersAndSort();
 
                 // Re-attach GitHub token collapse handler after store render
-                if (window.attachGithubTokenCollapseHandler) {
-                    requestAnimationFrame(() => {
-                        try { window.attachGithubTokenCollapseHandler(); } catch (e) { /* ignore */ }
-                        if (window.checkGitHubAuthStatus) {
-                            try { window.checkGitHubAuthStatus(); } catch (e) { /* ignore */ }
-                        }
-                    });
-                }
+                requestAnimationFrame(() => {
+                    window.attachGithubTokenCollapseHandler();
+                    window.checkGitHubAuthStatus();
+                });
             } else {
-                showError('Failed to search plugin store: ' + data.message);
-                try {
-                    const countEl = document.getElementById('store-count');
-                    if (countEl) countEl.innerHTML = 'Error loading';
-                } catch (e) { /* ignore */ }
+                showNotification('Failed to search plugin store: ' + data.message, 'error');
+                setStoreCount('Error loading');
             }
         })
         .catch(error => {
             console.error('Error searching plugin store:', error);
             showStoreLoading(false);
-            showError('Error searching plugin store: ' + error.message);
-            try {
-                const countEl = document.getElementById('store-count');
-                if (countEl) countEl.innerHTML = 'Error loading';
-            } catch (e) { /* ignore */ }
+            showNotification('Error searching plugin store: ' + error.message, 'error');
+            setStoreCount('Error loading');
         });
+}
+
+function setStoreCount(html) {
+    const countEl = document.getElementById('store-count');
+    if (countEl) countEl.innerHTML = html;
 }
 
 function showStoreLoading(show) {
@@ -3482,261 +2188,188 @@ function showStoreLoading(show) {
 // ── Plugin Store: Client-Side Filter/Sort/Pagination ────────────────────────
 
 function isStorePluginInstalled(pluginIdOrPlugin) {
+    return Boolean(findInstalledStorePlugin(pluginIdOrPlugin));
+}
+
+// The installed-list entry for a store plugin, or undefined. A registry entry
+// can be installed under another id -- `weather` is listed as the
+// `ledmatrix-weather` its manifest declares -- so its own id is tried first,
+// then its plugin_path name, then its aliases.
+function findInstalledStorePlugin(pluginIdOrPlugin) {
     const installed = window.installedPlugins || installedPlugins || [];
     // Accept either a plain ID string or a store plugin object (which may have plugin_path)
     if (typeof pluginIdOrPlugin === 'string') {
-        return installed.some(p => p.id === pluginIdOrPlugin);
+        return installed.find(p => p.id === pluginIdOrPlugin);
     }
     const storeId = pluginIdOrPlugin.id;
     // Derive the actual installed directory name from plugin_path (e.g. "plugins/ledmatrix-weather" → "ledmatrix-weather")
     const pluginPath = pluginIdOrPlugin.plugin_path || '';
     const pathDerivedId = pluginPath ? pluginPath.split('/').pop() : null;
-    return installed.some(p => p.id === storeId || (pathDerivedId && p.id === pathDerivedId));
+    // Newer registries also list the other ids outright (the manifest id).
+    const aliases = Array.isArray(pluginIdOrPlugin.aliases) ? pluginIdOrPlugin.aliases : [];
+    return installed.find(p => p.id === storeId)
+        || (pathDerivedId ? installed.find(p => p.id === pathDerivedId) : undefined)
+        || installed.find(p => aliases.includes(p.id));
+}
+
+// ── Plugin Store: search / filter / sort ────────────────────────────────
+// Driven by the shared ListFilter controller (js/plugins/list_filter.js).
+const STORE_COMPARATORS = {
+    'a-z': (a, b) => storeSortName(a).localeCompare(storeSortName(b)),
+    'z-a': (a, b) => storeSortName(b).localeCompare(storeSortName(a)),
+    'category': (a, b) => {
+        const catCmp = (a.category || '').localeCompare(b.category || '');
+        return catCmp !== 0 ? catCmp : storeSortName(a).localeCompare(storeSortName(b));
+    },
+    'author': (a, b) => {
+        const authCmp = (a.author || '').localeCompare(b.author || '');
+        return authCmp !== 0 ? authCmp : storeSortName(a).localeCompare(storeSortName(b));
+    },
+    'newest': (a, b) => {
+        // Missing dates count as epoch 0, so they land last under a descending
+        // sort — same as before.
+        const dateA = a.last_updated ? new Date(a.last_updated).getTime() : 0;
+        const dateB = b.last_updated ? new Date(b.last_updated).getTime() : 0;
+        return dateB - dateA; // newest first
+    },
+};
+
+function storeSortName(plugin) {
+    return (plugin.name || plugin.id || '').toLowerCase();
+}
+
+let _storeFilter = null;
+
+function getStoreFilter() {
+    if (_storeFilter) return _storeFilter;
+    if (!window.ListFilter || typeof window.ListFilter.create !== 'function') {
+        console.warn('[PLUGINS] ListFilter helper unavailable — store filters disabled');
+        return null;
+    }
+    _storeFilter = window.ListFilter.create({
+        getItems: () => pluginStoreCache || [],
+        render: renderPluginStore,
+        search: {
+            el: 'plugin-search',
+            fields: ['name', 'description', 'author', 'id', 'category', 'tags'],
+            debounceMs: 150,
+        },
+        sort: {
+            el: 'store-sort',
+            default: 'a-z',
+            comparators: STORE_COMPARATORS,
+        },
+        controls: [
+            {
+                type: 'select',
+                el: 'plugin-category',
+                key: 'filterCategory',
+                default: '',
+                test: (plugin, value) => (plugin.category || '').toLowerCase() === value.toLowerCase(),
+            },
+            {
+                // Cycles All → Installed → Not Installed → All.
+                type: 'cycle',
+                el: 'store-filter-installed',
+                key: 'filterInstalled',
+                default: null,
+                values: [null, true, false],
+                test: (plugin, value) => (value === true ? isStorePluginInstalled(plugin) : !isStorePluginInstalled(plugin)),
+                render: (btn, value) => {
+                    if (value === true) {
+                        btn.innerHTML = '<i class="fas fa-check-circle mr-1 text-green-500"></i>Installed';
+                        btn.classList.add('border-green-400', 'bg-green-50');
+                        btn.classList.remove('border-gray-300', 'bg-white', 'border-red-400', 'bg-red-50');
+                    } else if (value === false) {
+                        btn.innerHTML = '<i class="fas fa-times-circle mr-1 text-red-500"></i>Not Installed';
+                        btn.classList.add('border-red-400', 'bg-red-50');
+                        btn.classList.remove('border-gray-300', 'bg-white', 'border-green-400', 'bg-green-50');
+                    } else {
+                        btn.innerHTML = '<i class="fas fa-filter mr-1 text-gray-400"></i>All';
+                        btn.classList.add('border-gray-300', 'bg-white');
+                        btn.classList.remove('border-green-400', 'bg-green-50', 'border-red-400', 'bg-red-50');
+                    }
+                },
+            },
+        ],
+        pagination: {
+            perPageEl: 'store-per-page',
+            defaultPerPage: 12,
+            topEl: 'store-pagination-top',
+            bottomEl: 'store-pagination-bottom',
+            infoEl: 'store-results-info',
+            infoBottomEl: 'store-results-info-bottom',
+            scrollToEl: 'plugin-store-grid',
+            infoFormat: (start, end, total) => `Showing ${start}\u2013${end} of ${total} plugins`,
+            emptyText: 'No plugins match your filters',
+        },
+        persist: {
+            read: () => ({
+                sort: safeLocalStorage.getItem('storeSort') || undefined,
+                perPage: parseInt(safeLocalStorage.getItem('storePerPage')) || undefined,
+            }),
+            write: (state) => {
+                safeLocalStorage.setItem('storeSort', state.sort);
+                safeLocalStorage.setItem('storePerPage', state.perPage);
+            },
+        },
+        clearEl: 'store-clear-filters',
+        activeCountEl: 'store-active-filters',
+    });
+    return _storeFilter;
+}
+
+// The category filter offers the categories the store's plugins have, as the
+// Starlark section does. The template ships only "All Categories": a fixed
+// list offered 7 of the registry's ~20 categories, so most plugins could not
+// be filtered to, and "Financial" missed the plugin filed under "finance".
+// One option per category whatever its case (the filter ignores case), and
+// rebuilt only when the set changes, or for a select freshly swapped in.
+function syncStoreCategoryOptions() {
+    const select = document.getElementById('plugin-category');
+    if (!select) return;
+    const ctl = getStoreFilter();
+    const selected = String((ctl ? ctl.state.filterCategory : select.value) || '');
+    const byKey = new Map();
+    (pluginStoreCache || []).forEach(plugin => {
+        const category = plugin && typeof plugin.category === 'string' ? plugin.category : '';
+        if (category.trim() && !byKey.has(category.toLowerCase())) {
+            byKey.set(category.toLowerCase(), category);
+        }
+    });
+    // The current choice stays selectable even if no plugin has it any more.
+    if (selected && !byKey.has(selected.toLowerCase())) byKey.set(selected.toLowerCase(), selected);
+    const categories = [...byKey.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    const key = categories.join('\n');
+    if (select._storeCategories === key) return;
+    select._storeCategories = key;
+    select.innerHTML = '<option value="">All Categories</option>';
+    categories.forEach(category => {
+        const option = document.createElement('option');
+        option.value = category;
+        option.textContent = category.charAt(0).toUpperCase() + category.slice(1);
+        select.appendChild(option);
+    });
+    select.value = selected;
 }
 
 function applyStoreFiltersAndSort(skipPageReset) {
     if (!pluginStoreCache) return;
-    const st = storeFilterState;
-
-    let list = pluginStoreCache.slice();
-
-    // Text search
-    if (st.searchQuery) {
-        const q = st.searchQuery.toLowerCase();
-        list = list.filter(plugin => {
-            const hay = [
-                plugin.name, plugin.description, plugin.author,
-                plugin.id, plugin.category,
-                ...(plugin.tags || [])
-            ].filter(Boolean).join(' ').toLowerCase();
-            return hay.includes(q);
-        });
+    syncStoreCategoryOptions();
+    const ctl = getStoreFilter();
+    if (ctl) {
+        ctl.apply(skipPageReset);
+        return;
     }
-
-    // Category filter
-    if (st.filterCategory) {
-        const cat = st.filterCategory.toLowerCase();
-        list = list.filter(plugin => (plugin.category || '').toLowerCase() === cat);
-    }
-
-    // Installed filter
-    if (st.filterInstalled === true) {
-        list = list.filter(plugin => isStorePluginInstalled(plugin));
-    } else if (st.filterInstalled === false) {
-        list = list.filter(plugin => !isStorePluginInstalled(plugin));
-    }
-
-    // Sort
-    list.sort((a, b) => {
-        const nameA = (a.name || a.id || '').toLowerCase();
-        const nameB = (b.name || b.id || '').toLowerCase();
-        switch (st.sort) {
-            case 'z-a': return nameB.localeCompare(nameA);
-            case 'category': {
-                const catCmp = (a.category || '').localeCompare(b.category || '');
-                return catCmp !== 0 ? catCmp : nameA.localeCompare(nameB);
-            }
-            case 'author': {
-                const authCmp = (a.author || '').localeCompare(b.author || '');
-                return authCmp !== 0 ? authCmp : nameA.localeCompare(nameB);
-            }
-            case 'newest': {
-                const dateA = a.last_updated ? new Date(a.last_updated).getTime() : 0;
-                const dateB = b.last_updated ? new Date(b.last_updated).getTime() : 0;
-                return dateB - dateA; // newest first
-            }
-            default: return nameA.localeCompare(nameB);
-        }
-    });
-
-    storeFilteredList = list;
-    if (!skipPageReset) st.page = 1;
-
-    renderStorePage();
-    updateStoreFilterUI();
-}
-
-function renderStorePage() {
-    const st = storeFilterState;
-    const total = storeFilteredList.length;
-    const totalPages = Math.max(1, Math.ceil(total / st.perPage));
-    if (st.page > totalPages) st.page = totalPages;
-
-    const start = (st.page - 1) * st.perPage;
-    const end = Math.min(start + st.perPage, total);
-    const pagePlugins = storeFilteredList.slice(start, end);
-
-    // Results info
-    const info = total > 0
-        ? `Showing ${start + 1}\u2013${end} of ${total} plugins`
-        : 'No plugins match your filters';
-    const infoEl = document.getElementById('store-results-info');
-    const infoElBot = document.getElementById('store-results-info-bottom');
-    if (infoEl) infoEl.textContent = info;
-    if (infoElBot) infoElBot.textContent = info;
-
-    // Pagination
-    renderStorePagination('store-pagination-top', totalPages, st.page);
-    renderStorePagination('store-pagination-bottom', totalPages, st.page);
-
-    // Grid
-    renderPluginStore(pagePlugins);
-}
-
-function renderStorePagination(containerId, totalPages, currentPage) {
-    const container = document.getElementById(containerId);
-    if (!container) return;
-
-    if (totalPages <= 1) { container.innerHTML = ''; return; }
-
-    const btnClass = 'px-3 py-1 text-sm rounded-md border transition-colors';
-    const activeClass = 'bg-blue-600 text-white border-blue-600';
-    const normalClass = 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100 cursor-pointer';
-    const disabledClass = 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed';
-
-    let html = '';
-    html += `<button class="${btnClass} ${currentPage <= 1 ? disabledClass : normalClass}" data-store-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>&laquo;</button>`;
-
-    const pages = [];
-    pages.push(1);
-    if (currentPage > 3) pages.push('...');
-    for (let i = Math.max(2, currentPage - 1); i <= Math.min(totalPages - 1, currentPage + 1); i++) {
-        pages.push(i);
-    }
-    if (currentPage < totalPages - 2) pages.push('...');
-    if (totalPages > 1) pages.push(totalPages);
-
-    pages.forEach(p => {
-        if (p === '...') {
-            html += `<span class="px-2 py-1 text-sm text-gray-400">&hellip;</span>`;
-        } else {
-            html += `<button class="${btnClass} ${p === currentPage ? activeClass : normalClass}" data-store-page="${p}">${p}</button>`;
-        }
-    });
-
-    html += `<button class="${btnClass} ${currentPage >= totalPages ? disabledClass : normalClass}" data-store-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>&raquo;</button>`;
-
-    container.innerHTML = html;
-
-    container.querySelectorAll('[data-store-page]').forEach(btn => {
-        btn.addEventListener('click', function() {
-            const p = parseInt(this.getAttribute('data-store-page'));
-            if (p >= 1 && p <= totalPages && p !== currentPage) {
-                storeFilterState.page = p;
-                renderStorePage();
-                const grid = document.getElementById('plugin-store-grid');
-                if (grid) grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-        });
-    });
-}
-
-function updateStoreFilterUI() {
-    const st = storeFilterState;
-    const count = st.activeCount();
-
-    const badge = document.getElementById('store-active-filters');
-    const clearBtn = document.getElementById('store-clear-filters');
-    if (badge) {
-        badge.classList.toggle('hidden', count === 0);
-        badge.textContent = count + ' filter' + (count !== 1 ? 's' : '') + ' active';
-    }
-    if (clearBtn) clearBtn.classList.toggle('hidden', count === 0);
-
-    const instBtn = document.getElementById('store-filter-installed');
-    if (instBtn) {
-        if (st.filterInstalled === true) {
-            instBtn.innerHTML = '<i class="fas fa-check-circle mr-1 text-green-500"></i>Installed';
-            instBtn.classList.add('border-green-400', 'bg-green-50');
-            instBtn.classList.remove('border-gray-300', 'bg-white', 'border-red-400', 'bg-red-50');
-        } else if (st.filterInstalled === false) {
-            instBtn.innerHTML = '<i class="fas fa-times-circle mr-1 text-red-500"></i>Not Installed';
-            instBtn.classList.add('border-red-400', 'bg-red-50');
-            instBtn.classList.remove('border-gray-300', 'bg-white', 'border-green-400', 'bg-green-50');
-        } else {
-            instBtn.innerHTML = '<i class="fas fa-filter mr-1 text-gray-400"></i>All';
-            instBtn.classList.add('border-gray-300', 'bg-white');
-            instBtn.classList.remove('border-green-400', 'bg-green-50', 'border-red-400', 'bg-red-50');
-        }
-    }
+    // Fallback: no helper, render the cache unfiltered rather than nothing.
+    renderPluginStore(pluginStoreCache);
 }
 
 function setupStoreFilterListeners() {
-    // Search with debounce
-    const searchEl = document.getElementById('plugin-search');
-    if (searchEl && !searchEl._storeFilterInit) {
-        searchEl._storeFilterInit = true;
-        let debounce = null;
-        searchEl.addEventListener('input', function() {
-            clearTimeout(debounce);
-            debounce = setTimeout(() => {
-                storeFilterState.searchQuery = this.value.trim();
-                applyStoreFiltersAndSort();
-            }, 300);
-        });
-    }
-
-    // Category dropdown
-    const catEl = document.getElementById('plugin-category');
-    if (catEl && !catEl._storeFilterInit) {
-        catEl._storeFilterInit = true;
-        catEl.addEventListener('change', function() {
-            storeFilterState.filterCategory = this.value;
-            applyStoreFiltersAndSort();
-        });
-    }
-
-    // Sort dropdown
-    const sortEl = document.getElementById('store-sort');
-    if (sortEl && !sortEl._storeFilterInit) {
-        sortEl._storeFilterInit = true;
-        sortEl.addEventListener('change', function() {
-            storeFilterState.sort = this.value;
-            storeFilterState.persist();
-            applyStoreFiltersAndSort();
-        });
-    }
-
-    // Installed toggle (cycle: all → installed → not-installed → all)
-    const instBtn = document.getElementById('store-filter-installed');
-    if (instBtn && !instBtn._storeFilterInit) {
-        instBtn._storeFilterInit = true;
-        instBtn.addEventListener('click', function() {
-            const st = storeFilterState;
-            if (st.filterInstalled === null) st.filterInstalled = true;
-            else if (st.filterInstalled === true) st.filterInstalled = false;
-            else st.filterInstalled = null;
-            applyStoreFiltersAndSort();
-        });
-    }
-
-    // Clear filters
-    const clearBtn = document.getElementById('store-clear-filters');
-    if (clearBtn && !clearBtn._storeFilterInit) {
-        clearBtn._storeFilterInit = true;
-        clearBtn.addEventListener('click', function() {
-            storeFilterState.reset();
-            const searchEl = document.getElementById('plugin-search');
-            if (searchEl) searchEl.value = '';
-            const catEl = document.getElementById('plugin-category');
-            if (catEl) catEl.value = '';
-            const sortEl = document.getElementById('store-sort');
-            if (sortEl) sortEl.value = 'a-z';
-            storeFilterState.persist();
-            applyStoreFiltersAndSort();
-        });
-    }
-
-    // Per-page selector
-    const ppEl = document.getElementById('store-per-page');
-    if (ppEl && !ppEl._storeFilterInit) {
-        ppEl._storeFilterInit = true;
-        ppEl.addEventListener('change', function() {
-            storeFilterState.perPage = parseInt(this.value) || 12;
-            storeFilterState.persist();
-            applyStoreFiltersAndSort();
-        });
-    }
+    const ctl = getStoreFilter();
+    if (!ctl) return;
+    ctl.bind();
+    ctl.syncControls();
 }
 
 // Expose searchPluginStore on window.pluginManager for Alpine.js integration
@@ -3746,7 +2379,7 @@ window.pluginManager.searchPluginStore = searchPluginStore;
 function renderPluginStore(plugins) {
     const container = document.getElementById('plugin-store-grid');
     if (!container) {
-        pluginLog('[RENDER] plugin-store-grid not yet available, deferring render');
+        debugLog('[RENDER] plugin-store-grid not yet available, deferring render');
         window.__pendingStorePlugins = plugins;
         return;
     }
@@ -3764,37 +2397,46 @@ function renderPluginStore(plugins) {
         return;
     }
 
-    // Helper function to escape for JavaScript strings
-    const escapeJs = (text) => {
-        return JSON.stringify(text || '');
-    };
 
-    container.innerHTML = plugins.map(plugin => {
+    setGridHtmlIfChanged(container, plugins.map(plugin => {
         const installed = isStorePluginInstalled(plugin);
+        // Registry data: only open real web links, never javascript: URLs.
+        const repoLink = plugin.repo && /^https?:\/\//i.test(plugin.repo) ? plugin.repo : '';
+        // The commit that introduced this version (newer registries only).
+        // Checked as a hex SHA before it goes anywhere near a URL.
+        const commit = typeof plugin.commit === 'string' && /^[0-9a-f]{7,40}$/i.test(plugin.commit) ? plugin.commit : '';
+        const commitUrl = commit && repoLink
+            ? repoLink.replace(/\/+$/, '').replace(/\.git$/, '') + '/tree/' + commit
+              + (plugin.plugin_path ? '/' + plugin.plugin_path.split('/').map(encodeURIComponent).join('/') : '')
+            : '';
+        const commitHtml = !commit ? '' : (commitUrl
+            ? `<a href="${window.LEDEscape.attr(commitUrl)}" target="_blank" rel="noopener noreferrer" class="text-xs font-mono text-gray-500 hover:underline" title="Source of this version: commit ${window.LEDEscape.attr(commit)}">${window.LEDEscape.html(commit.slice(0, 7))}</a>`
+            : `<span class="text-xs font-mono text-gray-500" title="Commit ${window.LEDEscape.attr(commit)}">${window.LEDEscape.html(commit.slice(0, 7))}</span>`);
         return `
         <div class="plugin-card">
             <div class="flex items-start justify-between mb-4">
                 <div class="flex-1 min-w-0">
                     <div class="flex items-center flex-wrap gap-1.5 mb-2">
-                        <h4 class="font-semibold text-gray-900 text-base">${escapeHtml(plugin.name || plugin.id)}</h4>
+                        <h4 class="font-semibold text-gray-900 text-base">${window.LEDEscape.html(plugin.name || plugin.id)}</h4>
                         ${plugin.verified ? '<span class="badge badge-success"><i class="fas fa-check-circle mr-1"></i>Verified</span>' : ''}
                         ${installed ? '<span class="badge badge-success"><i class="fas fa-check mr-1"></i>Installed</span>' : ''}
                         ${isNewPlugin(plugin.last_updated) ? '<span class="badge badge-info"><i class="fas fa-sparkles mr-1"></i>New</span>' : ''}
-                        ${plugin._source === 'custom_repository' ? `<span class="badge badge-accent" title="From: ${escapeHtml(plugin._repository_name || plugin._repository_url || 'Custom Repository')}"><i class="fas fa-bookmark mr-1"></i>Custom</span>` : ''}
+                        ${plugin._source === 'custom_repository' ? `<span class="badge badge-accent" title="From: ${window.LEDEscape.html(plugin._repository_name || plugin._repository_url || 'Custom Repository')}"><i class="fas fa-bookmark mr-1"></i>Custom</span>` : ''}
+                        ${plugin.incompatible_reason ? `<span class="badge badge-warning" title="${window.LEDEscape.attr(plugin.incompatible_reason)}"><i class="fas fa-exclamation-triangle mr-1"></i>Needs LEDMatrix ${window.LEDEscape.html(plugin.ledmatrix_min_version || 'update')}+</span>` : ''}
                     </div>
                     <div class="text-sm text-gray-600 space-y-1.5 mb-3">
-                        <p class="flex items-center"><i class="fas fa-user mr-2 text-gray-400 w-4"></i>${escapeHtml(plugin.author || 'Unknown')}</p>
-                        ${plugin.version ? `<p class="flex items-center"><i class="fas fa-tag mr-2 text-gray-400 w-4"></i>v${escapeHtml(plugin.version)}</p>` : ''}
-                        <p class="flex items-center"><i class="fas fa-folder mr-2 text-gray-400 w-4"></i>${escapeHtml(plugin.category || 'General')}</p>
+                        <p class="flex items-center"><i class="fas fa-user mr-2 text-gray-400 w-4"></i>${window.LEDEscape.html(plugin.author || 'Unknown')}</p>
+                        ${plugin.version ? `<p class="flex items-center flex-wrap gap-1.5"><i class="fas fa-tag mr-2 text-gray-400 w-4"></i>v${window.LEDEscape.html(plugin.version)}${commitHtml}</p>` : ''}
+                        <p class="flex items-center"><i class="fas fa-folder mr-2 text-gray-400 w-4"></i>${window.LEDEscape.html(plugin.category || 'General')}</p>
                     </div>
-                    <p class="text-sm text-gray-700 leading-relaxed">${escapeHtml(plugin.description || 'No description available')}</p>
+                    <p class="text-sm text-gray-700 leading-relaxed">${window.LEDEscape.html(plugin.description || 'No description available')}</p>
                 </div>
             </div>
 
             <!-- Plugin Tags -->
             ${plugin.tags && plugin.tags.length > 0 ? `
                 <div class="flex flex-wrap gap-1.5 mb-4">
-                    ${plugin.tags.map(tag => `<span class="badge badge-info">${escapeHtml(tag)}</span>`).join('')}
+                    ${plugin.tags.map(tag => `<span class="badge badge-info">${window.LEDEscape.html(tag)}</span>`).join('')}
                 </div>
             ` : ''}
 
@@ -3809,16 +2451,16 @@ function renderPluginStore(plugins) {
                            class="flex-1 px-2 py-1 text-xs border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500">
                 </div>
                 <div class="flex gap-2">
-                    <button onclick='if(window.installPlugin){const branchInput = document.getElementById("branch-input-${plugin.id.replace(/[^a-zA-Z0-9]/g, '-')}"); window.installPlugin(${escapeJs(plugin.id)}, branchInput?.value?.trim() || null)}else{console.error("installPlugin not available")}' class="btn ${installed ? 'bg-gray-500 hover:bg-gray-600' : 'bg-green-600 hover:bg-green-700'} text-white px-4 py-2 rounded-md text-sm flex-1 font-semibold">
+                    <button onclick='if(window.installPlugin){const branchInput = document.getElementById("branch-input-${plugin.id.replace(/[^a-zA-Z0-9]/g, '-')}"); window.installPlugin(${jsStringAttr(plugin.id)}, branchInput?.value?.trim() || null)}else{console.error("installPlugin not available")}' class="btn ${installed ? 'bg-gray-500 hover:bg-gray-600' : 'bg-green-600 hover:bg-green-700'} text-white px-4 py-2 rounded-md text-sm flex-1 font-semibold">
                         <i class="fas ${installed ? 'fa-redo' : 'fa-download'} mr-2"></i>${installed ? 'Reinstall' : 'Install'}
                     </button>
-                    <button onclick='${plugin.repo ? `window.open(${escapeJs(plugin.plugin_path ? plugin.repo + "/tree/" + encodeURIComponent(plugin.default_branch || plugin.branch || "main") + "/" + plugin.plugin_path.split("/").map(encodeURIComponent).join("/") : plugin.repo)}, "_blank")` : `void(0)`}' ${plugin.repo ? '' : 'disabled'} class="btn bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-md text-sm flex-1 font-semibold${plugin.repo ? '' : ' opacity-50 cursor-not-allowed'}">
+                    <button onclick='${repoLink ? `window.open(${jsStringAttr(plugin.plugin_path ? repoLink + "/tree/" + encodeURIComponent(plugin.default_branch || plugin.branch || "main") + "/" + plugin.plugin_path.split("/").map(encodeURIComponent).join("/") : repoLink)}, "_blank")` : `void(0)`}' ${repoLink ? '' : 'disabled'} class="btn bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-md text-sm flex-1 font-semibold${repoLink ? '' : ' opacity-50 cursor-not-allowed'}">
                         <i class="fas fa-external-link-alt mr-2"></i>View
                     </button>
                 </div>
             </div>
         </div>`;
-    }).join('');
+    }).join(''));
 }
 
 // Expose functions to window for onclick handlers
@@ -3830,11 +2472,45 @@ window.installPlugin = function(pluginId, branch = null) {
         requestBody.branch = branch;
     }
 
-    function enableAfterInstall() {
+    const storeEntry = (pluginStoreCache || []).find(p => p && p.id === pluginId) || { id: pluginId };
+    // Decided before the install changes the list, by the same match that
+    // labelled the button Install or Reinstall. A reinstall keeps the plugin
+    // as the user had it: enabling it here switched a deliberately disabled
+    // plugin back on.
+    const isReinstall = isStorePluginInstalled(storeEntry);
+
+    // The id the plugin was installed as, which can differ from the store's:
+    // `weather` installs as the `ledmatrix-weather` its manifest declares,
+    // and that is the id /plugins/toggle knows. The install answer names it
+    // (plugin_id); from one that doesn't, the installed entry the store
+    // entry matches, as for the Installed badge.
+    function installedPluginId(result) {
+        if (result && typeof result.plugin_id === 'string' && result.plugin_id) {
+            return result.plugin_id;
+        }
+        const match = findInstalledStorePlugin(storeEntry);
+        return match ? match.id : pluginId;
+    }
+
+    function afterInstall(result) {
+        // Reload first, so the new card exists (and, without plugin_id in the
+        // answer, so the installed id can be found), then redraw the store's
+        // badges from that list.
+        loadInstalledPlugins(true).catch(() => {}).then(() => {
+            applyStoreFiltersAndSort(true);
+            if (isReinstall) {
+                showNotification(`${pluginId} reinstalled`, 'success');
+                return;
+            }
+            enableAfterInstall(installedPluginId(result));
+        });
+    }
+
+    function enableAfterInstall(installedId) {
         // Enable immediately so install -> enable is one step; only nudge
         // for a restart once enablement actually succeeded (persistent
         // toast; duration 0 = stays until dismissed).
-        Promise.resolve(window.togglePlugin(pluginId, true)).then(toggleResult => {
+        Promise.resolve(window.togglePlugin(installedId, true)).then(toggleResult => {
             if (toggleResult && toggleResult.status === 'success') {
                 showNotification(
                     `${pluginId} installed and enabled — restart the display to show it`,
@@ -3852,9 +2528,6 @@ window.installPlugin = function(pluginId, branch = null) {
                 );
             }
         });
-        // Refresh installed plugins list, then re-render store to update badges
-        loadInstalledPlugins();
-        setTimeout(() => applyStoreFiltersAndSort(true), 500);
     }
 
     fetch('/api/v3/plugins/install', {
@@ -3875,13 +2548,25 @@ window.installPlugin = function(pluginId, branch = null) {
             // live: "installation queued" followed immediately by a failed
             // enable). Wait for the operation to actually finish first.
             pollOperationStatus(data.data.operation_id, pluginId, pluginId, {
-                onComplete: enableAfterInstall,
+                onComplete: afterInstall,
                 onFailed: (errorMsg) => showNotification(errorMsg || `Failed to install ${pluginId}`, 'error'),
-                onTimeout: () => showNotification(`Install operation timed out for ${pluginId}`, 'error')
+                maxAttempts: INSTALL_POLL_MAX_ATTEMPTS,
+                // Out of patience is not a failure: the server may still be
+                // installing. Show the list as it is now and say so; nothing
+                // is enabled without the operation's answer.
+                onTimeout: () => {
+                    showNotification(
+                        `${pluginId} is still installing — it will appear in the installed list when it finishes`,
+                        'warning'
+                    );
+                    loadInstalledPlugins(true).catch(() => {})
+                        .then(() => applyStoreFiltersAndSort(true));
+                }
             });
         } else {
             // No operation queue configured - install already completed synchronously.
-            enableAfterInstall();
+            window.noteRestartRequired(data);
+            afterInstall(data);
         }
     })
     .catch(error => {
@@ -3910,37 +2595,33 @@ window.installFromCustomRegistry = function(pluginId, registryUrl, pluginPath, b
     .then(response => response.json())
     .then(data => {
         if (data.status === 'success') {
-            showSuccess(`Plugin ${data.plugin_id} installed successfully`);
+            showNotification(`Plugin ${data.plugin_id} installed successfully`, 'success');
+            window.noteRestartRequired(data);
             // Refresh installed plugins and re-render custom registry
-            loadInstalledPlugins();
+            loadInstalledPlugins().catch(() => {});
             // Re-render custom registry to update install buttons
             const registryUrlInput = document.getElementById('github-registry-url');
             if (registryUrlInput && registryUrlInput.value.trim()) {
                 document.getElementById('load-registry-from-url').click();
             }
         } else {
-            showError(data.message || 'Installation failed');
+            showNotification(data.message || 'Installation failed', 'error');
         }
     })
     .catch(error => {
         let errorMsg = 'Error installing plugin: ' + error.message;
-        if (error.message && error.message.includes('Failed to Fetch')) {
+        if (isNetworkFailure(error)) {
             errorMsg += ' - Please try refreshing your browser.';
         }
-        showError(errorMsg);
+        showNotification(errorMsg, 'error');
     });
 }
 
 function setupCollapsibleSections() {
     debugLog('[setupCollapsibleSections] Setting up collapsible sections...');
 
-    // Installed Plugins and Plugin Store sections no longer have collapse buttons
-    // They are always visible
-
-    // Functions are now defined outside IIFE, just attach the handler
-    if (window.attachGithubTokenCollapseHandler) {
-        window.attachGithubTokenCollapseHandler();
-    }
+    // The GitHub token panel is the only collapsible section left.
+    window.attachGithubTokenCollapseHandler();
 
     debugLog('[setupCollapsibleSections] Collapsible sections setup complete');
 }
@@ -3973,10 +2654,6 @@ function renderSavedRepositories(repositories) {
         return;
     }
 
-    // Helper function to escape for JavaScript strings
-    const escapeJs = (text) => {
-        return JSON.stringify(text || '');
-    };
 
     container.innerHTML = repositories.map(repo => {
         const repoUrl = repo.url || '';
@@ -3988,12 +2665,12 @@ function renderSavedRepositories(repositories) {
                 <div class="flex-1 min-w-0">
                     <div class="flex items-center gap-2">
                         <i class="fas ${repoType === 'registry' ? 'fa-folder-open' : 'fa-code-branch'} text-gray-400 text-xs"></i>
-                        <span class="text-sm font-medium text-gray-900 truncate" title="${escapeAttribute(repoUrl)}">${escapeHtml(repoName)}</span>
+                        <span class="text-sm font-medium text-gray-900 truncate" title="${window.LEDEscape.attr(repoUrl)}">${window.LEDEscape.html(repoName)}</span>
                     </div>
-                    <p class="text-xs text-gray-500 truncate" title="${escapeAttribute(repoUrl)}">${escapeHtml(repoUrl)}</p>
+                    <p class="text-xs text-gray-500 truncate" title="${window.LEDEscape.attr(repoUrl)}">${window.LEDEscape.html(repoUrl)}</p>
                 </div>
-                <button onclick='if(window.removeSavedRepository){window.removeSavedRepository(${escapeJs(repoUrl)})}else{console.error("removeSavedRepository not available")}' class="ml-2 text-red-600 hover:text-red-800 text-xs px-2 py-1" title="Remove repository">
-                    <i class="fas fa-trash"></i>
+                <button onclick='if(window.removeSavedRepository){window.removeSavedRepository(${jsStringAttr(repoUrl)})}else{console.error("removeSavedRepository not available")}' class="ml-2 text-red-600 hover:text-red-800 text-xs px-2 py-1" title="Remove repository" aria-label="Remove saved repository ${window.LEDEscape.attr(repoName)}">
+                    <i class="fas fa-trash" aria-hidden="true"></i>
                 </button>
             </div>
         `;
@@ -4015,16 +2692,16 @@ window.removeSavedRepository = function(repoUrl) {
     .then(response => response.json())
     .then(data => {
         if (data.status === 'success') {
-            showSuccess('Repository removed successfully');
+            showNotification('Repository removed successfully', 'success');
             renderSavedRepositories(data.data.repositories || []);
             // Refresh plugin store to remove plugins from deleted repo
             searchPluginStore();
         } else {
-            showError(data.message || 'Failed to remove repository');
+            showNotification(data.message || 'Failed to remove repository', 'error');
         }
     })
     .catch(error => {
-        showError('Error removing repository: ' + error.message);
+        showNotification('Error removing repository: ' + error.message, 'error');
     });
 }
 
@@ -4109,24 +2786,25 @@ function attachInstallButtonHandler() {
                     debugLog('[attachInstallButtonHandler] Response data:', data);
                     if (data.status === 'success') {
                         if (pluginStatusDiv) {
-                            pluginStatusDiv.innerHTML = `<span class="text-green-600"><i class="fas fa-check-circle mr-1"></i>Successfully installed: ${data.plugin_id}</span>`;
+                            pluginStatusDiv.innerHTML = `<span class="text-green-600"><i class="fas fa-check-circle mr-1"></i>Successfully installed: ${window.LEDEscape.html(data.plugin_id)}</span>`;
                         }
                         pluginUrlInput.value = '';
+                        window.noteRestartRequired(data);
 
                         // Refresh installed plugins list
                         setTimeout(() => {
-                            loadInstalledPlugins();
+                            loadInstalledPlugins().catch(() => {});
                         }, 1000);
                     } else {
                         if (pluginStatusDiv) {
-                            pluginStatusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>${data.message || 'Installation failed'}</span>`;
+                            pluginStatusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>${window.LEDEscape.html(data.message || 'Installation failed')}</span>`;
                         }
                     }
                 })
                 .catch(error => {
                     console.error('[attachInstallButtonHandler] Error:', error);
                     if (pluginStatusDiv) {
-                        pluginStatusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>Error: ${error.message}</span>`;
+                        pluginStatusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>Error: ${window.LEDEscape.html(error.message)}</span>`;
                     }
                 })
                 .finally(() => {
@@ -4275,7 +2953,7 @@ function setupGitHubInstallHandlers() {
                 }
             })
             .catch(error => {
-                registryStatusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>Error: ${error.message}</span>`;
+                registryStatusDiv.innerHTML = `<span class="text-red-600"><i class="fas fa-times-circle mr-1"></i>Error: ${window.LEDEscape.html(error.message)}</span>`;
                 customRegistryPlugins.classList.add('hidden');
             })
             .finally(() => {
@@ -4298,12 +2976,12 @@ function setupGitHubInstallHandlers() {
         saveRegistryBtn.addEventListener('click', function() {
             const repoUrl = registryUrlInput.value.trim();
             if (!repoUrl) {
-                showError('Please enter a repository URL first');
+                showNotification('Please enter a repository URL first', 'error');
                 return;
             }
 
             if (!isGithubUrl(repoUrl)) {
-                showError('Please enter a valid GitHub URL');
+                showNotification('Please enter a valid GitHub URL', 'error');
                 return;
             }
 
@@ -4320,16 +2998,16 @@ function setupGitHubInstallHandlers() {
             .then(response => response.json())
             .then(data => {
                 if (data.status === 'success') {
-                    showSuccess('Repository saved successfully! Its plugins will appear in the Plugin Store.');
+                    showNotification('Repository saved successfully! Its plugins will appear in the Plugin Store.', 'success');
                     renderSavedRepositories(data.data.repositories || []);
                     // Refresh plugin store to include new repo
                     searchPluginStore();
                 } else {
-                    showError(data.message || 'Failed to save repository');
+                    showNotification(data.message || 'Failed to save repository', 'error');
                 }
             })
             .catch(error => {
-                showError('Error saving repository: ' + error.message);
+                showNotification('Error saving repository: ' + error.message, 'error');
             })
             .finally(() => {
                 saveRegistryBtn.disabled = false;
@@ -4344,7 +3022,7 @@ function setupGitHubInstallHandlers() {
         refreshSavedReposBtn.addEventListener('click', function() {
             loadSavedRepositories();
             searchPluginStore(); // Also refresh plugin store
-            showSuccess('Repositories refreshed');
+            showNotification('Repositories refreshed', 'success');
         });
     }
 }
@@ -4358,24 +3036,12 @@ function renderCustomRegistryPlugins(plugins, registryUrl) {
         return;
     }
 
-    // Escape HTML helper
-    const escapeHtml = (text) => {
-        if (!text) return '';
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
-    };
-
-    // Helper function to escape for JavaScript strings
-    const escapeJs = (text) => {
-        return JSON.stringify(text || '');
-    };
 
     container.innerHTML = plugins.map(plugin => {
         const isInstalled = isStorePluginInstalled(plugin);
-        const pluginIdJs = escapeJs(plugin.id);
-        const escapedUrlJs = escapeJs(registryUrl);
-        const pluginPathJs = escapeJs(plugin.plugin_path || '');
+        const pluginIdJs = jsStringAttr(plugin.id);
+        const escapedUrlJs = jsStringAttr(registryUrl);
+        const pluginPathJs = jsStringAttr(plugin.plugin_path || '');
         const branchInputId = `branch-input-custom-${plugin.id.replace(/[^a-zA-Z0-9]/g, '-')}`;
 
         const installBtn = isInstalled
@@ -4386,8 +3052,8 @@ function renderCustomRegistryPlugins(plugins, registryUrl) {
             <div class="bg-white border border-gray-200 rounded-lg p-3">
                 <div class="flex items-start justify-between mb-2">
                     <div class="flex-1">
-                        <h5 class="font-semibold text-sm text-gray-900">${escapeHtml(plugin.name || plugin.id)}</h5>
-                        <p class="text-xs text-gray-600 mt-1 line-clamp-2">${escapeHtml(plugin.description || 'No description')}</p>
+                        <h5 class="font-semibold text-sm text-gray-900">${window.LEDEscape.html(plugin.name || plugin.id)}</h5>
+                        <p class="text-xs text-gray-600 mt-1 line-clamp-2">${window.LEDEscape.html(plugin.description || 'No description')}</p>
                     </div>
                 </div>
                 <div class="space-y-2 mt-2 pt-2 border-t border-gray-100">
@@ -4409,42 +3075,28 @@ function renderCustomRegistryPlugins(plugins, registryUrl) {
     }).join('');
 }
 
-function showSuccess(message) {
-    // Try to use notification system if available, otherwise use alert
-    if (typeof showNotification === 'function') {
-        showNotification(message, 'success');
-    } else {
-        debugLog('Success: ' + message);
-        // Show a temporary success message
-        const statusDiv = document.getElementById('github-plugin-status') || document.getElementById('registry-status');
-        if (statusDiv) {
-            statusDiv.innerHTML = `<span class="text-green-600"><i class="fas fa-check-circle mr-1"></i>${message}</span>`;
-            setTimeout(() => {
-                if (statusDiv) statusDiv.innerHTML = '';
-            }, 5000);
-        }
-    }
-}
-
-function showError(message) {
+// Replaces the whole Plugin Manager panel. Only for a first load of the
+// installed list that failed, when there is nothing else worth keeping on
+// screen; every other failure is a notification.
+function showInstalledLoadError(message) {
     const content = document.getElementById('plugins-content');
     if (!content) {
-        console.error('plugins-content element not found');
-        if (typeof showNotification === 'function') {
-            showNotification(message, 'error');
-        } else {
-            console.error('Error: ' + message);
-        }
+        showNotification(message, 'error');
         return;
     }
     content.innerHTML = `
         <div class="text-center py-8">
             <i class="fas fa-exclamation-triangle text-4xl text-red-400 mb-2"></i>
-            <p class="text-red-600">${escapeHtml(message)}</p>
+            <p class="text-red-600">${window.LEDEscape.html(message)}</p>
         </div>
     `;
 }
 
+// fetch() rejects with a TypeError when no HTTP answer arrives at all
+// (connection refused, offline); PluginAPI wraps that as NETWORK_ERROR.
+function isNetworkFailure(error) {
+    return error instanceof TypeError || (error && error.error_code === 'NETWORK_ERROR');
+}
 
 // Validate that a URL's actual host is github.com (not just a substring
 // match, which 'evil.com/github.com' or 'github.com.evil.com' would pass).
@@ -4459,55 +3111,9 @@ function isGithubUrl(url) {
     }
 }
 
-// Utility function to escape HTML
-function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-}
-
-// Utility function to escape text for use in HTML attributes
-// Escapes quotes, ampersands, and other special characters that could break attributes
-function escapeAttribute(text) {
-    if (text == null) {
-        return '';
-    }
-    const str = String(text);
-    return str
-        .replace(/&/g, '&amp;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-}
-
-// Format date for display
-function formatDate(dateString) {
-    if (!dateString) return 'Unknown';
-
-    try {
-        const date = new Date(dateString);
-        const now = new Date();
-        const diffTime = Math.abs(now - date);
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-        if (diffDays < 1) {
-            return 'Today';
-        } else if (diffDays < 2) {
-            return 'Yesterday';
-        } else if (diffDays < 7) {
-            return `${diffDays} days ago`;
-        } else if (diffDays < 30) {
-            const weeks = Math.floor(diffDays / 7);
-            return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`;
-        } else {
-            // Return formatted date for older items
-            return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-        }
-    } catch (e) {
-        return dateString;
-    }
-}
+// Short local name for window.LEDEscape.jsStringAttr (app-early.js). A function
+// declaration, so it is usable anywhere in this IIFE.
+function jsStringAttr(value) { return window.LEDEscape.jsStringAttr(value); }
 
 function isNewPlugin(lastUpdated) {
     if (!lastUpdated) return false;
@@ -4524,20 +3130,8 @@ function isNewPlugin(lastUpdated) {
     }
 }
 
-// Debounce utility
-function debounce(func, wait) {
-    let timeout;
-    return function executedFunction(...args) {
-        const later = () => {
-            clearTimeout(timeout);
-            func(...args);
-        };
-        clearTimeout(timeout);
-        timeout = setTimeout(later, wait);
-    };
-}
-
-// Toggle password visibility for secret fields
+// Opens the GitHub token panel (the warning banner's "Configure Token" link),
+// expanded, and reports whether a token is saved.
 window.openGithubTokenSettings = function() {
     const settings = document.getElementById('github-token-settings');
     const warning = document.getElementById('github-auth-warning');
@@ -4584,14 +3178,17 @@ window.toggleGithubTokenVisibility = function() {
     const icon = document.getElementById('github-token-icon');
 
     if (input && icon) {
+        const btn = icon.closest('button');
         if (input.type === 'password') {
             input.type = 'text';
             icon.classList.remove('fa-eye');
             icon.classList.add('fa-eye-slash');
+            if (btn) btn.setAttribute('aria-label', 'Hide token');
         } else {
             input.type = 'password';
             icon.classList.remove('fa-eye-slash');
             icon.classList.add('fa-eye');
+            if (btn) btn.setAttribute('aria-label', 'Show token');
         }
     }
 }
@@ -4778,774 +3375,15 @@ window.dismissGithubWarning = function() {
 }
 
 
-// ==================== File Upload Functions ====================
-// Note: handleFileDrop, handleFileSelect, and handleFiles are defined in
-// file-upload.js widget which loads first. We only define supplementary
-// functions here that file-upload.js doesn't provide.
-
-window.handleCredentialsUpload = async function(event, fieldId, uploadEndpoint, targetFilename) {
-    const file = event.target.files[0];
-    if (!file) {
-        return;
-    }
-
-    // Validate file extension
-    const fileExt = '.' + file.name.split('.').pop().toLowerCase();
-    if (!fileExt || fileExt === '.') {
-        showNotification('Please select a valid file', 'error');
-        return;
-    }
-
-    // Validate file size (1MB max)
-    if (file.size > 1024 * 1024) {
-        showNotification('File exceeds 1MB limit', 'error');
-        return;
-    }
-
-    // Show upload status
-    const statusEl = document.getElementById(fieldId + '_status');
-    if (statusEl) {
-        statusEl.textContent = '';
-        const spinner = document.createElement('i');
-        spinner.className = 'fas fa-spinner fa-spin mr-2';
-        statusEl.appendChild(spinner);
-        statusEl.appendChild(document.createTextNode('Uploading...'));
-    }
-
-    // Create form data
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-        const response = await fetch(uploadEndpoint, {
-            method: 'POST',
-            body: formData
-        });
-
-        if (!response.ok) {
-            const body = await response.text();
-            throw new Error(`Server error ${response.status}: ${body}`);
-        }
-
-        const data = await response.json();
-
-        if (data.status === 'success') {
-            // Update hidden input with filename
-            const hiddenInput = document.getElementById(fieldId + '_hidden');
-            if (hiddenInput) {
-                hiddenInput.value = targetFilename || file.name;
-            }
-
-            // Update status
-            if (statusEl) {
-                statusEl.textContent = `✓ Uploaded: ${targetFilename || file.name}`;
-                statusEl.className = 'text-sm text-green-600';
-            }
-
-            showNotification('Credentials file uploaded successfully', 'success');
-        } else {
-            if (statusEl) {
-                statusEl.textContent = 'Upload failed - click to try again';
-                statusEl.className = 'text-sm text-gray-600';
-            }
-            showNotification(data.message || 'Upload failed', 'error');
-        }
-    } catch (error) {
-        if (statusEl) {
-            statusEl.textContent = 'Upload failed - click to try again';
-            statusEl.className = 'text-sm text-gray-600';
-        }
-        showNotification('Error uploading file: ' + error.message, 'error');
-    } finally {
-        // Allow re-selecting the same file on the next attempt
-        event.target.value = '';
-    }
-}
-
-// handleFiles is now defined exclusively in file-upload.js widget
-
-window.deleteUploadedImage = async function(fieldId, imageId, pluginId) {
-    return window.deleteUploadedFile(fieldId, imageId, pluginId, 'image', null);
-}
-
-window.deleteUploadedFile = async function(fieldId, fileId, pluginId, fileType, customDeleteEndpoint) {
-    const fileTypeLabel = fileType === 'json' ? 'file' : 'image';
-    if (!confirm(`Are you sure you want to delete this ${fileTypeLabel}?`)) {
-        return;
-    }
-
-    try {
-        const deleteEndpoint = customDeleteEndpoint || (fileType === 'json' ? '/api/v3/plugins/of-the-day/json/delete' : '/api/v3/plugins/assets/delete');
-        const requestBody = fileType === 'json'
-            ? { file_id: fileId }
-            : { plugin_id: pluginId, image_id: fileId };
-
-        const response = await fetch(deleteEndpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody)
-        });
-
-        if (!response.ok) {
-            const body = await response.text();
-            throw new Error(`Server error ${response.status}: ${body}`);
-        }
-
-        const data = await response.json();
-
-        if (data.status === 'success') {
-            if (fileType === 'json') {
-                // For JSON files, remove the item's DOM element directly since
-                // updateImageList renders image-specific cards (thumbnails, scheduling).
-                const fileEl = document.getElementById(`file_${fileId}`);
-                if (fileEl) fileEl.remove();
-                // Update hidden data input — normalize identifiers to strings
-                // since JSON files may use id, file_id, or category_name
-                const currentFiles = window.getCurrentImages ? window.getCurrentImages(fieldId) : [];
-                const fileIdStr = String(fileId);
-                const newFiles = currentFiles.filter(f => {
-                    // Match the same identifier logic as the renderer:
-                    // file.id || file.category_name || idx (see renderArrayField)
-                    const fid = String(f.id || f.category_name || '');
-                    return fid !== fileIdStr;
-                });
-                const hiddenInput = document.getElementById(`${fieldId}_images_data`);
-                if (hiddenInput) hiddenInput.value = JSON.stringify(newFiles);
-            } else {
-                // For images, use the full image list re-renderer — normalize to strings
-                const currentFiles = window.getCurrentImages ? window.getCurrentImages(fieldId) : [];
-                const fileIdStr = String(fileId);
-                const newFiles = currentFiles.filter(file => {
-                    const fid = String(file.id || file.category_name || '');
-                    return fid !== fileIdStr;
-                });
-                window.updateImageList(fieldId, newFiles);
-            }
-
-            showNotification(`${fileType === 'json' ? 'File' : 'Image'} deleted successfully`, 'success');
-        } else {
-            showNotification(`Delete failed: ${data.message}`, 'error');
-        }
-    } catch (error) {
-        console.error('Delete error:', error);
-        showNotification(`Delete error: ${error.message}`, 'error');
-    }
-}
-
-// getUploadConfig is defined in file-upload.js widget which loads first.
-// No override needed here — file-upload.js owns this function.
-
-window.getCurrentImages = function(fieldId) {
-    const hiddenInput = document.getElementById(`${fieldId}_images_data`);
-    if (hiddenInput && hiddenInput.value) {
-        try {
-            return JSON.parse(hiddenInput.value);
-        } catch (e) {
-            console.error('Error parsing images data:', e);
-        }
-    }
-    return [];
-}
-
-window.updateImageList = function(fieldId, images) {
-    const hiddenInput = document.getElementById(`${fieldId}_images_data`);
-    if (hiddenInput) {
-        hiddenInput.value = JSON.stringify(images);
-    }
-
-    // Update the display
-    const imageList = document.getElementById(`${fieldId}_image_list`);
-    if (imageList) {
-        const uploadConfig = window.getUploadConfig(fieldId);
-        const pluginId = uploadConfig.plugin_id || window.currentPluginConfig?.pluginId || 'static-image';
-
-        imageList.innerHTML = images.map((img, idx) => {
-            const imgSchedule = img.schedule || {};
-            const hasSchedule = imgSchedule.enabled && imgSchedule.mode && imgSchedule.mode !== 'always';
-            const scheduleSummary = hasSchedule ? (window.getScheduleSummary ? window.getScheduleSummary(imgSchedule) : 'Scheduled') : 'Always shown';
-
-            return `
-            <div id="img_${img.id || idx}" class="bg-gray-50 p-3 rounded-lg border border-gray-200">
-                <div class="flex items-center justify-between mb-2">
-                    <div class="flex items-center space-x-3 flex-1">
-                        <img src="/${img.path || ''}"
-                             alt="${img.filename || ''}"
-                             class="w-16 h-16 object-cover rounded"
-                             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-                        <div style="display:none;" class="w-16 h-16 bg-gray-200 rounded flex items-center justify-center">
-                            <i class="fas fa-image text-gray-400"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <p class="text-sm font-medium text-gray-900 truncate">${img.original_filename || img.filename || 'Image'}</p>
-                            <p class="text-xs text-gray-500">${window.formatFileSize ? window.formatFileSize(img.size || 0) : (Math.round((img.size || 0) / 1024) + ' KB')} • ${window.formatDate ? window.formatDate(img.uploaded_at) : (img.uploaded_at || '')}</p>
-                            <p class="text-xs text-blue-600 mt-1">
-                                <i class="fas fa-clock mr-1"></i>${scheduleSummary}
-                            </p>
-                        </div>
-                    </div>
-                    <div class="flex items-center space-x-2 ml-4">
-                        <button type="button"
-                                onclick="window.openImageSchedule('${fieldId}', '${img.id}', ${idx})"
-                                class="text-blue-600 hover:text-blue-800 p-2"
-                                title="Schedule this image">
-                            <i class="fas fa-calendar-alt"></i>
-                        </button>
-                        <button type="button"
-                                onclick="window.deleteUploadedImage('${fieldId}', '${img.id}', '${pluginId}')"
-                                class="text-red-600 hover:text-red-800 p-2"
-                                title="Delete image">
-                            <i class="fas fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-                <!-- Schedule widget will be inserted here when opened -->
-                <div id="schedule_${img.id || idx}" class="hidden mt-3 pt-3 border-t border-gray-300"></div>
-            </div>
-            `;
-        }).join('');
-    }
-}
-
-window.showUploadProgress = function(fieldId, totalFiles) {
-    const dropZone = document.getElementById(`${fieldId}_drop_zone`);
-    if (dropZone) {
-        dropZone.innerHTML = `
-            <i class="fas fa-spinner fa-spin text-3xl text-blue-500 mb-2"></i>
-            <p class="text-sm text-gray-600">Uploading ${totalFiles} file(s)...</p>
-        `;
-        dropZone.style.pointerEvents = 'none';
-    }
-}
-
-window.hideUploadProgress = function(fieldId) {
-    const uploadConfig = window.getUploadConfig(fieldId);
-    const maxFiles = uploadConfig.max_files || 10;
-    const maxSizeMB = uploadConfig.max_size_mb || 5;
-    const allowedTypes = uploadConfig.allowed_types || ['image/png', 'image/jpeg', 'image/bmp', 'image/gif'];
-
-    const dropZone = document.getElementById(`${fieldId}_drop_zone`);
-    if (dropZone) {
-        dropZone.innerHTML = `
-            <i class="fas fa-cloud-upload-alt text-3xl text-gray-400 mb-2"></i>
-            <p class="text-sm text-gray-600">Drag and drop images here or click to browse</p>
-            <p class="text-xs text-gray-500 mt-1">Max ${maxFiles} files, ${maxSizeMB}MB each (PNG, JPG, GIF, BMP)</p>
-        `;
-        dropZone.style.pointerEvents = 'auto';
-    }
-}
-
-window.formatFileSize = function(bytes) {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
-}
-
-function formatDate(dateString) {
-    if (!dateString) return 'Unknown date';
-    try {
-        const date = new Date(dateString);
-        return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (e) {
-        return dateString;
-    }
-}
-
-window.getScheduleSummary = function(schedule) {
-    if (!schedule || !schedule.enabled || schedule.mode === 'always') {
-        return 'Always shown';
-    }
-
-    if (schedule.mode === 'time_range') {
-        return `${schedule.start_time || '08:00'} - ${schedule.end_time || '18:00'} (daily)`;
-    }
-
-    if (schedule.mode === 'per_day' && schedule.days) {
-        const enabledDays = Object.entries(schedule.days)
-            .filter(([day, config]) => config && config.enabled)
-            .map(([day]) => day.charAt(0).toUpperCase() + day.slice(1, 3));
-
-        if (enabledDays.length === 0) {
-            return 'Never shown';
-        }
-
-        return enabledDays.join(', ') + ' only';
-    }
-
-    return 'Scheduled';
-}
-
-window.openImageSchedule = function(fieldId, imageId, imageIdx) {
-    const currentImages = getCurrentImages(fieldId);
-    const image = currentImages[imageIdx];
-    if (!image) return;
-
-    const scheduleContainer = document.getElementById(`schedule_${imageId || imageIdx}`);
-    if (!scheduleContainer) return;
-
-    // Toggle visibility
-    const isVisible = !scheduleContainer.classList.contains('hidden');
-
-    if (isVisible) {
-        scheduleContainer.classList.add('hidden');
-        return;
-    }
-
-    scheduleContainer.classList.remove('hidden');
-
-    const schedule = image.schedule || { enabled: false, mode: 'always', start_time: '08:00', end_time: '18:00', days: {} };
-
-    scheduleContainer.innerHTML = `
-        <div class="bg-white rounded-lg border border-blue-200 p-4">
-            <h4 class="text-sm font-semibold text-gray-900 mb-3">
-                <i class="fas fa-clock mr-2"></i>Schedule Settings
-            </h4>
-
-            <!-- Enable Schedule -->
-            <div class="mb-4">
-                <label class="flex items-center">
-                    <input type="checkbox"
-                           id="schedule_enabled_${imageId}"
-                           ${schedule.enabled ? 'checked' : ''}
-                           onchange="window.toggleImageScheduleEnabled('${fieldId}', '${imageId}', ${imageIdx})"
-                           class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
-                    <span class="ml-2 text-sm font-medium text-gray-700">Enable schedule for this image</span>
-                </label>
-                <p class="ml-6 text-xs text-gray-500 mt-1">When enabled, this image will only display during scheduled times</p>
-            </div>
-
-            <!-- Schedule Mode -->
-            <div id="schedule_options_${imageId}" class="space-y-4" style="display: ${schedule.enabled ? 'block' : 'none'};">
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-2">Schedule Type</label>
-                    <select id="schedule_mode_${imageId}"
-                            onchange="window.updateImageScheduleMode('${fieldId}', '${imageId}', ${imageIdx})"
-                            class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm">
-                        <option value="always" ${schedule.mode === 'always' ? 'selected' : ''}>Always Show (No Schedule)</option>
-                        <option value="time_range" ${schedule.mode === 'time_range' ? 'selected' : ''}>Same Time Every Day</option>
-                        <option value="per_day" ${schedule.mode === 'per_day' ? 'selected' : ''}>Different Times Per Day</option>
-                    </select>
-                </div>
-
-                <!-- Time Range Mode -->
-                <div id="time_range_${imageId}" class="grid grid-cols-2 gap-4" style="display: ${schedule.mode === 'time_range' ? 'grid' : 'none'};">
-                    <div>
-                        <label class="block text-xs font-medium text-gray-700 mb-1">Start Time</label>
-                        <input type="time"
-                               id="schedule_start_${imageId}"
-                               value="${schedule.start_time || '08:00'}"
-                               onchange="window.updateImageScheduleTime('${fieldId}', '${imageId}', ${imageIdx})"
-                               class="block w-full px-2 py-1 text-sm border border-gray-300 rounded-md">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-medium text-gray-700 mb-1">End Time</label>
-                        <input type="time"
-                               id="schedule_end_${imageId}"
-                               value="${schedule.end_time || '18:00'}"
-                               onchange="window.updateImageScheduleTime('${fieldId}', '${imageId}', ${imageIdx})"
-                               class="block w-full px-2 py-1 text-sm border border-gray-300 rounded-md">
-                    </div>
-                </div>
-
-                <!-- Per-Day Mode -->
-                <div id="per_day_${imageId}" style="display: ${schedule.mode === 'per_day' ? 'block' : 'none'};">
-                    <label class="block text-xs font-medium text-gray-700 mb-2">Day-Specific Times</label>
-                    <div class="bg-gray-50 rounded p-3 space-y-2 max-h-64 overflow-y-auto">
-                        ${['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map(day => {
-                            const dayConfig = (schedule.days && schedule.days[day]) || { enabled: true, start_time: '08:00', end_time: '18:00' };
-                            return `
-                            <div class="bg-white rounded p-2 border border-gray-200">
-                                <div class="flex items-center justify-between mb-2">
-                                    <label class="flex items-center">
-                                        <input type="checkbox"
-                                               id="day_${day}_${imageId}"
-                                               ${dayConfig.enabled ? 'checked' : ''}
-                                               onchange="window.updateImageScheduleDay('${fieldId}', '${imageId}', ${imageIdx}, '${day}')"
-                                               class="h-3 w-3 text-blue-600 focus:ring-blue-500 border-gray-300 rounded">
-                                        <span class="ml-2 text-xs font-medium text-gray-700 capitalize">${day}</span>
-                                    </label>
-                                </div>
-                                <div class="grid grid-cols-2 gap-2 ml-5" id="day_times_${day}_${imageId}" style="display: ${dayConfig.enabled ? 'grid' : 'none'};">
-                                    <input type="time"
-                                           id="day_${day}_start_${imageId}"
-                                           value="${dayConfig.start_time || '08:00'}"
-                                           onchange="updateImageScheduleDay('${fieldId}', '${imageId}', ${imageIdx}, '${day}')"
-                                           class="text-xs px-2 py-1 border border-gray-300 rounded"
-                                           ${!dayConfig.enabled ? 'disabled' : ''}>
-                                    <input type="time"
-                                           id="day_${day}_end_${imageId}"
-                                           value="${dayConfig.end_time || '18:00'}"
-                                           onchange="updateImageScheduleDay('${fieldId}', '${imageId}', ${imageIdx}, '${day}')"
-                                           class="text-xs px-2 py-1 border border-gray-300 rounded"
-                                           ${!dayConfig.enabled ? 'disabled' : ''}>
-                                </div>
-                            </div>
-                            `;
-                        }).join('')}
-                    </div>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
-window.toggleImageScheduleEnabled = function(fieldId, imageId, imageIdx) {
-    const currentImages = window.getCurrentImages(fieldId);
-    const image = currentImages[imageIdx];
-    if (!image) return;
-
-    const checkbox = document.getElementById(`schedule_enabled_${imageId}`);
-    const enabled = checkbox.checked;
-
-    if (!image.schedule) {
-        image.schedule = { enabled: false, mode: 'always', start_time: '08:00', end_time: '18:00', days: {} };
-    }
-
-    image.schedule.enabled = enabled;
-
-    const optionsDiv = document.getElementById(`schedule_options_${imageId}`);
-    if (optionsDiv) {
-        optionsDiv.style.display = enabled ? 'block' : 'none';
-    }
-
-    window.updateImageList(fieldId, currentImages);
-}
-
-window.updateImageScheduleMode = function(fieldId, imageId, imageIdx) {
-    const currentImages = window.getCurrentImages(fieldId);
-    const image = currentImages[imageIdx];
-    if (!image) return;
-
-    if (!image.schedule) {
-        image.schedule = { enabled: true, mode: 'always', start_time: '08:00', end_time: '18:00', days: {} };
-    }
-
-    const modeSelect = document.getElementById(`schedule_mode_${imageId}`);
-    const mode = modeSelect.value;
-
-    image.schedule.mode = mode;
-
-    const timeRangeDiv = document.getElementById(`time_range_${imageId}`);
-    const perDayDiv = document.getElementById(`per_day_${imageId}`);
-
-    if (timeRangeDiv) timeRangeDiv.style.display = mode === 'time_range' ? 'grid' : 'none';
-    if (perDayDiv) perDayDiv.style.display = mode === 'per_day' ? 'block' : 'none';
-
-    window.updateImageList(fieldId, currentImages);
-}
-
-window.updateImageScheduleTime = function(fieldId, imageId, imageIdx) {
-    const currentImages = window.getCurrentImages(fieldId);
-    const image = currentImages[imageIdx];
-    if (!image) return;
-
-    if (!image.schedule) {
-        image.schedule = { enabled: true, mode: 'time_range', start_time: '08:00', end_time: '18:00' };
-    }
-
-    const startInput = document.getElementById(`schedule_start_${imageId}`);
-    const endInput = document.getElementById(`schedule_end_${imageId}`);
-
-    if (startInput) image.schedule.start_time = startInput.value || '08:00';
-    if (endInput) image.schedule.end_time = endInput.value || '18:00';
-
-    window.updateImageList(fieldId, currentImages);
-}
-
-window.updateImageScheduleDay = function(fieldId, imageId, imageIdx, day) {
-    const currentImages = window.getCurrentImages(fieldId);
-    const image = currentImages[imageIdx];
-    if (!image) return;
-
-    if (!image.schedule) {
-        image.schedule = { enabled: true, mode: 'per_day', days: {} };
-    }
-
-    if (!image.schedule.days) {
-        image.schedule.days = {};
-    }
-
-    const checkbox = document.getElementById(`day_${day}_${imageId}`);
-    const startInput = document.getElementById(`day_${day}_start_${imageId}`);
-    const endInput = document.getElementById(`day_${day}_end_${imageId}`);
-
-    const enabled = checkbox ? checkbox.checked : true;
-
-    if (!image.schedule.days[day]) {
-        image.schedule.days[day] = { enabled: true, start_time: '08:00', end_time: '18:00' };
-    }
-
-    image.schedule.days[day].enabled = enabled;
-
-    if (startInput) image.schedule.days[day].start_time = startInput.value || '08:00';
-    if (endInput) image.schedule.days[day].end_time = endInput.value || '18:00';
-
-    const timesDiv = document.getElementById(`day_times_${day}_${imageId}`);
-    if (timesDiv) {
-        timesDiv.style.display = enabled ? 'grid' : 'none';
-        if (startInput) startInput.disabled = !enabled;
-        if (endInput) endInput.disabled = !enabled;
-    }
-
-    window.updateImageList(fieldId, currentImages);
-}
-
-// Expose renderArrayObjectItem, getSchemaProperty, and escapeHtml to window for use by global functions
-window.renderArrayObjectItem = renderArrayObjectItem;
-window.getSchemaProperty = getSchemaProperty;
-window.escapeHtml = escapeHtml;
-window.escapeAttribute = escapeAttribute;
-
-// Expose GitHub install handlers. These must be assigned inside the IIFE —
-// from outside the IIFE, `typeof attachInstallButtonHandler` evaluates to
-// 'undefined' and the fallback path at the bottom of this file fires a
-// [FALLBACK] attachInstallButtonHandler not available on window warning.
+// Assigned here because the functions are IIFE-local; the load-time and
+// htmx:afterSettle wiring below, outside the IIFE, reaches them through window.
 window.attachInstallButtonHandler = attachInstallButtonHandler;
 window.setupGitHubInstallHandlers = setupGitHubInstallHandlers;
 
 })(); // End IIFE
 
-// Functions to handle array-of-objects
-// Define these at the top level (outside any IIFE) to ensure they're always available
-if (typeof window !== 'undefined') {
-    window.addArrayObjectItem = function(fieldId, fullKey, maxItems) {
-        const itemsContainer = document.getElementById(fieldId + '_items');
-        const hiddenInput = document.getElementById(fieldId + '_data');
-        if (!itemsContainer || !hiddenInput) return;
-
-        const currentItems = itemsContainer.querySelectorAll('.array-object-item');
-        if (currentItems.length >= maxItems) {
-            alert(`Maximum ${maxItems} items allowed`);
-            return;
-        }
-
-        // Get schema for item properties - ensure currentPluginConfig is available
-        // Try window.currentPluginConfig first (most reliable), then currentPluginConfig
-        const schema = (typeof window.currentPluginConfig !== 'undefined' && window.currentPluginConfig?.schema) ||
-                       (typeof currentPluginConfig !== 'undefined' && currentPluginConfig?.schema);
-        if (!schema) {
-            console.error('addArrayObjectItem: Schema not available. currentPluginConfig may not be set.');
-            return;
-        }
-
-        // Use getSchemaProperty to properly handle nested schemas (e.g., news.custom_feeds)
-        const arraySchema = window.getSchemaProperty(schema, fullKey);
-        if (!arraySchema || arraySchema.type !== 'array' || !arraySchema.items) {
-            return;
-        }
-
-        const itemsSchema = arraySchema.items;
-        if (!itemsSchema || !itemsSchema.properties) return;
-
-        const newIndex = currentItems.length;
-        // Use renderArrayObjectItem if available, otherwise create basic HTML
-        let itemHtml = '';
-        if (typeof window.renderArrayObjectItem === 'function') {
-            itemHtml = window.renderArrayObjectItem(fieldId, fullKey, itemsSchema.properties, {}, newIndex, itemsSchema);
-        } else {
-            // Fallback: create basic HTML structure
-            // Note: newItem is {} for newly added items, so this will use schema defaults
-            const newItem = {};
-            itemHtml = `<div class="border border-gray-300 rounded-lg p-4 bg-gray-50 array-object-item" data-index="${newIndex}">`;
-            Object.keys(itemsSchema.properties || {}).forEach(propKey => {
-                const propSchema = itemsSchema.properties[propKey];
-                const propValue = newItem[propKey] !== undefined ? newItem[propKey] : propSchema.default;
-                const propLabel = propSchema.title || propKey.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                itemHtml += `<div class="mb-3"><label class="block text-sm font-medium text-gray-700 mb-1">${escapeHtml(propLabel)}</label>`;
-                if (propSchema.type === 'boolean') {
-                    const checked = propValue ? 'checked' : '';
-                    // No name attribute - rely solely on _data field to prevent key leakage
-                    itemHtml += `<input type="checkbox" data-prop-key="${propKey}" ${checked} class="h-4 w-4 text-blue-600" onchange="window.updateArrayObjectData('${fieldId}')">`;
-                } else {
-                    // Escape HTML to prevent XSS
-                    // No name attribute - rely solely on _data field to prevent key leakage
-                    const escapedValue = typeof propValue === 'string' ? propValue.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;') : (propValue || '');
-                    itemHtml += `<input type="text" data-prop-key="${propKey}" value="${escapedValue}" class="block w-full px-3 py-2 border border-gray-300 rounded-md" onchange="window.updateArrayObjectData('${fieldId}')">`;
-                }
-                itemHtml += `</div>`;
-            });
-            itemHtml += `<button type="button" onclick="window.removeArrayObjectItem('${fieldId}', ${newIndex})" class="mt-2 px-3 py-2 text-red-600 hover:text-red-800">Remove</button></div>`;
-        }
-        itemsContainer.insertAdjacentHTML('beforeend', itemHtml);
-        window.updateArrayObjectData(fieldId);
-
-        // Update add button state
-        const addButton = itemsContainer.nextElementSibling;
-        if (addButton && currentItems.length + 1 >= maxItems) {
-            addButton.disabled = true;
-            addButton.style.opacity = '0.5';
-            addButton.style.cursor = 'not-allowed';
-        }
-    };
-
-    window.removeArrayObjectItem = function(fieldId, index) {
-        const itemsContainer = document.getElementById(fieldId + '_items');
-        if (!itemsContainer) return;
-
-        const item = itemsContainer.querySelector(`.array-object-item[data-index="${index}"]`);
-        if (item) {
-            item.remove();
-            // Re-index remaining items
-            // Use data-index for index storage - no need to encode index in onclick strings or IDs
-            const remainingItems = itemsContainer.querySelectorAll('.array-object-item');
-            remainingItems.forEach((itemEl, newIndex) => {
-                itemEl.setAttribute('data-index', newIndex);
-                // Update all inputs within this item - only update index in array bracket notation
-                itemEl.querySelectorAll('input, select, textarea').forEach(input => {
-                    const name = input.getAttribute('name');
-                    const id = input.id;
-                    if (name) {
-                        // Only replace index in bracket notation like [0], [1], etc.
-                        // Match pattern: field_name[index] but not field_name123
-                        const newName = name.replace(/\[(\d+)\]/, `[${newIndex}]`);
-                        input.setAttribute('name', newName);
-                    }
-                    if (id) {
-                        // Only update index in specific patterns like _item_0, _item_1
-                        // Match pattern: _item_<digits> but be careful not to break other numeric IDs
-                        const newId = id.replace(/_item_(\d+)/, `_item_${newIndex}`);
-                        input.id = newId;
-                    }
-                });
-                // Update button onclick attributes - only update the index parameter
-                // Since we use data-index for tracking, we can compute index from closest('.array-object-item')
-                // For now, update onclick strings but be more careful with the regex
-                itemEl.querySelectorAll('button[onclick]').forEach(button => {
-                    const onclick = button.getAttribute('onclick');
-                    if (onclick) {
-                        // Match patterns like:
-                        // removeArrayObjectItem('fieldId', 0)
-                        // handleArrayObjectFileUpload(event, 'fieldId', 0, 'propKey', 'pluginId')
-                        // removeArrayObjectFile('fieldId', 0, 'propKey')
-                        // Only replace the numeric index parameter (second or third argument depending on function)
-                        let newOnclick = onclick;
-                        // For removeArrayObjectItem('fieldId', index) - second param
-                        newOnclick = newOnclick.replace(
-                            /removeArrayObjectItem\s*\(\s*['"]([^'"]+)['"]\s*,\s*\d+\s*\)/g,
-                            `removeArrayObjectItem('$1', ${newIndex})`
-                        );
-                        // For handleArrayObjectFileUpload(event, 'fieldId', index, ...) - third param
-                        newOnclick = newOnclick.replace(
-                            /handleArrayObjectFileUpload\s*\(\s*event\s*,\s*['"]([^'"]+)['"]\s*,\s*\d+\s*,/g,
-                            `handleArrayObjectFileUpload(event, '$1', ${newIndex},`
-                        );
-                        // For removeArrayObjectFile('fieldId', index, ...) - second param
-                        newOnclick = newOnclick.replace(
-                            /removeArrayObjectFile\s*\(\s*['"]([^'"]+)['"]\s*,\s*\d+\s*,/g,
-                            `removeArrayObjectFile('$1', ${newIndex},`
-                        );
-                        button.setAttribute('onclick', newOnclick);
-                    }
-                });
-            });
-            window.updateArrayObjectData(fieldId);
-
-            // Update add button state
-            const addButton = itemsContainer.nextElementSibling;
-            if (addButton && addButton.getAttribute('onclick')) {
-                // Extract maxItems from onclick attribute more safely
-                // Pattern: addArrayObjectItem('fieldId', 'fullKey', maxItems)
-                const onclickMatch = addButton.getAttribute('onclick').match(/addArrayObjectItem\s*\([^,]+,\s*[^,]+,\s*(\d+)\)/);
-                if (onclickMatch && onclickMatch[1]) {
-                    const maxItems = parseInt(onclickMatch[1]);
-                    if (remainingItems.length < maxItems) {
-                        addButton.disabled = false;
-                        addButton.style.opacity = '1';
-                        addButton.style.cursor = 'pointer';
-                    }
-                }
-            }
-        }
-    };
-
-    // updateArrayObjectData is defined earlier in the file (line ~3596)
-    // Only define stub if it doesn't already exist (defensive fallback)
-    if (typeof window.updateArrayObjectData === 'undefined') {
-        window.updateArrayObjectData = function(fieldId) {
-            console.warn('updateArrayObjectData stub called - implementation should be defined earlier');
-        };
-    }
-
-    window.updateCheckboxGroupData = function(fieldId) {
-        // Update hidden _data input with currently checked values
-        const hiddenInput = document.getElementById(fieldId + '_data');
-        if (!hiddenInput) return;
-
-        const checkboxes = document.querySelectorAll(`input[type="checkbox"][data-checkbox-group="${fieldId}"]`);
-        const selectedValues = [];
-
-        checkboxes.forEach(checkbox => {
-            if (checkbox.checked) {
-                const optionValue = checkbox.getAttribute('data-option-value') || checkbox.value;
-                selectedValues.push(optionValue);
-            }
-        });
-
-        hiddenInput.value = JSON.stringify(selectedValues);
-    };
-
-    // handleArrayObjectFileUpload and removeArrayObjectFile are defined earlier in the file
-    // Only define stubs if they don't already exist (defensive fallback)
-    if (typeof window.handleArrayObjectFileUpload === 'undefined') {
-        window.handleArrayObjectFileUpload = function(event, fieldId, itemIndex, propKey, pluginId) {
-            console.warn('handleArrayObjectFileUpload stub called - implementation should be defined earlier');
-            window.updateArrayObjectData(fieldId);
-        };
-    }
-
-    if (typeof window.removeArrayObjectFile === 'undefined') {
-        window.removeArrayObjectFile = function(fieldId, itemIndex, propKey) {
-            console.warn('removeArrayObjectFile stub called - implementation should be defined earlier');
-            window.updateArrayObjectData(fieldId);
-        };
-    }
-
-    // Debug logging (only if pluginDebug is enabled)
-    if (_PLUGIN_DEBUG_EARLY) {
-        debugLog('[ARRAY-OBJECTS] Functions defined on window:', {
-            addArrayObjectItem: typeof window.addArrayObjectItem,
-            removeArrayObjectItem: typeof window.removeArrayObjectItem,
-            updateArrayObjectData: typeof window.updateArrayObjectData,
-            handleArrayObjectFileUpload: typeof window.handleArrayObjectFileUpload,
-            removeArrayObjectFile: typeof window.removeArrayObjectFile
-        });
-    }
-}
-
-// Make currentPluginConfig globally accessible (outside IIFE)
-window.currentPluginConfig = null;
-
 // Force initialization immediately when script loads (for HTMX swapped content)
 debugLog('Plugins script loaded, checking for elements...');
-
-// Ensure all functions are globally available (in case IIFE didn't expose them properly)
-// These should already be set inside the IIFE, but this ensures they're available
-if (typeof initializePluginPageWhenReady !== 'undefined') {
-    window.initializePluginPageWhenReady = initializePluginPageWhenReady;
-}
-if (typeof initializePlugins !== 'undefined') {
-    window.initializePlugins = initializePlugins;
-}
-if (typeof loadInstalledPlugins !== 'undefined') {
-    window.loadInstalledPlugins = loadInstalledPlugins;
-}
-if (typeof renderInstalledPlugins !== 'undefined') {
-    window.renderInstalledPlugins = renderInstalledPlugins;
-}
-// GitHub install handlers are now exposed inside the IIFE (see above).
-// searchPluginStore is also exposed inside the IIFE after its definition.
-
-// Verify critical functions are available
-if (_PLUGIN_DEBUG_EARLY) {
-    debugLog('Plugin functions available:', {
-        configurePlugin: typeof window.configurePlugin,
-        togglePlugin: typeof window.togglePlugin,
-        initializePlugins: typeof window.initializePlugins,
-        loadInstalledPlugins: typeof window.loadInstalledPlugins,
-        searchPluginStore: typeof window.searchPluginStore
-    });
-}
 
 // Check GitHub auth status immediately if elements exist (don't wait for full initialization)
 if (window.checkGitHubAuthStatus && document.getElementById('github-auth-warning')) {
@@ -5553,28 +3391,12 @@ if (window.checkGitHubAuthStatus && document.getElementById('github-auth-warning
     window.checkGitHubAuthStatus();
 }
 
-// Initialize on-demand modal immediately since it's in base.html
-if (typeof initializeOnDemandModal === 'function') {
-    // Run immediately and also after DOM is ready
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initializeOnDemandModal);
-    } else {
-        initializeOnDemandModal();
-    }
-    // Also try after a short delay to ensure elements are available
-    setTimeout(initializeOnDemandModal, 100);
-}
-
 setTimeout(function() {
     const installedGrid = document.getElementById('installed-plugins-grid');
     if (installedGrid) {
         debugLog('Found installed-plugins-grid, forcing initialization...');
         window.pluginManager.initialized = false;
-        if (typeof initializePluginPageWhenReady === 'function') {
-            initializePluginPageWhenReady();
-        } else if (typeof window.initPluginsPage === 'function') {
-            window.initPluginsPage();
-        }
+        window.initPluginsPage();
     } else {
         debugLog('installed-plugins-grid not found yet, will retry via event listeners');
     }
@@ -5608,49 +3430,9 @@ document.addEventListener('htmx:afterSettle', function() {
 
     let starlarkSectionVisible = false;
     let starlarkFullCache = null;       // All apps from server
-    let starlarkFilteredList = [];       // After filters applied
     let starlarkDataLoaded = false;
 
-    // ── Filter State ────────────────────────────────────────────────────────
-    const starlarkFilterState = {
-        sort: safeLocalStorage.getItem('starlarkSort') || 'a-z',
-        filterInstalled: null,   // null=all, true=installed, false=not-installed
-        filterAuthor: '',
-        filterCategory: '',
-        searchQuery: '',
-        page: 1,
-        perPage: parseInt(safeLocalStorage.getItem('starlarkPerPage')) || 24,
-        persist() {
-            safeLocalStorage.setItem('starlarkSort', this.sort);
-            safeLocalStorage.setItem('starlarkPerPage', this.perPage);
-        },
-        reset() {
-            this.sort = 'a-z';
-            this.filterInstalled = null;
-            this.filterAuthor = '';
-            this.filterCategory = '';
-            this.searchQuery = '';
-            this.page = 1;
-        },
-        activeCount() {
-            let n = 0;
-            if (this.searchQuery) n++;
-            if (this.filterInstalled !== null) n++;
-            if (this.filterAuthor) n++;
-            if (this.filterCategory) n++;
-            if (this.sort !== 'a-z') n++;
-            return n;
-        }
-    };
-
     // ── Helpers ─────────────────────────────────────────────────────────────
-    function escapeHtml(str) {
-        if (!str) return '';
-        const div = document.createElement('div');
-        div.textContent = str;
-        return div.innerHTML;
-    }
-
     function isStarlarkInstalled(appId) {
         // Check window.installedPlugins (populated by loadInstalledPlugins)
         if (window.installedPlugins && Array.isArray(window.installedPlugins)) {
@@ -5681,12 +3463,7 @@ document.addEventListener('htmx:afterSettle', function() {
             });
         }
 
-        // Restore persisted sort/perPage
-        const sortEl = document.getElementById('starlark-sort');
-        if (sortEl) sortEl.value = starlarkFilterState.sort;
-        const ppEl = document.getElementById('starlark-per-page');
-        if (ppEl) ppEl.value = starlarkFilterState.perPage;
-
+        // Persisted sort/perPage are restored by the controller's syncControls().
         setupStarlarkFilterListeners();
 
         const uploadBtn = document.getElementById('starlark-upload-btn');
@@ -5713,7 +3490,7 @@ document.addEventListener('htmx:afterSettle', function() {
                 if (!banner) return;
                 if (data.pixlet_available) {
                     banner.innerHTML = `<div class="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">
-                        <i class="fas fa-check-circle mr-2"></i>Pixlet available${data.pixlet_version ? ' (' + escapeHtml(data.pixlet_version) + ')' : ''} &mdash; ${data.installed_apps || 0} app(s) installed
+                        <i class="fas fa-check-circle mr-2"></i>Pixlet available${data.pixlet_version ? ' (' + window.LEDEscape.html(data.pixlet_version) + ')' : ''} &mdash; ${data.installed_apps || 0} app(s) installed
                     </div>`;
                 } else {
                     banner.innerHTML = `<div class="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
@@ -5740,7 +3517,7 @@ document.addEventListener('htmx:afterSettle', function() {
             .then(r => r.json())
             .then(data => {
                 if (data.status !== 'success') {
-                    if (grid) grid.innerHTML = `<div class="col-span-full text-center py-8 text-red-500"><i class="fas fa-exclamation-circle mr-2"></i>${escapeHtml(data.message || 'Failed to load')}</div>`;
+                    if (grid) grid.innerHTML = `<div class="col-span-full text-center py-8 text-red-500"><i class="fas fa-exclamation-circle mr-2"></i>${window.LEDEscape.html(data.message || 'Failed to load')}</div>`;
                     return;
                 }
 
@@ -5786,148 +3563,124 @@ document.addEventListener('htmx:afterSettle', function() {
             });
     }
 
-    // ── Apply Filters + Sort ────────────────────────────────────────────────
+    // ── Filter / Sort / Paginate ────────────────────────────────────────────
+    // The same ListFilter controller as the store and the installed list.
+    function starlarkSortName(app) {
+        return (app.name || app.id || '').toLowerCase();
+    }
+
+    const STARLARK_COMPARATORS = {
+        'a-z': (a, b) => starlarkSortName(a).localeCompare(starlarkSortName(b)),
+        'z-a': (a, b) => starlarkSortName(b).localeCompare(starlarkSortName(a)),
+        'category': (a, b) => {
+            const catCmp = (a.category || '').localeCompare(b.category || '');
+            return catCmp !== 0 ? catCmp : starlarkSortName(a).localeCompare(starlarkSortName(b));
+        },
+        'author': (a, b) => {
+            const authCmp = (a.author || '').localeCompare(b.author || '');
+            return authCmp !== 0 ? authCmp : starlarkSortName(a).localeCompare(starlarkSortName(b));
+        },
+    };
+
+    function renderInstalledCycleButton(btn, value) {
+        if (value === true) {
+            btn.innerHTML = '<i class="fas fa-check-circle mr-1 text-green-500"></i>Installed';
+            btn.classList.add('border-green-400', 'bg-green-50');
+            btn.classList.remove('border-gray-300', 'bg-white', 'border-red-400', 'bg-red-50');
+        } else if (value === false) {
+            btn.innerHTML = '<i class="fas fa-times-circle mr-1 text-red-500"></i>Not Installed';
+            btn.classList.add('border-red-400', 'bg-red-50');
+            btn.classList.remove('border-gray-300', 'bg-white', 'border-green-400', 'bg-green-50');
+        } else {
+            btn.innerHTML = '<i class="fas fa-filter mr-1 text-gray-400"></i>All';
+            btn.classList.add('border-gray-300', 'bg-white');
+            btn.classList.remove('border-green-400', 'bg-green-50', 'border-red-400', 'bg-red-50');
+        }
+    }
+
+    let _starlarkFilter = null;
+
+    function getStarlarkFilter() {
+        if (_starlarkFilter) return _starlarkFilter;
+        if (!window.ListFilter || typeof window.ListFilter.create !== 'function') {
+            console.warn('[STARLARK] ListFilter helper unavailable — filters disabled');
+            return null;
+        }
+        _starlarkFilter = window.ListFilter.create({
+            getItems: () => starlarkFullCache || [],
+            render: (pageApps) => renderStarlarkApps(pageApps, document.getElementById('starlark-apps-grid')),
+            search: {
+                el: 'starlark-search',
+                fields: ['name', 'summary', 'desc', 'author', 'id', 'category'],
+                debounceMs: 150,
+            },
+            sort: {
+                el: 'starlark-sort',
+                default: 'a-z',
+                comparators: STARLARK_COMPARATORS,
+            },
+            controls: [
+                {
+                    type: 'select',
+                    el: 'starlark-category',
+                    key: 'filterCategory',
+                    default: '',
+                    test: (app, value) => (app.category || '').toLowerCase() === value.toLowerCase(),
+                },
+                {
+                    // Author matching is exact/case-sensitive — the options come
+                    // straight from the server's author list.
+                    type: 'select',
+                    el: 'starlark-filter-author',
+                    key: 'filterAuthor',
+                    default: '',
+                    test: (app, value) => app.author === value,
+                },
+                {
+                    type: 'cycle',
+                    el: 'starlark-filter-installed',
+                    key: 'filterInstalled',
+                    default: null,
+                    values: [null, true, false],
+                    test: (app, value) => (value === true ? isStarlarkInstalled(app.id) : !isStarlarkInstalled(app.id)),
+                    render: renderInstalledCycleButton,
+                },
+            ],
+            pagination: {
+                perPageEl: 'starlark-per-page',
+                defaultPerPage: 24,
+                topEl: 'starlark-pagination-top',
+                bottomEl: 'starlark-pagination-bottom',
+                infoEl: 'starlark-results-info',
+                infoBottomEl: 'starlark-results-info-bottom',
+                scrollToEl: 'starlark-apps-grid',
+                infoFormat: (start, end, total) => `Showing ${start}\u2013${end} of ${total} apps`,
+                emptyText: 'No apps match your filters',
+            },
+            persist: {
+                read: () => ({
+                    sort: safeLocalStorage.getItem('starlarkSort') || undefined,
+                    perPage: parseInt(safeLocalStorage.getItem('starlarkPerPage')) || undefined,
+                }),
+                write: (state) => {
+                    safeLocalStorage.setItem('starlarkSort', state.sort);
+                    safeLocalStorage.setItem('starlarkPerPage', state.perPage);
+                },
+            },
+            clearEl: 'starlark-clear-filters',
+            activeCountEl: 'starlark-active-filters',
+        });
+        return _starlarkFilter;
+    }
+
     function applyStarlarkFiltersAndSort(skipPageReset) {
         if (!starlarkFullCache) return;
-        const st = starlarkFilterState;
-
-        let list = starlarkFullCache.slice();
-
-        // Text search
-        if (st.searchQuery) {
-            const q = st.searchQuery.toLowerCase();
-            list = list.filter(app => {
-                const hay = [app.name, app.summary, app.desc, app.author, app.id, app.category]
-                    .filter(Boolean).join(' ').toLowerCase();
-                return hay.includes(q);
-            });
+        const ctl = getStarlarkFilter();
+        if (ctl) {
+            ctl.apply(skipPageReset);
+            return;
         }
-
-        // Category filter
-        if (st.filterCategory) {
-            const cat = st.filterCategory.toLowerCase();
-            list = list.filter(app => (app.category || '').toLowerCase() === cat);
-        }
-
-        // Author filter
-        if (st.filterAuthor) {
-            list = list.filter(app => app.author === st.filterAuthor);
-        }
-
-        // Installed filter
-        if (st.filterInstalled === true) {
-            list = list.filter(app => isStarlarkInstalled(app.id));
-        } else if (st.filterInstalled === false) {
-            list = list.filter(app => !isStarlarkInstalled(app.id));
-        }
-
-        // Sort
-        list.sort((a, b) => {
-            const nameA = (a.name || a.id || '').toLowerCase();
-            const nameB = (b.name || b.id || '').toLowerCase();
-            switch (st.sort) {
-                case 'z-a': return nameB.localeCompare(nameA);
-                case 'category': {
-                    const catCmp = (a.category || '').localeCompare(b.category || '');
-                    return catCmp !== 0 ? catCmp : nameA.localeCompare(nameB);
-                }
-                case 'author': {
-                    const authCmp = (a.author || '').localeCompare(b.author || '');
-                    return authCmp !== 0 ? authCmp : nameA.localeCompare(nameB);
-                }
-                default: return nameA.localeCompare(nameB); // a-z
-            }
-        });
-
-        starlarkFilteredList = list;
-        if (!skipPageReset) st.page = 1;
-
-        renderStarlarkPage();
-        updateStarlarkFilterUI();
-    }
-
-    // ── Render Current Page ─────────────────────────────────────────────────
-    function renderStarlarkPage() {
-        const st = starlarkFilterState;
-        const total = starlarkFilteredList.length;
-        const totalPages = Math.max(1, Math.ceil(total / st.perPage));
-        if (st.page > totalPages) st.page = totalPages;
-
-        const start = (st.page - 1) * st.perPage;
-        const end = Math.min(start + st.perPage, total);
-        const pageApps = starlarkFilteredList.slice(start, end);
-
-        // Results info
-        const info = total > 0
-            ? `Showing ${start + 1}\u2013${end} of ${total} apps`
-            : 'No apps match your filters';
-        const infoEl = document.getElementById('starlark-results-info');
-        const infoElBot = document.getElementById('starlark-results-info-bottom');
-        if (infoEl) infoEl.textContent = info;
-        if (infoElBot) infoElBot.textContent = info;
-
-        // Pagination
-        renderStarlarkPagination('starlark-pagination-top', totalPages, st.page);
-        renderStarlarkPagination('starlark-pagination-bottom', totalPages, st.page);
-
-        // Grid
-        const grid = document.getElementById('starlark-apps-grid');
-        renderStarlarkApps(pageApps, grid);
-    }
-
-    // ── Pagination Controls ─────────────────────────────────────────────────
-    function renderStarlarkPagination(containerId, totalPages, currentPage) {
-        const container = document.getElementById(containerId);
-        if (!container) return;
-
-        if (totalPages <= 1) { container.innerHTML = ''; return; }
-
-        const btnClass = 'px-3 py-1 text-sm rounded-md border transition-colors';
-        const activeClass = 'bg-blue-600 text-white border-blue-600';
-        const normalClass = 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100 cursor-pointer';
-        const disabledClass = 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed';
-
-        let html = '';
-
-        // Prev
-        html += `<button class="${btnClass} ${currentPage <= 1 ? disabledClass : normalClass}" data-starlark-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>&laquo;</button>`;
-
-        // Page numbers with ellipsis
-        const pages = [];
-        pages.push(1);
-        if (currentPage > 3) pages.push('...');
-        for (let i = Math.max(2, currentPage - 1); i <= Math.min(totalPages - 1, currentPage + 1); i++) {
-            pages.push(i);
-        }
-        if (currentPage < totalPages - 2) pages.push('...');
-        if (totalPages > 1) pages.push(totalPages);
-
-        pages.forEach(p => {
-            if (p === '...') {
-                html += `<span class="px-2 py-1 text-sm text-gray-400">&hellip;</span>`;
-            } else {
-                html += `<button class="${btnClass} ${p === currentPage ? activeClass : normalClass}" data-starlark-page="${p}">${p}</button>`;
-            }
-        });
-
-        // Next
-        html += `<button class="${btnClass} ${currentPage >= totalPages ? disabledClass : normalClass}" data-starlark-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>&raquo;</button>`;
-
-        container.innerHTML = html;
-
-        // Event delegation for page buttons
-        container.querySelectorAll('[data-starlark-page]').forEach(btn => {
-            btn.addEventListener('click', function() {
-                const p = parseInt(this.getAttribute('data-starlark-page'));
-                if (p >= 1 && p <= totalPages && p !== currentPage) {
-                    starlarkFilterState.page = p;
-                    renderStarlarkPage();
-                    // Scroll to top of grid
-                    const grid = document.getElementById('starlark-apps-grid');
-                    if (grid) grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
-            });
-        });
+        renderStarlarkApps(starlarkFullCache, document.getElementById('starlark-apps-grid'));
     }
 
     // ── Card Rendering ──────────────────────────────────────────────────────
@@ -5938,22 +3691,27 @@ document.addEventListener('htmx:afterSettle', function() {
             return;
         }
 
-        grid.innerHTML = apps.map(app => {
+        const setGridHtmlIfChanged = window.__pmSetGridHtmlIfChanged ||
+            ((el, html) => { el.innerHTML = html; return true; });
+        setGridHtmlIfChanged(grid, apps.map(app => {
             const installed = isStarlarkInstalled(app.id);
             return `
-            <div class="plugin-card" data-app-id="${escapeHtml(app.id)}">
+            <div class="plugin-card" data-app-id="${window.LEDEscape.html(app.id)}">
                 <div class="flex items-start justify-between mb-4">
                     <div class="flex-1 min-w-0">
                         <div class="flex items-center flex-wrap gap-1.5 mb-2">
-                            <h4 class="font-semibold text-gray-900 text-base">${escapeHtml(app.name || app.id)}</h4>
+                            <!-- break-words: Starlark app names come from the
+                                 community repo and some are long single tokens,
+                                 which overflowed the card instead of wrapping. -->
+                            <h4 class="font-semibold text-gray-900 text-base break-words">${window.LEDEscape.html(app.name || app.id)}</h4>
                             <span class="badge badge-warning"><i class="fas fa-star mr-1"></i>Starlark</span>
                             ${installed ? '<span class="badge badge-success"><i class="fas fa-check mr-1"></i>Installed</span>' : ''}
                         </div>
                         <div class="text-sm text-gray-600 space-y-1.5 mb-3">
-                            ${app.author ? `<p class="flex items-center"><i class="fas fa-user mr-2 text-gray-400 w-4"></i>${escapeHtml(app.author)}</p>` : ''}
-                            ${app.category ? `<p class="flex items-center"><i class="fas fa-folder mr-2 text-gray-400 w-4"></i>${escapeHtml(app.category)}</p>` : ''}
+                            ${app.author ? `<p class="flex items-center"><i class="fas fa-user mr-2 text-gray-400 w-4"></i>${window.LEDEscape.html(app.author)}</p>` : ''}
+                            ${app.category ? `<p class="flex items-center"><i class="fas fa-folder mr-2 text-gray-400 w-4"></i>${window.LEDEscape.html(app.category)}</p>` : ''}
                         </div>
-                        <p class="text-sm text-gray-700 leading-relaxed">${escapeHtml(app.summary || app.desc || 'No description')}</p>
+                        <p class="text-sm text-gray-700 leading-relaxed">${window.LEDEscape.html(app.summary || app.desc || 'No description')}</p>
                     </div>
                 </div>
                 <div class="flex gap-2 mt-auto pt-3 border-t border-gray-200">
@@ -5965,7 +3723,7 @@ document.addEventListener('htmx:afterSettle', function() {
                     </button>
                 </div>
             </div>`;
-        }).join('');
+        }).join(''));
 
         // Add delegated event listener only once (prevent duplicate handlers)
         if (!grid.dataset.starlarkHandlerAttached) {
@@ -5990,131 +3748,24 @@ document.addEventListener('htmx:afterSettle', function() {
         }
     }
 
-    // ── Filter UI Updates ───────────────────────────────────────────────────
-    function updateStarlarkFilterUI() {
-        const st = starlarkFilterState;
-        const count = st.activeCount();
-
-        const badge = document.getElementById('starlark-active-filters');
-        const clearBtn = document.getElementById('starlark-clear-filters');
-        if (badge) {
-            badge.classList.toggle('hidden', count === 0);
-            badge.textContent = count + ' filter' + (count !== 1 ? 's' : '') + ' active';
-        }
-        if (clearBtn) clearBtn.classList.toggle('hidden', count === 0);
-
-        // Update installed toggle button text
-        const instBtn = document.getElementById('starlark-filter-installed');
-        if (instBtn) {
-            if (st.filterInstalled === true) {
-                instBtn.innerHTML = '<i class="fas fa-check-circle mr-1 text-green-500"></i>Installed';
-                instBtn.classList.add('border-green-400', 'bg-green-50');
-                instBtn.classList.remove('border-gray-300', 'bg-white', 'border-red-400', 'bg-red-50');
-            } else if (st.filterInstalled === false) {
-                instBtn.innerHTML = '<i class="fas fa-times-circle mr-1 text-red-500"></i>Not Installed';
-                instBtn.classList.add('border-red-400', 'bg-red-50');
-                instBtn.classList.remove('border-gray-300', 'bg-white', 'border-green-400', 'bg-green-50');
-            } else {
-                instBtn.innerHTML = '<i class="fas fa-filter mr-1 text-gray-400"></i>All';
-                instBtn.classList.add('border-gray-300', 'bg-white');
-                instBtn.classList.remove('border-green-400', 'bg-green-50', 'border-red-400', 'bg-red-50');
-            }
-        }
-    }
-
     // ── Event Listeners ─────────────────────────────────────────────────────
     function setupStarlarkFilterListeners() {
-        // Search with debounce
-        const searchEl = document.getElementById('starlark-search');
-        if (searchEl && !searchEl._starlarkInit) {
-            searchEl._starlarkInit = true;
-            let debounce = null;
-            searchEl.addEventListener('input', function() {
-                clearTimeout(debounce);
-                debounce = setTimeout(() => {
-                    starlarkFilterState.searchQuery = this.value.trim();
-                    applyStarlarkFiltersAndSort();
-                }, 300);
-            });
-        }
-
-        // Category dropdown
-        const catEl = document.getElementById('starlark-category');
-        if (catEl && !catEl._starlarkInit) {
-            catEl._starlarkInit = true;
-            catEl.addEventListener('change', function() {
-                starlarkFilterState.filterCategory = this.value;
-                applyStarlarkFiltersAndSort();
-            });
-        }
-
-        // Sort dropdown
-        const sortEl = document.getElementById('starlark-sort');
-        if (sortEl && !sortEl._starlarkInit) {
-            sortEl._starlarkInit = true;
-            sortEl.addEventListener('change', function() {
-                starlarkFilterState.sort = this.value;
-                starlarkFilterState.persist();
-                applyStarlarkFiltersAndSort();
-            });
-        }
-
-        // Author dropdown
-        const authEl = document.getElementById('starlark-filter-author');
-        if (authEl && !authEl._starlarkInit) {
-            authEl._starlarkInit = true;
-            authEl.addEventListener('change', function() {
-                starlarkFilterState.filterAuthor = this.value;
-                applyStarlarkFiltersAndSort();
-            });
-        }
-
-        // Installed toggle (cycle: all → installed → not-installed → all)
-        const instBtn = document.getElementById('starlark-filter-installed');
-        if (instBtn && !instBtn._starlarkInit) {
-            instBtn._starlarkInit = true;
-            instBtn.addEventListener('click', function() {
-                const st = starlarkFilterState;
-                if (st.filterInstalled === null) st.filterInstalled = true;
-                else if (st.filterInstalled === true) st.filterInstalled = false;
-                else st.filterInstalled = null;
-                applyStarlarkFiltersAndSort();
-            });
-        }
-
-        // Clear filters
-        const clearBtn = document.getElementById('starlark-clear-filters');
-        if (clearBtn && !clearBtn._starlarkInit) {
-            clearBtn._starlarkInit = true;
-            clearBtn.addEventListener('click', function() {
-                starlarkFilterState.reset();
-                // Reset UI elements
-                const searchEl = document.getElementById('starlark-search');
-                if (searchEl) searchEl.value = '';
-                const catEl = document.getElementById('starlark-category');
-                if (catEl) catEl.value = '';
-                const sortEl = document.getElementById('starlark-sort');
-                if (sortEl) sortEl.value = 'a-z';
-                const authEl = document.getElementById('starlark-filter-author');
-                if (authEl) authEl.value = '';
-                starlarkFilterState.persist();
-                applyStarlarkFiltersAndSort();
-            });
-        }
-
-        // Per-page selector
-        const ppEl = document.getElementById('starlark-per-page');
-        if (ppEl && !ppEl._starlarkInit) {
-            ppEl._starlarkInit = true;
-            ppEl.addEventListener('change', function() {
-                starlarkFilterState.perPage = parseInt(this.value) || 24;
-                starlarkFilterState.persist();
-                applyStarlarkFiltersAndSort();
-            });
-        }
+        const ctl = getStarlarkFilter();
+        if (!ctl) return;
+        ctl.bind();
+        ctl.syncControls();
     }
 
     // ── Install / Upload / Pixlet ───────────────────────────────────────────
+    // Reload the installed list (the new app joins it as starlark:<id>), then
+    // redraw the current page of apps so its Installed badge shows. A failed
+    // reload has already been reported by loadInstalledPlugins.
+    function refreshAfterStarlarkChange() {
+        window.pluginManager.loadInstalledPlugins(true)
+            .catch(() => {})
+            .then(() => applyStarlarkFiltersAndSort(true));
+    }
+
     window.installStarlarkApp = function(appId) {
         if (!confirm(`Install Starlark app "${appId}" from Tronbyte repository?`)) return;
 
@@ -6127,11 +3778,7 @@ document.addEventListener('htmx:afterSettle', function() {
         .then(data => {
             if (data.status === 'success') {
                 alert(`Installed: ${data.message || appId}`);
-                // Refresh installed plugins list
-                if (typeof loadInstalledPlugins === 'function') loadInstalledPlugins();
-                else if (typeof window.loadInstalledPlugins === 'function') window.loadInstalledPlugins();
-                // Re-render current page to update installed badges
-                setTimeout(() => applyStarlarkFiltersAndSort(true), 500);
+                refreshAfterStarlarkChange();
             } else {
                 alert(`Install failed: ${data.message || 'Unknown error'}`);
             }
@@ -6171,9 +3818,7 @@ document.addEventListener('htmx:afterSettle', function() {
             .then(data => {
                 if (data.status === 'success') {
                     alert(`Uploaded: ${data.app_id}`);
-                    if (typeof loadInstalledPlugins === 'function') loadInstalledPlugins();
-                    else if (typeof window.loadInstalledPlugins === 'function') window.loadInstalledPlugins();
-                    setTimeout(() => applyStarlarkFiltersAndSort(true), 500);
+                    refreshAfterStarlarkChange();
                 } else {
                     alert('Upload failed: ' + (data.message || 'Unknown error'));
                 }
@@ -6182,12 +3827,6 @@ document.addEventListener('htmx:afterSettle', function() {
     }
 
     // ── Bootstrap ───────────────────────────────────────────────────────────
-    const origInit = window.initializePlugins;
-    window.initializePlugins = function() {
-        if (origInit) origInit();
-        initStarlarkSection();
-    };
-
     document.addEventListener('DOMContentLoaded', initStarlarkSection);
     document.addEventListener('htmx:afterSwap', function(e) {
         if (e.detail && e.detail.target && e.detail.target.id === 'plugins-content') {

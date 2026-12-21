@@ -1,3 +1,4 @@
+/* global debugLog */
 /**
  * API client for plugin operations.
  * 
@@ -10,7 +11,6 @@ const RequestThrottler = {
     pending: new Map(),
     cache: new Map(),
     cacheTTL: 5000, // 5 seconds cache for GET requests
-    debug: false, // Set to true to enable logging
     
     /**
      * Throttle a request to prevent rapid-fire calls
@@ -19,26 +19,18 @@ const RequestThrottler = {
         // Check cache first
         const cached = this.cache.get(key);
         if (cached && (Date.now() - cached.timestamp) < this.cacheTTL) {
-            if (this.debug) {
-                console.log('[RequestThrottler] Cache hit for:', key);
-            }
+            debugLog('[RequestThrottler] Cache hit for:', key);
             return cached.data;
         }
         
         // Check if request is already pending
         if (this.pending.has(key)) {
-            if (this.debug) {
-                console.log('[RequestThrottler] Reusing pending request for:', key);
-            }
+            debugLog('[RequestThrottler] Reusing pending request for:', key);
             return this.pending.get(key);
         }
         
-        if (this.debug) {
-            console.log('[RequestThrottler] Creating new request for:', key);
-        }
+        debugLog('[RequestThrottler] Creating new request for:', key);
         
-        // Create throttled request with abort support
-        let abortController = null;
         const promise = new Promise((resolve, reject) => {
             setTimeout(async () => {
                 try {
@@ -49,39 +41,19 @@ const RequestThrottler = {
                             data: result,
                             timestamp: Date.now()
                         });
-                        if (this.debug) {
-                            console.log('[RequestThrottler] Cached response for:', key);
-                        }
+                        debugLog('[RequestThrottler] Cached response for:', key);
                     }
                     resolve(result);
                 } catch (error) {
                     // Don't cache errors
-                    if (this.debug) {
-                        console.error('[RequestThrottler] Request failed for:', key, error);
-                    }
+                    debugLog('[RequestThrottler] Request failed for:', key, error);
                     reject(error);
                 } finally {
                     this.pending.delete(key);
                 }
             }, delay);
-            
-            // Store abort controller if available
-            if (fn.abort && typeof fn.abort === 'function') {
-                abortController = fn.abort;
-            }
         });
-        
-        // Add abort method if available
-        if (abortController) {
-            promise.abort = () => {
-                if (this.debug) {
-                    console.log('[RequestThrottler] Aborting request for:', key);
-                }
-                abortController.abort();
-                this.pending.delete(key);
-            };
-        }
-        
+
         this.pending.set(key, promise);
         return promise;
     },
@@ -95,25 +67,6 @@ const RequestThrottler = {
         } else {
             this.cache.clear();
         }
-    },
-    
-    /**
-     * Enable or disable debug logging
-     */
-    setDebug(enabled) {
-        this.debug = enabled;
-    },
-    
-    /**
-     * Get statistics about pending requests and cache
-     */
-    getStats() {
-        return {
-            pendingCount: this.pending.size,
-            cacheSize: this.cache.size,
-            pendingKeys: Array.from(this.pending.keys()),
-            cacheKeys: Array.from(this.cache.keys())
-        };
     }
 };
 
@@ -123,6 +76,29 @@ const PluginAPI = {
      */
     baseURL: '/api/v3',
     
+    /**
+     * The endpoint, if it is a path under baseURL; throws INVALID_ENDPOINT
+     * otherwise. Every endpoint is one of this client's own API paths, so
+     * anything that could leave that path -- "//host", a backslash, a ".."
+     * segment, whitespace or control characters -- is a bug, not a request.
+     *
+     * @param {string} endpoint - API endpoint, starting with "/"
+     * @returns {string} The same endpoint
+     */
+    checkEndpoint(endpoint) {
+        const path = typeof endpoint === 'string' ? endpoint.split(/[?#]/)[0] : '';
+        if (!path.startsWith('/') || path.startsWith('//') ||
+                /[\\\s]/.test(endpoint) ||
+                Array.from(endpoint).some(ch => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f) ||
+                path.split('/').some(segment => segment === '..' || segment === '.')) {
+            throw {
+                error_code: 'INVALID_ENDPOINT',
+                message: `Not an API endpoint: ${String(endpoint)}`
+            };
+        }
+        return endpoint;
+    },
+
     /**
      * Make an API request with throttling and caching.
      * 
@@ -141,7 +117,7 @@ const PluginAPI = {
         const requestKey = `${method}:${endpoint}:${data ? JSON.stringify(data) : ''}`;
         
         const makeRequest = async () => {
-            const url = `${this.baseURL}${endpoint}`;
+            const url = `${this.baseURL}${this.checkEndpoint(endpoint)}`;
             const options = {
                 method,
                 headers: {
@@ -153,51 +129,72 @@ const PluginAPI = {
                 options.body = JSON.stringify(data);
             }
             
+            // NETWORK_ERROR means only that fetch() itself rejected: no HTTP
+            // answer arrived (connection refused/reset, e.g. the web service
+            // restarting). Callers retry that (install_manager.js updateAll).
+            // Any HTTP response is the server's -- or a proxy's -- answer, so
+            // a 502 HTML page or a JSON error without error_code is API_ERROR
+            // and is not retried.
+            let response;
             try {
-                const response = await fetch(url, options);
-                const responseData = await response.json();
-                
-                if (!response.ok) {
-                    // Handle structured errors
-                    if (responseData.error_code) {
-                        throw responseData;
-                    }
-                    throw new Error(responseData.message || `HTTP ${response.status}`);
-                }
-                
-                return responseData;
+                // url is baseURL plus an endpoint checkEndpoint() accepted: a
+                // path on this origin's API, never a caller-chosen host.
+                response = await fetch(url, options); // nosemgrep
             } catch (error) {
-                // Re-throw structured errors
-                if (error.error_code) {
-                    throw error;
-                }
-                // Wrap network errors
                 throw {
                     error_code: 'NETWORK_ERROR',
-                    message: error.message || 'Network error',
+                    message: (error && error.message) || 'Network error',
                     original_error: error
                 };
             }
+
+            let responseData = null;
+            let parseError = null;
+            try {
+                responseData = await response.json();
+            } catch (error) {
+                parseError = error;
+            }
+
+            if (!response.ok) {
+                // Handle structured errors
+                if (responseData && responseData.error_code) {
+                    throw responseData;
+                }
+                throw {
+                    error_code: 'API_ERROR',
+                    status: response.status,
+                    message: (responseData && responseData.message) || `HTTP ${response.status}`,
+                    original_error: parseError || undefined
+                };
+            }
+
+            if (parseError) {
+                throw {
+                    error_code: 'API_ERROR',
+                    status: response.status,
+                    message: `Unreadable response from the server (HTTP ${response.status})`,
+                    original_error: parseError
+                };
+            }
+
+            return responseData;
         };
         
         // Use throttling for GET requests, immediate execution for POST/PUT/DELETE
         if (useThrottle && method === 'GET') {
             return await RequestThrottler.throttle(requestKey, makeRequest, 100);
-        } else {
+        } else if (method === 'GET') {
             return await makeRequest();
+        } else {
+            // A write (install, uninstall, toggle, config save) can change any
+            // cached GET, e.g. the installed list; drop the cache once it lands.
+            try {
+                return await makeRequest();
+            } finally {
+                RequestThrottler.clearCache();
+            }
         }
-    },
-    
-    /**
-     * Batch multiple requests together for better performance
-     * 
-     * @param {Array} requests - Array of {endpoint, method, data} objects
-     * @returns {Promise<Array>} Array of response data
-     */
-    async batch(requests) {
-        return Promise.all(requests.map(req => 
-            this.request(req.endpoint, req.method || 'GET', req.data || null, false)
-        ));
     },
     
     /**
@@ -223,83 +220,6 @@ const PluginAPI = {
     },
     
     /**
-     * Toggle plugin enabled/disabled.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @param {boolean} enabled - Whether plugin should be enabled
-     * @returns {Promise<Object>} Response data
-     */
-    async togglePlugin(pluginId, enabled) {
-        return await this.request('/plugins/toggle', 'POST', {
-            plugin_id: pluginId,
-            enabled: enabled
-        });
-    },
-    
-    /**
-     * Get plugin configuration.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @returns {Promise<Object>} Plugin configuration
-     */
-    async getPluginConfig(pluginId) {
-        const response = await this.request(`/plugins/config?plugin_id=${pluginId}`);
-        return response.data || {};
-    },
-    
-    /**
-     * Save plugin configuration.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @param {Object} config - Configuration data
-     * @returns {Promise<Object>} Response data
-     */
-    async savePluginConfig(pluginId, config) {
-        return await this.request('/plugins/config', 'POST', {
-            plugin_id: pluginId,
-            config: config
-        });
-    },
-    
-    /**
-     * Reset plugin configuration to defaults.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @returns {Promise<Object>} Response data
-     */
-    async resetPluginConfig(pluginId) {
-        return await this.request(`/plugins/config/reset?plugin_id=${pluginId}`, 'POST');
-    },
-    
-    /**
-     * Get plugin schema.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @returns {Promise<Object>} Plugin schema
-     */
-    async getPluginSchema(pluginId) {
-        const response = await this.request(`/plugins/schema?plugin_id=${pluginId}`);
-        return response.data?.schema || null;
-    },
-    
-    /**
-     * Install plugin from store.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @param {string} branch - Optional branch name to install from
-     * @returns {Promise<Object>} Response data
-     */
-    async installPlugin(pluginId, branch = null) {
-        const data = {
-            plugin_id: pluginId
-        };
-        if (branch) {
-            data.branch = branch;
-        }
-        return await this.request('/plugins/install', 'POST', data);
-    },
-    
-    /**
      * Update plugin.
      * 
      * @param {string} pluginId - Plugin identifier
@@ -312,28 +232,6 @@ const PluginAPI = {
     },
     
     /**
-     * Uninstall plugin.
-     * 
-     * @param {string} pluginId - Plugin identifier
-     * @returns {Promise<Object>} Response data
-     */
-    async uninstallPlugin(pluginId) {
-        return await this.request('/plugins/uninstall', 'POST', {
-            plugin_id: pluginId
-        });
-    },
-    
-    /**
-     * Get plugin store.
-     * 
-     * @returns {Promise<Array>} List of available plugins
-     */
-    async getPluginStore() {
-        const response = await this.request('/plugins/store/list');
-        return response.data || [];
-    },
-    
-    /**
      * Get plugin health.
      * 
      * @param {string} pluginId - Optional plugin identifier (null for all)
@@ -341,7 +239,7 @@ const PluginAPI = {
      */
     async getPluginHealth(pluginId = null) {
         const endpoint = pluginId
-            ? `/plugins/health/${pluginId}`
+            ? `/plugins/health/${encodeURIComponent(pluginId)}`
             : '/plugins/health';
         const response = await this.request(endpoint);
         return response.data || {};
@@ -355,7 +253,7 @@ const PluginAPI = {
      */
     async getPluginMetrics(pluginId = null) {
         const endpoint = pluginId
-            ? `/plugins/metrics/${pluginId}`
+            ? `/plugins/metrics/${encodeURIComponent(pluginId)}`
             : '/plugins/metrics';
         const response = await this.request(endpoint);
         return response.data || {};
