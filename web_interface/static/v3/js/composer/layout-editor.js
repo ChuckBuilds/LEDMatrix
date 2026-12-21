@@ -30,7 +30,8 @@
     let cur = obj;
     for (const k of path) {
       if (cur === null || typeof cur !== 'object' || UNSAFE_KEYS.has(k)) return undefined;
-      if (!Object.prototype.hasOwnProperty.call(cur, k)) return undefined;
+      if (!Object.hasOwn(cur, k)) return undefined;
+      // nosemgrep: javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop.prototype-pollution-loop -- a read, own properties only, and __proto__/constructor/prototype are refused above.
       cur = cur[k];
     }
     return cur;
@@ -42,6 +43,7 @@
       const k = path[i];
       if (UNSAFE_KEYS.has(k)) return;
       if (cur[k] === null || typeof cur[k] !== 'object' || Array.isArray(cur[k])) cur[k] = {};
+      // nosemgrep: javascript.lang.security.audit.prototype-pollution.prototype-pollution-loop.prototype-pollution-loop -- __proto__/constructor/prototype are refused above, so every step is an own data property.
       cur = cur[k];
     }
     const last = path[path.length - 1];
@@ -131,7 +133,7 @@
           this.pluginId = '';
           await this.$nextTick();
           this.pluginId = id;
-        } catch (e) {
+        } catch {
           this.setStatus('Could not list plugins', 'error');
         }
         this.buildSizes();
@@ -141,6 +143,7 @@
       buildSizes() {
         const seen = new Set();
         const out = [];
+        // biome-ignore lint/correctness/useQwikValidLexicalScope: not Qwik -- this is an Alpine.js component, and the rule is about Qwik's $() serialization boundary, which does not exist here.
         const add = (w, h, label) => {
           const key = w + 'x' + h;
           if (seen.has(key)) return;
@@ -164,7 +167,7 @@
             scalable: e.scalable !== false,
             nativeSize: e.native_size || null,
           })).filter((f) => f.filename).sort((a, b) => a.label.localeCompare(b.label));
-        } catch (e) {
+        } catch {
           this.fonts = [];
         }
       },

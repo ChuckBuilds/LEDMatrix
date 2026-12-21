@@ -1228,7 +1228,8 @@ def layout_render(plugin_id):
     if not _LAYOUT_RENDER_LOCK.acquire(timeout=_LAYOUT_RENDER_TIMEOUT_S):
         return jsonify({'status': 'error', 'message': 'Another preview is still rendering'}), 503
     try:
-        proc = subprocess.run(  # nosec B603 - fixed argv; the request travels on stdin
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit.dangerous-subprocess-use-audit, python.flask.security.injection.subprocess-injection.subprocess-injection -- the argv is fixed (this interpreter, a fixed module); request data goes only to the child's stdin as JSON, never into argv or a shell.
+        proc = subprocess.run(  # nosec B603 - fixed argv; the request travels on stdin  # nosemgrep
             [sys.executable, '-m', 'src.plugin_system.layout_preview'],
             input=json.dumps(job), capture_output=True, text=True,
             cwd=str(root), env=env, timeout=_LAYOUT_RENDER_TIMEOUT_S, check=False,

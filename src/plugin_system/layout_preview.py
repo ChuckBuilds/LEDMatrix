@@ -35,11 +35,14 @@ import base64
 import copy
 import io
 import json
+import logging
 import os
 import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 # Style fields the editor can change on an element, and layout fields.
 STYLE_FIELDS = ('font', 'font_size', 'text_color', 'visible', 'align')
@@ -291,8 +294,8 @@ class _Renderer:
         if callable(cleanup):
             try:
                 cleanup()
-            except Exception:  # noqa: BLE001 - best effort
-                pass
+            except Exception as e:  # noqa: BLE001 - best effort; the frame is already captured
+                logger.debug('cleanup() of %s raised %s', self.plugin_id, e)
         return image
 
 
