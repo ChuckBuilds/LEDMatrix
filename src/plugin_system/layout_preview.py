@@ -1,0 +1,391 @@
+"""Render a plugin for the visual layout editor, and find its elements.
+
+The layout editor (web_interface/blueprints/composer.py, /composer/layout)
+lets a user click and drag the text and logos of an *installed* plugin. Every
+change it makes is an ordinary ``customization.*`` config value -- the same
+keys the style-editor widget writes (see docs/PLUGIN_ELEMENT_STYLING.md) -- so
+the plugin's code is never touched and updates keep working.
+
+To draw selection boxes the editor needs to know where each element is on the
+panel, and no plugin reports that. It is measured instead, by rendering the
+same screen a few extra times with one element changed and diffing:
+
+* a style element with a colour is drawn once in a probe colour -- the pixels
+  that change are that element;
+* a layout element with offsets is pushed off the panel -- the pixels that
+  change are where it was.
+
+That works for any plugin that honours its own customization block, with no
+per-plugin code. An element the probe cannot see (not on this screen, or the
+plugin ignores the setting) comes back with no box and is listed separately.
+
+Rendering runs plugin code, so the web UI calls this in a subprocess
+(``python -m src.plugin_system.layout_preview`` with a JSON request on stdin):
+a plugin that hangs, leaks or crashes cannot take the web server with it, and
+the frozen clock the fixtures need never touches the web process.
+
+Fixtures come from the plugin's own ``test/harness.json`` (the deterministic
+config, seeded cache and frozen time its golden images use), so a scoreboard
+shows a game even in the off-season. Without one, the plugin renders live.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import io
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+# Style fields the editor can change on an element, and layout fields.
+STYLE_FIELDS = ('font', 'font_size', 'text_color', 'visible', 'align')
+LAYOUT_FIELDS = ('x_offset', 'y_offset', 'scale')
+
+MAX_DIMENSION = 512
+# Probe renders are cheap individually but a scoreboard has ~14 elements.
+MAX_PROBES = 40
+
+
+def _props(block: Any) -> Dict[str, Any]:
+    if isinstance(block, dict) and isinstance(block.get('properties'), dict):
+        return block['properties']
+    return {}
+
+
+def describe_elements(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """The editable elements a plugin's config schema declares.
+
+    Returns ``{"style": {key: {field: prop}}, "layout": {key: {field: prop}},
+    "modes": [...]}`` from the *expanded* customization block, so
+    ``x-style-elements`` declarations and adopted hand-written blocks both
+    count. Only blocks that ``element_style`` itself treats as style elements
+    are offered, which keeps out look-alikes such as a goal card's settings.
+    """
+    from src import element_style as es
+
+    expanded = es.expand_style_elements(schema or {})
+    custom = _props(expanded).get('customization') or {}
+    style: Dict[str, Dict[str, Any]] = {}
+    for key, block in _props(custom).items():
+        if key in ('layout', 'modes') or not es._looks_like_style_block(block):
+            continue
+        fields = {f: p for f, p in _props(block).items() if f in STYLE_FIELDS}
+        if fields:
+            style[key] = fields
+
+    layout: Dict[str, Dict[str, Any]] = {}
+    for key, block in _props(_props(custom).get('layout')).items():
+        fields = {f: p for f, p in _props(block).items()
+                  if f.endswith('_offset') or f == 'scale'}
+        if fields:
+            layout[key] = fields
+
+    modes = custom.get('x-style-modes') or []
+    return {
+        'style': style,
+        'layout': layout,
+        'modes': [m for m in modes if isinstance(m, str)],
+    }
+
+
+def style_mode_for(display_mode: str, style_modes: List[str]) -> Optional[str]:
+    """Which ``customization.modes`` entry a display mode reads, if any.
+
+    Scoreboards name their screens ``nhl_live``, ``nfl_recent`` ...; the style
+    modes are ``live`` / ``recent`` / ``upcoming``. Longest match wins so a
+    mode named ``live_recent`` cannot be claimed by ``live``.
+    """
+    best = None
+    for m in style_modes:
+        if display_mode == m or display_mode.endswith('_' + m):
+            if best is None or len(m) > len(best):
+                best = m
+    return best
+
+
+# ---------------------------------------------------------------------------
+# Probes
+# ---------------------------------------------------------------------------
+
+def _set_path(cfg: Dict[str, Any], path: List[str], value: Any) -> None:
+    node = cfg
+    for part in path[:-1]:
+        nxt = node.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            node[part] = nxt
+        node = nxt
+    node[path[-1]] = value
+
+
+def _pick_probe_color(image) -> Tuple[int, int, int]:
+    """A colour the base frame does not use, so every changed pixel is ours."""
+    used = set(image.convert('RGB').getdata())
+    for c in ((255, 0, 255), (0, 255, 255), (255, 255, 0), (1, 254, 129),
+              (254, 1, 130), (129, 1, 254)):
+        if c not in used:
+            return c
+    return (255, 0, 255)
+
+
+def build_probes(elements: Dict[str, Any], width: int, height: int,
+                 style_mode: Optional[str], probe_color: Tuple[int, int, int]
+                 ) -> List[Tuple[str, str, List[Tuple[List[str], Any]]]]:
+    """``(kind, key, [(config path, value), ...])`` for every element.
+
+    A probe sets the value in the base block *and* in the active mode's
+    override, so a user override on that mode cannot hide the probe.
+    """
+    def both(sub: List[str], value: Any) -> List[Tuple[List[str], Any]]:
+        sets = [(['customization'] + sub, value)]
+        if style_mode:
+            sets.append((['customization', 'modes', style_mode] + sub, value))
+        return sets
+
+    probes = []
+    for key, fields in elements['style'].items():
+        if 'text_color' in fields:
+            probes.append(('style', key, both([key, 'text_color'], list(probe_color))))
+        elif 'visible' in fields:
+            probes.append(('style', key, both([key, 'visible'], False)))
+    for key, fields in elements['layout'].items():
+        # Off the bottom (or the right, for an x-only element) by a whole
+        # panel, so the element leaves no part of itself behind.
+        y_fields = [f for f in fields if f.endswith('_offset') and f.startswith('y')]
+        x_fields = [f for f in fields if f.endswith('_offset') and not f.startswith('y')]
+        sets: List[Tuple[List[str], Any]] = []
+        if y_fields:
+            for f in y_fields:
+                sets += both(['layout', key, f], height * 2)
+        elif x_fields:
+            for f in x_fields:
+                sets += both(['layout', key, f], width * 2)
+        if sets:
+            probes.append(('layout', key, sets))
+    return probes[:MAX_PROBES]
+
+
+def diff_mask(a, b):
+    """1-bit mask of the pixels that differ between two frames."""
+    from PIL import ImageChops
+    return ImageChops.difference(a.convert('RGB'), b.convert('RGB')).convert('L').point(
+        lambda v: 255 if v else 0).convert('1')
+
+
+def diff_bbox(a, b) -> Optional[List[int]]:
+    """Bounding box ``[x0, y0, x1, y1]`` (exclusive) of pixels that differ."""
+    box = diff_mask(a, b).getbbox()
+    return list(box) if box else None
+
+
+def _count(mask) -> int:
+    return mask.histogram()[-1] if mask is not None else 0
+
+
+def link_styles(style_masks: Dict[str, Any], layout_masks: Dict[str, Any],
+                threshold: float = 0.3) -> Dict[str, List[str]]:
+    """Which layout elements each text style actually draws.
+
+    By pixels, not boxes: one style can colour the status line *and* the date
+    at opposite edges, and its bounding box then covers the score between
+    them although it draws none of it.
+    """
+    from PIL import ImageChops
+    links: Dict[str, List[str]] = {}
+    for sk, smask in style_masks.items():
+        hits = []
+        for lk, lmask in layout_masks.items():
+            n = _count(lmask)
+            if smask is None or not n:
+                continue
+            if _count(ImageChops.logical_and(smask, lmask)) / n >= threshold:
+                hits.append(lk)
+        links[sk] = hits
+    return links
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+def _deep_merge(base: Dict[str, Any], over: Dict[str, Any]) -> Dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _png_b64(image) -> str:
+    buf = io.BytesIO()
+    image.convert('RGB').save(buf, format='PNG')
+    return base64.b64encode(buf.getvalue()).decode('ascii')
+
+
+class _Renderer:
+    """Renders one plugin screen with config overlays, sharing one cache."""
+
+    def __init__(self, plugin_id: str, plugin_dir: Path, width: int, height: int,
+                 user_config: Dict[str, Any], use_fixtures: bool):
+        from src.plugin_system.testing import MockCacheManager
+        from src.plugin_system.testing.loading import (
+            build_full_config, load_harness_spec, load_manifest)
+
+        self.plugin_id = plugin_id
+        self.plugin_dir = plugin_dir
+        self.width, self.height = width, height
+        self.manifest = load_manifest(plugin_dir)
+        spec = load_harness_spec(plugin_dir) if use_fixtures else {}
+        self.has_fixtures = bool(spec)
+        # Schema defaults, then the fixture config (so a scoreboard has games),
+        # then what the user has saved -- minus enabled/league switches that
+        # would empty the fixture -- so their current look is the start point.
+        self.config = build_full_config(plugin_dir, spec, {})
+        saved_custom = (user_config or {}).get('customization')
+        if isinstance(saved_custom, dict):
+            self.config = _deep_merge(self.config, {'customization': saved_custom})
+        self.freeze_time = spec.get('freeze_time')
+        self.run_update = not spec.get('skip_update', False)
+        self.cache = MockCacheManager()
+        for k, v in (spec.get('mock_data_contents') or {}).items():
+            self.cache.set(k, v)
+
+    def modes(self) -> List[str]:
+        from src.plugin_system.testing.harness import _instantiate, list_modes
+        from src.plugin_system.testing.visual_display_manager import VisualTestDisplayManager
+        dm = VisualTestDisplayManager(width=self.width, height=self.height)
+        inst = _instantiate(self.plugin_id, self.manifest, self.plugin_dir,
+                            self.config, {}, dm, self.cache)
+        return list_modes(inst, self.manifest, self.plugin_id)
+
+    def render(self, mode: str, overlay: Dict[str, Any]):
+        from src.plugin_system.testing.harness import (
+            _TOLERATED_UPDATE_ERRORS, _has_content, _instantiate, _render_mode,
+            _render_mode_again)
+        from src.plugin_system.testing.visual_display_manager import VisualTestDisplayManager
+
+        dm = VisualTestDisplayManager(width=self.width, height=self.height)
+        cfg = _deep_merge(self.config, overlay)
+        inst = _instantiate(self.plugin_id, self.manifest, self.plugin_dir,
+                            cfg, {}, dm, self.cache)
+        if self.run_update:
+            try:
+                inst.update()
+            except _TOLERATED_UPDATE_ERRORS:
+                pass
+        _render_mode(inst, mode)
+        image = dm.get_image().copy()
+        # A scroll or transition can start blank; give it a few frames.
+        tries = 0
+        while not _has_content(image) and tries < 8:
+            _render_mode_again(inst, mode)
+            image = dm.get_image().copy()
+            tries += 1
+        cleanup = getattr(inst, 'cleanup', None)
+        if callable(cleanup):
+            try:
+                cleanup()
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+        return image
+
+
+def _freeze(freeze_time: Optional[str]):
+    import contextlib
+    if not freeze_time:
+        return contextlib.nullcontext()
+    try:
+        from freezegun import freeze_time as ft
+    except ImportError:
+        return contextlib.nullcontext()
+    return ft(freeze_time)
+
+
+def run(request: Dict[str, Any]) -> Dict[str, Any]:
+    """Handle one editor request. See the module docstring for the protocol.
+
+    Request keys: ``plugin_id``, ``plugin_dir``, ``width``, ``height``,
+    ``mode`` (optional; first mode if omitted), ``user_config`` (the plugin's
+    saved config), ``customization`` (the editor's unsaved changes, merged
+    over it), ``probe`` (bool: also locate elements), ``fixtures`` (bool,
+    default true).
+    """
+    started = time.monotonic()
+    plugin_id = str(request['plugin_id'])
+    plugin_dir = Path(request['plugin_dir'])
+    width = max(1, min(MAX_DIMENSION, int(request.get('width') or 128)))
+    height = max(1, min(MAX_DIMENSION, int(request.get('height') or 32)))
+
+    schema_path = plugin_dir / 'config_schema.json'
+    schema = json.loads(schema_path.read_text(encoding='utf-8')) if schema_path.exists() else {}
+    elements = describe_elements(schema)
+
+    r = _Renderer(plugin_id, plugin_dir, width, height,
+                  request.get('user_config') or {}, request.get('fixtures', True))
+    with _freeze(r.freeze_time):
+        modes = r.modes()
+        mode = request.get('mode') or (modes[0] if modes else plugin_id)
+        style_mode = style_mode_for(mode, elements['modes'])
+        overlay = {'customization': request.get('customization') or {}}
+        base = r.render(mode, overlay)
+
+        boxes: Dict[str, Dict[str, Optional[List[int]]]] = {'style': {}, 'layout': {}}
+        masks: Dict[str, Dict[str, Any]] = {'style': {}, 'layout': {}}
+        if request.get('probe'):
+            color = _pick_probe_color(base)
+            for kind, key, sets in build_probes(elements, width, height, style_mode, color):
+                probe_overlay = copy.deepcopy(overlay)
+                for path, value in sets:
+                    _set_path(probe_overlay, path, value)
+                try:
+                    mask = diff_mask(base, r.render(mode, probe_overlay))
+                except Exception:  # noqa: BLE001 - one bad probe is not fatal
+                    mask = None
+                box = mask.getbbox() if mask is not None else None
+                boxes[kind][key] = list(box) if box else None
+                masks[kind][key] = mask if box else None
+
+    return {
+        'status': 'success',
+        'plugin_id': plugin_id,
+        'width': width,
+        'height': height,
+        'modes': modes,
+        'mode': mode,
+        'style_mode': style_mode,
+        'style_modes': elements['modes'],
+        'has_fixtures': r.has_fixtures,
+        'image': _png_b64(base),
+        'elements': elements,
+        'boxes': boxes,
+        'links': link_styles(masks['style'], masks['layout']) if request.get('probe') else {},
+        # What the user has saved, so the editor can show current values.
+        'saved_customization': (request.get('user_config') or {}).get('customization') or {},
+        'elapsed_ms': int((time.monotonic() - started) * 1000),
+    }
+
+
+def main() -> int:
+    os.environ.setdefault('EMULATOR', 'true')
+    # Plugin and core logging go to stderr; stdout carries only the result.
+    real_stdout = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        request = json.load(sys.stdin)
+        result = run(request)
+    except Exception as e:  # noqa: BLE001 - reported to the caller, not raised
+        result = {'status': 'error', 'message': f'{type(e).__name__}: {e}'}
+    sys.stdout = real_stdout
+    json.dump(result, sys.stdout)
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

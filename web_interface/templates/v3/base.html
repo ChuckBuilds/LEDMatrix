@@ -577,6 +577,10 @@
                             class="nav-tab">
                         <i class="fas fa-font" aria-hidden="true"></i>Fonts
                     </button>
+                    {# Separate pages, not tabs: they need the whole window. #}
+                    <a href="/composer/layout/" class="nav-tab">
+                        <i class="fas fa-object-group" aria-hidden="true"></i>Layout Editor
+                    </a>
                     <button @click="activeTab = 'logs'"
                             :class="activeTab === 'logs' ? 'nav-tab-active' : ''"
                             class="nav-tab">

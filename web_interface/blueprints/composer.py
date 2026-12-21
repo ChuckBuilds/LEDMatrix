@@ -7,6 +7,13 @@ Routes:
   POST /composer/api/install  — Write plugin directly to plugins_dir
   GET  /composer/api/fonts/<name> — Serve TTF font files for canvas rendering
   GET  /composer/api/validate-id/<id> — Check if a plugin ID is already taken
+
+Layout editor (restyle and move the elements of an installed plugin):
+  GET  /composer/layout/[<id>]              — Layout editor page
+  GET  /composer/api/layout/plugins         — Installed plugins it can edit
+  POST /composer/api/layout/<id>/render     — Render a screen, optionally
+                                              locating its elements
+Saving goes through the regular POST /api/v3/plugins/config.
 """
 import ast
 import io
@@ -16,6 +23,9 @@ import keyword
 import logging
 import os
 import re
+import subprocess  # nosec B404 - fixed argv, no shell
+import sys
+import threading
 from typing import Optional
 import zipfile
 from datetime import datetime
@@ -1090,3 +1100,152 @@ def load_plugin(plugin_id):
         'dataModel': {'configVars': config_vars, 'dataSources': [], 'computedVars': []},
     }
     return jsonify({'status': 'ok', 'source': 'schema_import', 'state': partial_state})
+
+
+# ── Layout editor ─────────────────────────────────────────────────────────────
+#
+# Renders run plugin code, so they happen in a child process
+# (src/plugin_system/layout_preview.py): a plugin that hangs or crashes costs
+# one request, not the web server. One at a time -- a Pi has little memory to
+# spare and each child imports the whole plugin.
+
+_LAYOUT_RENDER_TIMEOUT_S = 90
+_LAYOUT_RENDER_LOCK = threading.Lock()
+_LAYOUT_MAX_DIM = 512
+_LAYOUT_MODE_RE = re.compile(r'\A[A-Za-z0-9_.:-]{1,80}\Z')
+
+
+def _panel_size() -> tuple:
+    """The configured panel in pixels, falling back to 128x32."""
+    if not composer_bp.config_manager:
+        return 128, 32
+    try:
+        cfg = composer_bp.config_manager.load_config() or {}
+        hw = (cfg.get('display') or {}).get('hardware') or {}
+        # Same defaults as config.template.json.
+        rows = int(hw.get('rows') or 32)
+        cols = int(hw.get('cols') or 64)
+        chain = int(hw.get('chain_length') or 2)
+        parallel = int(hw.get('parallel') or 1)
+        ds = (cfg.get('display') or {}).get('double_sided') or {}
+        copies = int(ds.get('copies') or 1) if ds.get('enabled') else 1
+        width = cols * chain // max(1, copies)
+        height = rows * parallel
+        if 0 < width <= _LAYOUT_MAX_DIM and 0 < height <= _LAYOUT_MAX_DIM:
+            return width, height
+    except (TypeError, ValueError, AttributeError) as exc:
+        logger.debug('layout editor: unreadable display size (%s)', exc)
+    return 128, 32
+
+
+def _saved_plugin_config(plugin_id: str) -> dict:
+    if not composer_bp.config_manager:
+        return {}
+    try:
+        section = composer_bp.config_manager.load_config().get(plugin_id)
+    except Exception as exc:  # noqa: BLE001 - a preview must not fail on this
+        logger.warning('layout editor: could not load config for %s: %s', plugin_id, exc)
+        return {}
+    return section if isinstance(section, dict) else {}
+
+
+@composer_bp.route('/layout/')
+@composer_bp.route('/layout/<plugin_id>')
+def layout_editor(plugin_id=None):
+    if plugin_id is not None and not _PLUGIN_ID_RE.match(plugin_id):
+        plugin_id = None
+    return render_template('v3/layout_editor.html', plugin_id=plugin_id or '')
+
+
+@composer_bp.route('/api/layout/plugins')
+def layout_plugins():
+    """Installed plugins that declare at least one editable element."""
+    from src.plugin_system.layout_preview import describe_elements
+
+    width, height = _panel_size()
+    out = []
+    plugins_dir = Path(composer_bp.plugins_dir) if composer_bp.plugins_dir else None
+    if plugins_dir and plugins_dir.is_dir():
+        for entry in sorted(plugins_dir.iterdir()):
+            if not entry.is_dir() or _plugin_dir(entry.name) is None:
+                continue
+            manifest_path = entry / 'manifest.json'
+            schema_path = entry / 'config_schema.json'
+            if not manifest_path.exists() or not schema_path.exists():
+                continue
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                described = describe_elements(json.loads(schema_path.read_text(encoding='utf-8')))
+            except (OSError, ValueError) as exc:
+                logger.warning('layout editor: skipping %s (%s)', entry.name, exc)
+                continue
+            count = len(set(described['style']) | set(described['layout']))
+            if not count:
+                continue
+            out.append({
+                'id': entry.name,
+                'name': manifest.get('name', entry.name),
+                'elements': count,
+                'has_fixtures': (entry / 'test' / 'harness.json').exists(),
+            })
+    return jsonify({'status': 'ok', 'plugins': out,
+                    'panel': {'width': width, 'height': height}})
+
+
+@composer_bp.route('/api/layout/<plugin_id>/render', methods=['POST'])
+def layout_render(plugin_id):
+    """Render one screen of an installed plugin with unsaved customization."""
+    plugin_dir = _plugin_dir(plugin_id)
+    if plugin_dir is None:
+        return jsonify({'status': 'error', 'message': 'Invalid plugin ID'}), 400
+    if not (plugin_dir / 'manifest.json').exists():
+        return jsonify({'status': 'error', 'message': 'Plugin not found'}), 404
+
+    data = request.get_json(silent=True) or {}
+    customization = data.get('customization') or {}
+    if not isinstance(customization, dict):
+        return jsonify({'status': 'error', 'message': 'customization must be an object'}), 400
+    mode = data.get('mode')
+    if mode is not None and not (isinstance(mode, str) and _LAYOUT_MODE_RE.match(mode)):
+        return jsonify({'status': 'error', 'message': 'Invalid mode'}), 400
+    panel_w, panel_h = _panel_size()
+    width = _safe_int(data.get('width'), panel_w, 1, _LAYOUT_MAX_DIM)
+    height = _safe_int(data.get('height'), panel_h, 1, _LAYOUT_MAX_DIM)
+
+    job = {
+        'plugin_id': plugin_id,
+        'plugin_dir': str(plugin_dir),
+        'width': width,
+        'height': height,
+        'mode': mode,
+        'customization': customization,
+        'user_config': _saved_plugin_config(plugin_id),
+        'probe': bool(data.get('probe')),
+        'fixtures': data.get('fixtures', True) is not False,
+    }
+    root = Path(composer_bp.project_root or Path(__file__).resolve().parents[2])
+    env = dict(os.environ, EMULATOR='true', PYTHONPATH=str(root))
+    if not _LAYOUT_RENDER_LOCK.acquire(timeout=_LAYOUT_RENDER_TIMEOUT_S):
+        return jsonify({'status': 'error', 'message': 'Another preview is still rendering'}), 503
+    try:
+        proc = subprocess.run(  # nosec B603 - fixed argv; the request travels on stdin
+            [sys.executable, '-m', 'src.plugin_system.layout_preview'],
+            input=json.dumps(job), capture_output=True, text=True,
+            cwd=str(root), env=env, timeout=_LAYOUT_RENDER_TIMEOUT_S, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning('layout editor: render of %s timed out', plugin_id)
+        return jsonify({'status': 'error', 'message': 'The plugin took too long to render'}), 504
+    finally:
+        _LAYOUT_RENDER_LOCK.release()
+
+    try:
+        result = json.loads(proc.stdout or '{}')
+    except ValueError:
+        result = {}
+    if result.get('status') != 'success':
+        logger.warning('layout editor: render of %s failed: %s | %s', plugin_id,
+                       result.get('message'), (proc.stderr or '')[-2000:])
+        return jsonify({'status': 'error',
+                        'message': 'The plugin could not be rendered. See the web service log.'}), 502
+    return jsonify(result)

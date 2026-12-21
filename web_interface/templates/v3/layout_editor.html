@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Layout Editor — LEDMatrix</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3/vendor/fontawesome/css/all.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3/tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3/app.css') }}">
+  <style>
+    [x-cloak] { display: none !important; }
+    body { background: #111318; color: #e5e7eb; }
+    .le-panel { background: #181b22; border-color: #2a2f3a; }
+    .le-input { background: #0f1116; border: 1px solid #2f3542; color: #e5e7eb; border-radius: 4px; padding: 2px 6px; font-size: 0.8rem; }
+    .le-input:disabled { opacity: 0.5; }
+    .le-label { font-size: 0.68rem; letter-spacing: 0.05em; text-transform: uppercase; color: #8b93a3; }
+    .le-btn { border: 1px solid #2f3542; border-radius: 4px; padding: 3px 10px; font-size: 0.8rem; color: #d1d5db; background: #1d212a; }
+    .le-btn:hover:not(:disabled) { background: #262b36; }
+    .le-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .le-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .le-btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .le-item { font-size: 0.8rem; padding: 3px 8px; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .le-item:hover { background: #222733; }
+    .le-item.active { background: #1e3a8a; color: #fff; }
+    .le-item.missing { color: #6b7280; }
+    .le-changed { color: #fbbf24; }
+    #le-stage { position: relative; display: inline-block; line-height: 0; }
+    #le-stage canvas { display: block; }
+    #le-overlay { position: absolute; left: 0; top: 0; cursor: default; touch-action: none; }
+    .le-spinner { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(17,19,24,0.55); color: #e5e7eb; font-size: 0.85rem; line-height: 1.4; }
+  </style>
+</head>
+<body>
+<div id="le-app" x-data='layoutEditor({{ plugin_id|tojson }})' x-cloak class="flex flex-col h-screen">
+
+  <!-- Header -->
+  <header class="le-panel border-b flex items-center gap-3 px-3 flex-shrink-0" style="height:46px">
+    <a href="/v3" class="text-gray-400 hover:text-gray-200 text-sm" title="Back to LEDMatrix"><i class="fas fa-arrow-left"></i></a>
+    <span class="font-semibold text-sm"><i class="fas fa-object-group mr-1 text-blue-400"></i>Layout Editor</span>
+    <span class="text-xs px-1.5 py-0.5 rounded bg-gray-700 text-gray-300">Beta</span>
+
+    <select class="le-input ml-3" style="min-width:12rem" x-model="pluginId" @change="selectPlugin()" aria-label="Plugin">
+      <option value="">Choose a plugin…</option>
+      <template x-for="p in plugins" :key="p.id">
+        <option :value="p.id" x-text="p.name + ' (' + p.elements + ')'"></option>
+      </template>
+    </select>
+
+    <template x-if="modes.length > 1">
+      <select class="le-input" x-model="mode" @change="loadScreen(true)" aria-label="Screen">
+        <template x-for="m in modes" :key="m"><option :value="m" x-text="m"></option></template>
+      </select>
+    </template>
+
+    <select class="le-input" x-model="sizeKey" @change="loadScreen(true)" aria-label="Preview size" x-show="pluginId">
+      <template x-for="s in sizes" :key="s.key"><option :value="s.key" x-text="s.label"></option></template>
+    </select>
+
+    <div class="flex-1"></div>
+    <span class="text-xs" :class="statusClass" x-text="status"></span>
+    <a class="le-btn" href="/composer/" title="Build a new plugin from scratch"><i class="fas fa-pencil-alt mr-1"></i>New plugin</a>
+    <button class="le-btn" :disabled="!dirty || busy" @click="discard()"><i class="fas fa-undo mr-1"></i>Discard</button>
+    <button class="le-btn le-btn-primary" :disabled="!dirty || busy" @click="save()"><i class="fas fa-save mr-1"></i>Save</button>
+  </header>
+
+  <div class="flex flex-1 min-h-0">
+
+    <!-- Element list -->
+    <aside class="le-panel border-r w-56 flex-shrink-0 overflow-y-auto p-2" x-show="pluginId">
+      <div class="le-label mb-1">On this screen</div>
+      <template x-for="it in items.filter(i => i.box)" :key="it.id">
+        <div class="le-item" :class="{active: selectedId === it.id}" @click="select(it.id)" @mouseenter="hoverId = it.id; draw()" @mouseleave="hoverId = null; draw()">
+          <span x-text="it.label"></span>
+          <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)" title="Unsaved change"></i>
+        </div>
+      </template>
+      <div class="text-xs text-gray-500 px-2" x-show="!loading && items.filter(i => i.box).length === 0">Nothing detected yet.</div>
+
+      <div class="le-label mt-3 mb-1" x-show="items.some(i => !i.box)">Not on this screen</div>
+      <template x-for="it in items.filter(i => !i.box)" :key="it.id">
+        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" title="Not drawn on this screen with the sample data, or the plugin ignores this setting. You can still edit it.">
+          <span x-text="it.label"></span>
+          <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)"></i>
+        </div>
+      </template>
+    </aside>
+
+    <!-- Stage -->
+    <main class="flex-1 min-w-0 overflow-auto p-6 flex flex-col items-center" x-ref="main">
+      <div x-show="!pluginId" class="text-center text-gray-400 mt-16 max-w-md" style="line-height:1.6">
+        <i class="fas fa-object-group text-4xl mb-3 text-gray-600"></i>
+        <p class="mb-2">Pick an installed plugin to move and restyle what it shows.</p>
+        <p class="text-xs text-gray-500">Changes are saved as the plugin's normal settings, so plugin updates keep working.
+          Only plugins that declare editable elements are listed; see
+          <code>docs/PLUGIN_ELEMENT_STYLING.md</code> to add them to yours.</p>
+      </div>
+
+      <div x-show="pluginId">
+        <div id="le-stage" x-ref="stage">
+          <canvas x-ref="canvas"></canvas>
+          <canvas id="le-overlay" x-ref="overlay"
+                  @pointerdown="onPointerDown($event)" @pointermove="onPointerMove($event)"
+                  @pointerup="onPointerUp($event)" @pointerleave="onPointerLeave()"></canvas>
+          <div class="le-spinner" x-show="loading"><span x-text="loadingText"></span></div>
+        </div>
+        <div class="text-xs text-gray-500 mt-2 flex gap-4 flex-wrap" style="line-height:1.5">
+          <span x-text="width + '×' + height + ' · ' + scale + '×'"></span>
+          <span x-show="hasFixtures"><i class="fas fa-flask mr-1"></i>Sample data from the plugin's test fixtures</span>
+          <span x-show="!hasFixtures && pluginId"><i class="fas fa-wifi mr-1"></i>Live data (this plugin ships no sample data)</span>
+          <span>Click to select · drag to move · arrow keys nudge 1px (Shift: 5px)</span>
+        </div>
+        <div class="text-xs text-red-400 mt-2" x-show="error" x-text="error"></div>
+      </div>
+    </main>
+
+    <!-- Properties -->
+    <aside class="le-panel border-l w-72 flex-shrink-0 overflow-y-auto p-3" x-show="pluginId">
+      <template x-if="!selected">
+        <div class="text-xs text-gray-500 mt-4 text-center">Select an element on the display or in the list.</div>
+      </template>
+
+      <template x-if="selected">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-semibold text-sm" x-text="selected.label"></span>
+            <button class="le-btn" style="padding:1px 8px" @click="resetItem(selected)" title="Back to the plugin's defaults"><i class="fas fa-eraser mr-1"></i>Default</button>
+          </div>
+
+          <template x-if="styleModes.length && styleMode">
+            <div class="mb-3">
+              <div class="le-label mb-1">Apply changes to</div>
+              <div class="flex gap-1">
+                <button class="le-btn flex-1" :class="{'le-btn-primary': scope === 'all'}" @click="scope = 'all'">All screens</button>
+                <button class="le-btn flex-1" :class="{'le-btn-primary': scope === 'mode'}" @click="scope = 'mode'" x-text="'Only ' + styleMode"></button>
+              </div>
+            </div>
+          </template>
+
+          <!-- Position -->
+          <template x-if="selected.layoutKey">
+            <div class="mb-4">
+              <div class="le-label mb-1">Position</div>
+              <template x-for="f in layoutFieldNames(selected.layoutKey)" :key="f">
+                <div class="flex items-center gap-2 mb-1">
+                  <label class="text-xs text-gray-400 w-24" x-text="fieldLabel(f)"></label>
+                  <template x-if="f === 'scale'">
+                    <input type="range" class="flex-1" step="0.05"
+                           :min="layoutProp(selected.layoutKey, f).minimum ?? 0.3" :max="layoutProp(selected.layoutKey, f).maximum ?? 2"
+                           :value="layoutValue(selected.layoutKey, f)"
+                           @change="setLayout(selected.layoutKey, f, parseFloat($event.target.value), true)">
+                  </template>
+                  <input type="number" class="le-input w-20" :step="f === 'scale' ? 0.05 : 1"
+                         :value="layoutValue(selected.layoutKey, f)"
+                         @change="setLayout(selected.layoutKey, f, f === 'scale' ? parseFloat($event.target.value) : parseInt($event.target.value, 10), f === 'scale')">
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <!-- Text styles that draw in this element's area -->
+          <template x-for="sk in styleKeysFor(selected)" :key="sk">
+            <div class="mb-4 border-t pt-2" style="border-color:#2a2f3a">
+              <div class="le-label mb-1">
+                <span x-text="'Text style · ' + humanize(sk)"></span>
+              </div>
+              <div class="text-xs text-gray-500 mb-1" x-show="sharedWith(sk, selected).length" style="line-height:1.4">
+                Also used by <span x-text="sharedWith(sk, selected).join(', ')"></span>
+              </div>
+              <template x-if="styleProp(sk, 'font')">
+                <div class="flex items-center gap-2 mb-1">
+                  <label class="text-xs text-gray-400 w-16">Font</label>
+                  <select class="le-input flex-1" style="min-width:0" :value="styleValue(sk, 'font')" @change="setStyle(sk, 'font', $event.target.value, true)">
+                    <template x-for="f in fontsWith(styleValue(sk, 'font'))" :key="f.filename">
+                      <option :value="f.filename" x-text="f.label" :selected="f.filename === styleValue(sk, 'font')"></option>
+                    </template>
+                  </select>
+                </div>
+              </template>
+              <template x-if="styleProp(sk, 'font_size')">
+                <div class="flex items-center gap-2 mb-1">
+                  <label class="text-xs text-gray-400 w-16">Size</label>
+                  <input type="number" class="le-input w-20" :disabled="fixedSize(sk)"
+                         :min="styleProp(sk, 'font_size').minimum ?? 4" :max="styleProp(sk, 'font_size').maximum ?? 64"
+                         :value="fixedSize(sk) || styleValue(sk, 'font_size')"
+                         @change="setStyle(sk, 'font_size', parseInt($event.target.value, 10), true)">
+                  <span class="text-xs text-gray-500" x-show="fixedSize(sk)">fixed by font</span>
+                </div>
+              </template>
+              <template x-if="styleProp(sk, 'text_color')">
+                <div class="flex items-center gap-2 mb-1">
+                  <label class="text-xs text-gray-400 w-16">Colour</label>
+                  <input type="color" :value="toHex(styleValue(sk, 'text_color'))" @input="setStyle(sk, 'text_color', fromHex($event.target.value), false)">
+                  <span class="text-xs text-gray-500" x-text="(styleValue(sk, 'text_color') || []).join(', ')"></span>
+                </div>
+              </template>
+              <template x-if="styleProp(sk, 'align')">
+                <div class="flex items-center gap-2 mb-1">
+                  <label class="text-xs text-gray-400 w-16">Align</label>
+                  <select class="le-input" :value="styleValue(sk, 'align') || 'left'" @change="setStyle(sk, 'align', $event.target.value, true)">
+                    <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option>
+                  </select>
+                </div>
+              </template>
+              <template x-if="styleProp(sk, 'visible')">
+                <label class="flex items-center gap-2 text-xs text-gray-300 mt-1">
+                  <input type="checkbox" :checked="styleValue(sk, 'visible') !== false" @change="setStyle(sk, 'visible', $event.target.checked, true)">
+                  Show this element
+                </label>
+              </template>
+            </div>
+          </template>
+
+          <div class="text-xs text-gray-500" x-show="!selected.layoutKey && !styleKeysFor(selected).length">This element has nothing to edit.</div>
+        </div>
+      </template>
+    </aside>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='v3/js/composer/layout-editor.js') }}"></script>
+<script defer src="{{ url_for('static', filename='v3/js/alpinejs.min.js') }}"></script>
+</body>
+</html>

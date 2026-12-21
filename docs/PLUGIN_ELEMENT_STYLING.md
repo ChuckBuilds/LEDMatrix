@@ -122,14 +122,42 @@ for the `max` you declared is not offered at all.
 Uploaded fonts (Fonts tab) land in `assets/fonts/` and appear in the picker
 automatically.
 
+## The Layout Editor
+
+Everything declared here is also editable by pointing at it: **Layout Editor**
+in the web UI nav (`/composer/layout/<plugin-id>`, or *Edit visually* above a
+plugin's style editor). It shows the plugin's real output, rendered by the
+core, and lets the user click an element, drag it, nudge it with the arrow
+keys, and change its font, size and colour. Saving writes the same
+`customization.*` values the style editor does, through the normal config
+save, so nothing about your plugin changes.
+
+The editor finds your elements without any extra code. It re-renders the
+screen with one element changed at a time -- a probe colour for a text
+style, an offset that pushes a layout element off the panel -- and diffs the
+frames (`src/plugin_system/layout_preview.py`). For that to work well:
+
+* **Honour every setting you declare.** An element whose offset or colour
+  your code ignores cannot be found, and is listed as "not on this screen".
+* **Ship `test/harness.json` fixtures.** The editor renders with them (and
+  their frozen clock), so a scoreboard shows a game in the off-season.
+  Without fixtures it renders live data, which may be an empty screen.
+* **Name the style and layout entries for the same thing alike** where you
+  can (`status_text` in both). The editor folds a style into the element it
+  draws either by name or by pixels, but a shared name is unambiguous.
+
+Rendering runs in a subprocess with a timeout, so a plugin that hangs or
+crashes costs one preview, not the web UI.
+
 ## Checklist
 
 1. Declare `x-style-elements` (and `x-style-modes` if you have modes).
 2. Read through `self.styles`, passing your shipped values as `classic_*`.
 3. Honour `style.visible`, `style.offset` and `style.scale` where they apply.
-4. Confirm an untouched config renders identically:
+4. Open it in the Layout Editor: every element should get a box.
+5. Confirm an untouched config renders identically:
    `python scripts/check_plugin.py --plugin <id>`.
-5. Monorepo plugins: bump `manifest.json` and run `python update_registry.py`.
+6. Monorepo plugins: bump `manifest.json` and run `python update_registry.py`.
 
 See also: [docs/PLUGIN_CONFIGURATION_GUIDE.md](PLUGIN_CONFIGURATION_GUIDE.md),
 [docs/FONT_MANAGER.md](FONT_MANAGER.md).

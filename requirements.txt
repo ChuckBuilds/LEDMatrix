@@ -34,6 +34,12 @@ jsonschema>=4.20.0,<5.0.0
 # Requirement specifier parsing (plugin dependency satisfaction checks)
 packaging>=23.0,<27.0
 
+# Frozen clock for the web UI's Layout Editor previews, which replay a plugin's
+# test/harness.json fixtures at the date they were recorded (otherwise a
+# scoreboard's sample games fall outside its date window and nothing shows).
+# Only used in the preview subprocess. Also listed in requirements-test.txt.
+freezegun>=1.2,<2
+
 # Testing dependencies live in requirements-test.txt:
 #   pip install -r requirements.txt -r requirements-test.txt
 
