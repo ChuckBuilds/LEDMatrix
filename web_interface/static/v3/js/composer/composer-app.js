@@ -14,6 +14,13 @@
    them takes an attacker-supplied property name, so none can reach a
    prototype. Disabled per file rather than eight times inline. */
 
+// Deep-copy composer state. Values reached through `this` are Alpine reactive
+// Proxies, which structuredClone rejects (DataCloneError), so templates,
+// duplicate and copy/paste all threw. Everything here is plain JSON data.
+function composerClone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
 // ── Template library ─────────────────────────────────────────────────────────
 const COMPOSER_TEMPLATES = [
   {
@@ -400,6 +407,20 @@ function composerApp() {
       try { localStorage.setItem('ledmatrix_composer_recent_colors', JSON.stringify(this._recentColors)); } catch (_) {}
     },
 
+    // What the canvas shows for each config var: the user's preview value if
+    // they typed one, else the var's default, so a fresh template reads as a
+    // real display (HOME 0 AWAY 0) rather than a row of {placeholders}.
+    _effectivePreviewValues() {
+      const vals = {};
+      for (const cv of this.dataModel?.configVars || []) {
+        if (cv?.key && cv.default !== undefined && cv.default !== '') vals[cv.key] = cv.default;
+      }
+      for (const [k, v] of Object.entries(this._previewValues || {})) {
+        if (v !== undefined && v !== null && v !== '') vals[k] = v;
+      }
+      return vals;
+    },
+
     toggleRuler() {
       this.showRuler = !this.showRuler;
       this.render();
@@ -411,6 +432,11 @@ function composerApp() {
         if (!raw) return;
         const draft = JSON.parse(raw);
         if (!draft?.composer_version) return;
+        // A draft with nothing on the canvas isn't worth a prompt.
+        if (!Array.isArray(draft.elements) || draft.elements.length === 0) {
+          localStorage.removeItem(LS_KEY);
+          return;
+        }
         if (!confirm('Resume your last unsaved session?')) {
           localStorage.removeItem(LS_KEY);
           return;
@@ -526,7 +552,7 @@ function composerApp() {
     render(opts = {}) {
       window.ComposerCanvas.render(
         this.elements, this.selectedId, this.MATRIX_W, this.MATRIX_H, this.SCALE,
-        { bgColor: this.metadata.bgColor, showGuides: this.showGuides, showRuler: this.showRuler, blinkOff: this.blinkAnimating && this._blinkPhase, animTick: this.blinkAnimating ? this._animTick : null, previewValues: this._previewValues, ...opts },
+        { bgColor: this.metadata.bgColor, showGuides: this.showGuides, showRuler: this.showRuler, blinkOff: this.blinkAnimating && this._blinkPhase, animTick: this.blinkAnimating ? this._animTick : null, previewValues: this._effectivePreviewValues(), ...opts },
       );
     },
 
@@ -1000,7 +1026,7 @@ function composerApp() {
         xAnchor: null, yAnchor: null, minWidth: 0,
         x: Math.floor(this.MATRIX_W / 4),
         y: Math.floor(this.MATRIX_H / 2) - 4,
-        ...structuredClone(defaults),
+        ...composerClone(defaults),
       };
       if (type === 'line') {
         const cx = Math.floor(this.MATRIX_W / 4), cy = Math.floor(this.MATRIX_H / 2);
@@ -1019,7 +1045,7 @@ function composerApp() {
       const el = this.elements.find(e => e.id === id);
       if (!el) return;
       const copy = {
-        ...structuredClone(el),
+        ...composerClone(el),
         id: this._nextId++,
         label: el.label ? el.label + ' copy' : '',
       };
@@ -1037,7 +1063,7 @@ function composerApp() {
 
     copyElement() {
       if (!this.selectedElement) return;
-      this._clipboard = structuredClone(this.selectedElement);
+      this._clipboard = composerClone(this.selectedElement);
       this._setStatus(`Copied: ${this.selectedElement.label || this.selectedElement.type}`, 'info');
     },
 
@@ -1062,7 +1088,7 @@ function composerApp() {
 
     pasteElement() {
       if (!this._clipboard) return;
-      const copy = structuredClone(this._clipboard);
+      const copy = composerClone(this._clipboard);
       copy.id = this._nextId++;
       if (copy.type === 'line') { copy.x0 += 6; copy.y0 += 6; copy.x1 += 6; copy.y1 += 6; }
       else { copy.x = (copy.x ?? 0) + 6; copy.y = (copy.y ?? 0) + 6; }
@@ -1140,11 +1166,11 @@ function composerApp() {
       }
       this.elements = tmpl.elements.map((el, i) => ({
         xAnchor: null, yAnchor: null, minWidth: 0, conditions: [],
-        ...structuredClone(el),
+        ...composerClone(el),
         id: i + 1,
       }));
       this._nextId = this.elements.length + 1;
-      this.dataModel = structuredClone(tmpl.dataModel);
+      this.dataModel = composerClone(tmpl.dataModel);
       if (tmpl.preset) this.changePreset(tmpl.preset, { silent: true });
       this.selectedId = null;
       this.showTemplateModal = false;

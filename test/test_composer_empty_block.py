@@ -64,13 +64,19 @@ def test_drawable_element_still_renders_inside_a_breakpoint():
 
 
 def test_renderable_types_match_the_template_branches():
-    """The constant and the template must agree.
+    """_RENDERABLE_ELEMENT_TYPES and the template's branches must agree.
 
-    A type listed in the constant with no branch emits an empty block (the bug
-    above); a type with a branch but missing from the constant is silently
-    dropped from every generated plugin. Neither is visible without this check.
+    A type in no branch emits an empty block (the bug above); a type with a
+    branch but missing from the set is silently dropped from every generated
+    plugin. That second case happened to line and divider, whose branch is an
+    `el.type in (...)` test that an `==`-only scan didn't see, so both forms
+    are read here.
     """
-    branches = set(re.findall(r"el\.type == '([a-z_]+)'", TEMPLATE.read_text()))
+    src = TEMPLATE.read_text()
+    branches = set(re.findall(r"el\.type == '([a-z_]+)'", src))
+    for group in re.findall(r"el\.type in \(([^)]*)\)", src):
+        branches |= set(re.findall(r"'([a-z_]+)'", group))
+    assert {"line", "divider"} <= branches, "template branch markers moved"
     assert branches == set(C._RENDERABLE_ELEMENT_TYPES)
 
 
@@ -122,3 +128,15 @@ def test_binding_source_cannot_break_out_of_the_comment_it_lands_in():
     assert "os.system" not in src
     assert "non-config dynamic_text binding draws nothing" in src
     ast.parse(src)          # belt and braces: generate() already enforces this
+
+
+
+@pytest.mark.parametrize("element", [
+    {"type": "divider", "x": 64, "y": 0, "orientation": "vertical",
+     "r": 60, "g": 60, "b": 60},
+    {"type": "line", "x0": 0, "y0": 0, "x1": 10, "y1": 10,
+     "r": 255, "g": 0, "b": 0},
+])
+def test_lines_and_dividers_reach_generated_code(element):
+    files = generate(element)
+    assert "draw.line(" in files["manager.py"]

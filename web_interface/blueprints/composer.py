@@ -246,7 +246,7 @@ def _aligned_x_expr(x_base_expr: str, text_align: str, char_count: int, char_w: 
 _RENDERABLE_ELEMENT_TYPES = frozenset({
     'text', 'dynamic_text', 'clock', 'countdown', 'rectangle', 'arc',
     'ellipse', 'pixel', 'rounded_rectangle', 'pips', 'sparkline', 'gauge',
-    'marquee', 'progress_bar',
+    'marquee', 'progress_bar', 'line', 'divider',
 })
 
 

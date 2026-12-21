@@ -4,8 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Plugin Composer — LEDMatrix</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3/vendor/fontawesome/css/all.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3/tailwind.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='v3/app.css') }}">
   <style>
     @font-face {
       font-family: 'PressStart2P';
@@ -72,7 +73,7 @@
 </head>
 <body class="bg-gray-100">
 
-<div id="app" x-data="composerApp()" x-init="init()" x-cloak>
+<div id="app" x-data="composerApp()" x-cloak>
 
   <!-- ── Header ─────────────────────────────────────────────────────── -->
   <header class="bg-white border-b border-gray-200 px-3 py-0 flex items-center gap-2 flex-shrink-0" style="height:44px">
