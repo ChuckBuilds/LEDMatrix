@@ -78,8 +78,11 @@
   // elements whose names carry this prefix.
   const AUTO = 'auto:';
   const AUTO_LAYOUT = { x_offset: { type: 'integer', default: 0 }, y_offset: { type: 'integer', default: 0 } };
-  const isAuto = (key) => typeof key === 'string' && key.startsWith(AUTO);
+  function isAuto(key) { return typeof key === 'string' && key.startsWith(AUTO); }
   const MAX_UNDO = 100;
+
+  /** Sorts items as the display reads; ones with no box go last. */
+  function readingOrder(it) { return it.box ? it.box[1] * 1000 + it.box[0] : 1e9; }
 
   function humanize(key) {
     return String(key).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -368,8 +371,7 @@
         }
         if (this.auto) {
           // Read like the display does: top to bottom, left to right.
-          const at = (it) => (it.box ? it.box[1] * 1000 + it.box[0] : Infinity);
-          items.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+          items.sort((a, b) => readingOrder(a) - readingOrder(b));
           // Two that say the same thing need telling apart.
           for (const it of items) {
             const info = this.autoInfo(it.layoutKey);
