@@ -82,7 +82,7 @@
   const MAX_UNDO = 100;
 
   /** Sorts items as the display reads; ones with no box go last. */
-  function readingOrder(it) { return it.box ? it.box[1] * 1000 + it.box[0] : 1e9; }
+  function readingOrder(it) { return it.box ? it.box[1] * 1000 + it.box[0] : 1000000; }
 
   function humanize(key) {
     return String(key).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
