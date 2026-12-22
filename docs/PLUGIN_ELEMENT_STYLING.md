@@ -149,6 +149,26 @@ frames (`src/plugin_system/layout_preview.py`). For that to work well:
 Rendering runs in a subprocess with a timeout, so a plugin that hangs or
 crashes costs one preview, not the web UI.
 
+### Plugins that declare nothing
+
+A plugin with no elements can still be opened. The editor finds the text and
+images it draws and lets the user move, recolour and hide them, with no
+change to the plugin (`src/plugin_system/auto_elements.py`). Edits are stored
+under `customization.auto`, keyed by the method and variable that drew them:
+
+```json
+"customization": {"auto": {"display.cd_name": {"y_offset": -3}}}
+```
+
+Declaring real elements is still better, and replaces this for your plugin:
+
+* detected elements have no font or size setting;
+* renaming the variable or method orphans the user's edit;
+* shapes, and text drawn pixel by pixel, are not found;
+* everything one line draws in a loop is a single element.
+
+When you declare elements, edits under `customization.auto` stop applying.
+
 ### Saved layouts and presets
 
 The editor's **Layout** menu switches between named looks for a plugin:

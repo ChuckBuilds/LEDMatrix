@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.plugin_system.auto_elements import AUTO_FIELDS, MAX_KEYS, valid_key
 from src.plugin_system.layout_preview import describe_elements
 
 FORMAT_VERSION = 1
@@ -93,7 +94,26 @@ def _fields(elements: Dict[str, Any]) -> List[Tuple[List[str], str, Dict[str, An
     for key, fields in elements['layout'].items():
         for f, prop in fields.items():
             out.append((['layout', key], f, prop))
+    for key in elements.get('auto') or ():
+        for f, prop in AUTO_FIELDS.items():
+            out.append((['auto', key], f, prop))
     return out
+
+
+def _with_auto(elements: Dict[str, Any], *blocks: Any) -> Dict[str, Any]:
+    """``elements`` plus the auto elements these customization blocks mention.
+
+    Only for a plugin that declares none of its own. What it draws is known
+    only by running it (auto_elements.py), so a key is accepted by its form;
+    one the plugin never draws has no effect.
+    """
+    if elements['style'] or elements['layout']:
+        return elements
+    keys = dict.fromkeys(elements.get('auto') or ())
+    for block in blocks:
+        auto = block.get('auto') if isinstance(block, dict) else None
+        keys.update(dict.fromkeys(k for k in (auto if isinstance(auto, dict) else ()) if valid_key(k)))
+    return {**elements, 'auto': list(keys)[:MAX_KEYS]}
 
 
 def _default(field: str, prop: Dict[str, Any]) -> Any:
@@ -171,6 +191,7 @@ def sanitize(customization: Any, elements: Dict[str, Any],
     ``dropped`` lists values that were present but unusable.
     """
     src = customization if isinstance(customization, dict) else {}
+    elements = _with_auto(elements, src)
     out: Dict[str, Any] = {}
     dropped: List[str] = []
     scopes: List[Tuple[List[str], bool]] = [([], False)]
@@ -200,6 +221,7 @@ def materialize(customization: Dict[str, Any], elements: Dict[str, Any]) -> Dict
     resolver reads "equal to default" as "not customised") and ``None`` for
     mode overrides ("inherit").
     """
+    elements = _with_auto(elements, customization)
     out: Dict[str, Any] = {}
     for path, field, prop in _fields(elements):
         value = _get(customization, path + [field])
@@ -219,6 +241,7 @@ def changes_from(stored: Any, target: Dict[str, Any], elements: Dict[str, Any]) 
     effective value changes are returned. Saving the result through the
     deep-merging config save leaves the display showing ``target``.
     """
+    elements = _with_auto(elements, stored, target)
     current = materialize(sanitize(stored, elements, minimal=False)[0], elements)
     wanted = materialize(sanitize(target, elements, minimal=False)[0], elements)
     out: Dict[str, Any] = {}
@@ -243,6 +266,7 @@ def scale(customization: Dict[str, Any], elements: Dict[str, Any],
     """
     if not from_panel or list(from_panel) == list(to_panel):
         return customization, []
+    elements = _with_auto(elements, customization)
     fw, fh = from_panel
     tw, th = to_panel
     if fw <= 0 or fh <= 0:

@@ -16,7 +16,9 @@ same screen a few extra times with one element changed and diffing:
   change are where it was.
 
 That works for any plugin that honours its own customization block, with no
-per-plugin code. An element the probe cannot see (not on this screen, or the
+per-plugin code. A plugin that declares no elements at all gets the ones
+src/plugin_system/auto_elements.py finds in what it draws, probed by hiding
+each in turn. An element the probe cannot see (not on this screen, or the
 plugin ignores the setting) comes back with no box and is listed separately.
 
 Rendering runs plugin code, so the web UI calls this in a subprocess
@@ -169,6 +171,8 @@ def build_probes(elements: Dict[str, Any], width: int, height: int,
                 sets += both(['layout', key, f], width * 2)
         if sets:
             probes.append(('layout', key, sets))
+    for key in elements.get('auto') or {}:
+        probes.append(('auto', key, [(['customization', 'auto', key, 'visible'], False)]))
     return probes[:MAX_PROBES]
 
 
@@ -253,6 +257,9 @@ class _Renderer:
         saved_custom = (user_config or {}).get('customization')
         if isinstance(saved_custom, dict):
             self.config = _deep_merge(self.config, {'customization': saved_custom})
+        # A plugin with no elements of its own: find them in what it draws.
+        self.auto = False
+        self.drawn: Dict[str, Dict[str, Any]] = {}
         self.freeze_time = spec.get('freeze_time')
         self.run_update = not spec.get('skip_update', False)
         self.cache = MockCacheManager()
@@ -268,6 +275,17 @@ class _Renderer:
         return list_modes(inst, self.manifest, self.plugin_id)
 
     def render(self, mode: str, overlay: Dict[str, Any]):
+        if not self.auto:
+            return self._render(mode, overlay)
+        from src.plugin_system import auto_elements
+        custom = _deep_merge(self.config, overlay).get('customization') or {}
+        with auto_elements.capture(self.plugin_dir,
+                                   auto_elements.clean(custom.get('auto'))) as cap:
+            image = self._render(mode, overlay)
+        self.drawn = cap.elements
+        return image
+
+    def _render(self, mode: str, overlay: Dict[str, Any]):
         from src.plugin_system.testing.harness import (
             _TOLERATED_UPDATE_ERRORS, _has_content, _instantiate, _render_mode,
             _render_mode_again)
@@ -321,11 +339,13 @@ def _locate(r: '_Renderer', elements: Dict[str, Any],
     """
     wanted = request['locate']
     if wanted != 'all':
-        wanted = {(str(k), str(e)) for k, e in wanted if k in ('style', 'layout')}
+        wanted = {(str(k), str(e)) for k, e in wanted if k in ('style', 'layout', 'auto')}
     found: Dict[str, Dict[str, List[str]]] = {
         kind: {key: [] for key in elements[kind]
                if wanted == 'all' or (kind, key) in wanted}
         for kind in ('style', 'layout')}
+    if r.auto:
+        found['auto'] = {}
     overlay = {'customization': request.get('customization') or {}}
     errors: Dict[str, str] = {}
     with _freeze(r.freeze_time):
@@ -336,6 +356,9 @@ def _locate(r: '_Renderer', elements: Dict[str, Any],
             except Exception as e:  # noqa: BLE001 - reported per mode
                 errors[mode] = f'{type(e).__name__}: {e}'
                 continue
+            for key in r.drawn:  # auto elements: drawn here is on this screen
+                if wanted == 'all' or ('auto', key) in wanted:
+                    found['auto'].setdefault(key, []).append(mode)
             color = _pick_probe_color(base)
             style_mode = style_mode_for(mode, elements['modes'])
             for kind, key, sets in build_probes(elements, r.width, r.height, style_mode, color):
@@ -362,6 +385,8 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
     over it), ``probe`` (bool: also locate elements), ``fixtures`` (bool,
     default true).
     """
+    from PIL import ImageChops
+
     started = time.monotonic()
     plugin_id = str(request['plugin_id'])
     plugin_dir = Path(request['plugin_dir'])
@@ -374,6 +399,7 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
 
     r = _Renderer(plugin_id, plugin_dir, width, height,
                   request.get('user_config') or {}, request.get('fixtures', True))
+    r.auto = not (elements['style'] or elements['layout'])
     if request.get('locate'):
         return _locate(r, elements, request)
     with _freeze(r.freeze_time):
@@ -383,9 +409,19 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
         overlay = {'customization': request.get('customization') or {}}
         base = r.render(mode, overlay)
 
+        if r.auto:
+            from src.plugin_system import auto_elements
+            elements['auto'] = auto_elements.describe(r.drawn)
         boxes: Dict[str, Dict[str, Optional[List[int]]]] = {'style': {}, 'layout': {}}
         masks: Dict[str, Dict[str, Any]] = {'style': {}, 'layout': {}}
+        if r.auto:
+            boxes['auto'], masks['auto'] = {}, {}
         if request.get('probe'):
+            # Pixels that change by themselves (a second hand, an animation)
+            # must not be credited to whichever element is being probed.
+            noise = diff_mask(base, r.render(mode, overlay)) if r.auto else None
+            if noise is not None and not noise.getbbox():
+                noise = None
             color = _pick_probe_color(base)
             for kind, key, sets in build_probes(elements, width, height, style_mode, color):
                 probe_overlay = copy.deepcopy(overlay)
@@ -393,6 +429,8 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
                     _set_path(probe_overlay, path, value)
                 try:
                     mask = diff_mask(base, r.render(mode, probe_overlay))
+                    if noise is not None:
+                        mask = ImageChops.logical_and(mask, ImageChops.invert(noise))
                 except Exception:  # noqa: BLE001 - one bad probe is not fatal
                     mask = None
                 box = mask.getbbox() if mask is not None else None
@@ -411,6 +449,7 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
         'has_fixtures': r.has_fixtures,
         'image': _png_b64(base),
         'elements': elements,
+        'auto': r.auto,
         'boxes': boxes,
         'links': link_styles(masks['style'], masks['layout']) if request.get('probe') else {},
         # What the user has saved, so the editor can show current values.

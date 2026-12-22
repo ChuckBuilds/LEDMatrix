@@ -215,6 +215,12 @@ def with_core_plugin_properties(schema: Dict[str, Any]) -> Dict[str, Any]:
     for name, definition in CORE_PLUGIN_PROPERTIES.items():
         if name not in properties:
             properties[name] = copy.deepcopy(definition)
+    # Edits to automatically detected elements (auto_elements.py), which exist
+    # exactly for plugins whose schema does not mention them. Their content is
+    # checked where it is used.
+    custom = properties.setdefault('customization', {'type': 'object'})
+    if isinstance(custom, dict) and isinstance(custom.setdefault('properties', {}), dict):
+        custom['properties'].setdefault('auto', {'type': 'object'})
     if "required" in enhanced:
         enhanced["required"] = [field for field in enhanced["required"]
                                 if field not in CORE_PLUGIN_PROPERTIES]

@@ -28,27 +28,38 @@
     #le-stage canvas { display: block; }
     #le-overlay { position: absolute; left: 0; top: 0; cursor: default; touch-action: none; }
     .le-spinner { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(17,19,24,0.55); color: #e5e7eb; font-size: 0.85rem; line-height: 1.4; }
+    .le-item .le-eye { background: none; border: 0; color: #8b93a3; padding: 0 2px; cursor: pointer; visibility: hidden; }
+    .le-item:hover .le-eye, .le-item:focus-within .le-eye, .le-item .le-eye.off { visibility: visible; }
+    .le-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+    .le-hint { display: block; font-size: 0.68rem; color: #8b93a3; }
+    .le-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; }
+    .le-card { text-align: left; border: 1px solid #2f3542; border-radius: 6px; background: #181b22; padding: 10px 12px; color: #e5e7eb; font-size: 0.85rem; cursor: pointer; }
+    .le-card:hover, .le-card:focus-visible { border-color: #3b82f6; background: #1d212a; }
+    #le-bar { min-height: 46px; padding-top: 6px; padding-bottom: 6px; row-gap: 6px; flex-wrap: wrap; }
   </style>
 </head>
 <body>
 <div id="le-app" x-data='layoutEditor({{ plugin_id|tojson }})' x-cloak class="flex flex-col h-screen">
 
   <!-- Header -->
-  <header class="le-panel border-b flex items-center gap-3 px-3 flex-shrink-0" style="height:46px">
+  <header class="le-panel border-b flex items-center gap-3 px-3 flex-shrink-0" id="le-bar">
     <a href="/v3" class="text-gray-400 hover:text-gray-200 text-sm" title="Back to LEDMatrix"><i class="fas fa-arrow-left"></i></a>
     <span class="font-semibold text-sm"><i class="fas fa-object-group mr-1 text-blue-400"></i>Layout Editor</span>
     <span class="text-xs px-1.5 py-0.5 rounded bg-gray-700 text-gray-300">Beta</span>
 
     <select class="le-input ml-3" style="min-width:12rem" x-model="pluginId" @change="selectPlugin()" aria-label="Plugin">
       <option value="">Choose a plugin…</option>
-      <template x-for="p in plugins" :key="p.id">
-        <option :value="p.id" x-text="p.name + ' (' + p.elements + ')'"></option>
-      </template>
+      <optgroup label="Full styling">
+        <template x-for="p in declaredPlugins" :key="p.id"><option :value="p.id" x-text="p.name"></option></template>
+      </optgroup>
+      <optgroup label="Move, recolour and hide">
+        <template x-for="p in autoPlugins" :key="p.id"><option :value="p.id" x-text="p.name"></option></template>
+      </optgroup>
     </select>
 
     <template x-if="modes.length > 1">
       <select class="le-input" x-model="mode" @change="loadScreen(true)" aria-label="Screen">
-        <template x-for="m in modes" :key="m"><option :value="m" x-text="m"></option></template>
+        <template x-for="m in modes" :key="m"><option :value="m" x-text="screenName(m)"></option></template>
       </select>
     </template>
 
@@ -66,12 +77,12 @@
                   x-text="l.name + (l.source === 'plugin' ? ' (preset)' : '') + (l.panel && (l.panel[0] !== panel.width || l.panel[1] !== panel.height) ? ' · ' + l.panel[0] + '×' + l.panel[1] : '')"></option>
         </template>
       </select>
-      <button class="le-btn" title="Save the current look as a named layout" @click="openSaveAs()" :disabled="busy"><i class="fas fa-bookmark"></i></button>
-      <button class="le-btn" title="Download the current look as a file to share" @click="exportLayout()" :disabled="busy"><i class="fas fa-file-export"></i></button>
-      <button class="le-btn" title="Load a layout file someone shared" @click="$refs.importFile.click()" :disabled="busy"><i class="fas fa-file-import"></i></button>
+      <button class="le-btn" title="Save the current look as a named layout" @click="openSaveAs()" :disabled="busy"><i class="fas fa-bookmark mr-1"></i>Save as</button>
+      <button class="le-btn" title="Download the current look as a file to share" @click="exportLayout()" :disabled="busy"><i class="fas fa-file-export mr-1"></i>Share</button>
+      <button class="le-btn" title="Load a layout file someone shared" @click="$refs.importFile.click()" :disabled="busy"><i class="fas fa-file-import mr-1"></i>Import</button>
       <input type="file" accept=".json,application/json" class="hidden" x-ref="importFile" @change="importLayout($event)">
       <template x-if="currentLayout && currentLayout.source === 'user'">
-        <button class="le-btn" title="Delete this saved layout" @click="confirmDelete = true" x-show="!confirmDelete"><i class="fas fa-trash"></i></button>
+        <button class="le-btn" title="Delete this saved layout" aria-label="Delete this saved layout" @click="confirmDelete = true" x-show="!confirmDelete"><i class="fas fa-trash"></i></button>
       </template>
       <template x-if="confirmDelete">
         <span class="flex items-center gap-1 text-xs">Delete?
@@ -84,40 +95,83 @@
     <div class="flex-1"></div>
     <span class="text-xs" :class="statusClass" x-text="status"></span>
     <a class="le-btn" href="/composer/" title="Build a new plugin from scratch"><i class="fas fa-pencil-alt mr-1"></i>New plugin</a>
-    <button class="le-btn" :disabled="!dirty || busy" @click="discard()"><i class="fas fa-undo mr-1"></i>Discard</button>
-    <button class="le-btn le-btn-primary" :disabled="!dirty || busy" @click="save()"><i class="fas fa-save mr-1"></i>Save</button>
+    <span class="flex items-center gap-1" x-show="pluginId">
+      <button class="le-btn" :disabled="!undoStack.length || busy" @click="undo()" title="Undo (Ctrl+Z)" aria-label="Undo"><i class="fas fa-undo"></i></button>
+      <button class="le-btn" :disabled="!redoStack.length || busy" @click="redo()" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><i class="fas fa-redo"></i></button>
+    </span>
+    <button class="le-btn" x-show="pluginId" :disabled="!dirty || busy" @click="discard()" title="Drop all unsaved changes">Discard</button>
+    <button class="le-btn le-btn-primary" x-show="pluginId" :disabled="!dirty || busy" @click="save()" title="Put these changes on the display"><i class="fas fa-save mr-1"></i>Save to display</button>
   </header>
 
   <div class="flex flex-1 min-h-0">
 
     <!-- Element list -->
     <aside class="le-panel border-r w-56 flex-shrink-0 overflow-y-auto p-2" x-show="pluginId">
+      <div class="text-xs text-gray-400 mb-3 px-2" x-show="auto && items.length" style="line-height:1.45">
+        This plugin doesn't list its own elements, so these were found in what it draws. You can move, recolour and hide them. Fonts and sizes can't be changed.
+      </div>
       <div class="le-label mb-1">On this screen</div>
-      <template x-for="it in items.filter(i => i.box)" :key="it.id">
+      <template x-for="it in onScreen" :key="it.id">
         <div class="le-item" :class="{active: selectedId === it.id}" @click="select(it.id)" @mouseenter="hoverId = it.id; draw()" @mouseleave="hoverId = null; draw()">
-          <span x-text="it.label"></span>
+          <i class="fas fa-image text-xs text-gray-400" x-show="it.picture"></i>
+          <span class="le-name"><span x-text="it.label"></span><span class="le-hint" x-show="it.hint" x-text="it.hint"></span></span>
           <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)" title="Unsaved change"></i>
+          <button class="le-eye" x-show="canHide(it)" @click.stop="toggleHidden(it)" title="Hide" aria-label="Hide this element"><i class="fas fa-eye"></i></button>
         </div>
       </template>
-      <div class="text-xs text-gray-500 px-2" x-show="!loading && items.filter(i => i.box).length === 0">Nothing detected yet.</div>
+      <div class="text-xs text-gray-500 px-2" x-show="!loading && !error && onScreen.length === 0 && !auto">Nothing detected yet.</div>
+      <div class="text-xs text-gray-400 px-2" x-show="!loading && !error && auto && items.length === 0" style="line-height:1.45">
+        No separate text or images found on this screen. The plugin draws its own pixels, so there is nothing here to adjust. Try another screen, or its regular settings.
+      </div>
 
-      <div class="le-label mt-3 mb-1" x-show="items.some(i => !i.box)">Not on this screen</div>
-      <template x-for="it in items.filter(i => !i.box)" :key="it.id">
-        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" title="Not found on this screen. Select it to see which screens it is on.">
-          <span x-text="it.label"></span>
-          <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)"></i>
+      <div class="le-label mt-3 mb-1" x-show="hiddenItems.length">Hidden</div>
+      <template x-for="it in hiddenItems" :key="it.id">
+        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" @mouseenter="hoverId = it.id; draw()" @mouseleave="hoverId = null; draw()">
+          <i class="fas fa-image text-xs text-gray-400" x-show="it.picture"></i>
+          <span class="le-name"><span x-text="it.label"></span><span class="le-hint" x-show="it.hint" x-text="it.hint"></span></span>
+          <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)" title="Unsaved change"></i>
+          <button class="le-eye off" x-show="canHide(it)" @click.stop="toggleHidden(it)" title="Show again" aria-label="Show this element again"><i class="fas fa-eye-slash"></i></button>
+        </div>
+      </template>
+
+      <div class="le-label mt-3 mb-1" x-show="scrolledOff.length">Out of view</div>
+      <template x-for="it in scrolledOff" :key="it.id">
+        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" @mouseenter="hoverId = it.id; draw()" @mouseleave="hoverId = null; draw()" title="Drawn on this screen, but not in this picture. It may be further along a scroll.">
+          <i class="fas fa-image text-xs text-gray-400" x-show="it.picture"></i>
+          <span class="le-name"><span x-text="it.label"></span><span class="le-hint" x-show="it.hint" x-text="it.hint"></span></span>
+          <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)" title="Unsaved change"></i>
+          <button class="le-eye" x-show="canHide(it)" @click.stop="toggleHidden(it)" title="Hide" aria-label="Hide this element"><i class="fas fa-eye"></i></button>
+        </div>
+      </template>
+
+      <div class="le-label mt-3 mb-1" x-show="elsewhere.length">Not on this screen</div>
+      <template x-for="it in elsewhere" :key="it.id">
+        <div class="le-item missing" :class="{active: selectedId === it.id}" @click="select(it.id)" @mouseenter="hoverId = it.id; draw()" @mouseleave="hoverId = null; draw()" title="Not found on this screen. Select it to see which screens it is on.">
+          <i class="fas fa-image text-xs text-gray-400" x-show="it.picture"></i>
+          <span class="le-name"><span x-text="it.label"></span><span class="le-hint" x-show="it.hint" x-text="it.hint"></span></span>
+          <i class="fas fa-circle text-xs le-changed" x-show="itemChanged(it)" title="Unsaved change"></i>
+          <button class="le-eye" x-show="canHide(it)" @click.stop="toggleHidden(it)" title="Hide" aria-label="Hide this element"><i class="fas fa-eye"></i></button>
         </div>
       </template>
     </aside>
 
     <!-- Stage -->
     <main class="flex-1 min-w-0 overflow-auto p-6 flex flex-col items-center" x-ref="main">
-      <div x-show="!pluginId" class="text-center text-gray-400 mt-16 max-w-md" style="line-height:1.6">
-        <i class="fas fa-object-group text-4xl mb-3 text-gray-600"></i>
-        <p class="mb-2">Pick an installed plugin to move and restyle what it shows.</p>
-        <p class="text-xs text-gray-500">Changes are saved as the plugin's normal settings, so plugin updates keep working.
-          Only plugins that declare editable elements are listed; see
-          <code>docs/PLUGIN_ELEMENT_STYLING.md</code> to add them to yours.</p>
+      <div x-show="!pluginId" class="w-full" style="line-height:1.5;max-width:60rem">
+        <p class="font-semibold mb-1">Which plugin do you want to change?</p>
+        <p class="text-xs text-gray-400 mb-4">Click what you see on the display and drag it, recolour it or hide it. Nothing changes on the display until you press Save to display, and you can always go back to the default.</p>
+        <div class="le-label mb-2" x-show="declaredPlugins.length">Full styling: position, colour, font and size</div>
+        <div class="le-cards mb-6">
+          <template x-for="p in declaredPlugins" :key="p.id">
+            <button class="le-card" @click="pluginId = p.id; selectPlugin()"><span x-text="p.name"></span></button>
+          </template>
+        </div>
+        <div class="le-label mb-2" x-show="autoPlugins.length">Move, recolour and hide</div>
+        <div class="le-cards">
+          <template x-for="p in autoPlugins" :key="p.id">
+            <button class="le-card" @click="pluginId = p.id; selectPlugin()"><span x-text="p.name"></span></button>
+          </template>
+        </div>
       </div>
 
       <div x-show="pluginId">
@@ -129,9 +183,12 @@
           <div class="le-spinner" x-show="loading"><span x-text="loadingText"></span></div>
         </div>
         <div class="text-xs text-gray-500 mt-2 flex gap-4 flex-wrap" style="line-height:1.5">
-          <span x-text="width + '×' + height + ' · ' + scale + '×'"></span>
-          <span x-show="hasFixtures"><i class="fas fa-flask mr-1"></i>Sample data from the plugin's test fixtures</span>
-          <span x-show="!hasFixtures && pluginId"><i class="fas fa-wifi mr-1"></i>Live data (this plugin ships no sample data)</span>
+          <button class="le-btn" x-show="dirty" style="padding:1px 8px" title="Hold to see what the display shows now"
+                  @pointerdown="compare(true)" @pointerup="compare(false)" @pointerleave="comparing && compare(false)"
+                  @keydown.space.prevent="comparing || compare(true)" @keyup.space="compare(false)"><i class="fas fa-eye mr-1"></i>Hold to compare</button>
+          <span x-text="width + '×' + height"></span>
+          <span x-show="hasFixtures"><i class="fas fa-flask mr-1"></i>Sample data</span>
+          <span x-show="!hasFixtures && pluginId"><i class="fas fa-wifi mr-1"></i>Live data</span>
           <span>Click to select · drag to move · arrow keys nudge 1px (Shift: 5px)</span>
         </div>
         <div class="text-xs text-red-400 mt-2" x-show="error" x-text="error"></div>
@@ -164,8 +221,8 @@
       <template x-if="selected">
         <div>
           <div class="flex items-center justify-between mb-2">
-            <span class="font-semibold text-sm" x-text="selected.label"></span>
-            <button class="le-btn" style="padding:1px 8px" @click="resetItem(selected)" title="Back to the plugin's defaults"><i class="fas fa-eraser mr-1"></i>Default</button>
+            <span class="font-semibold text-sm" style="min-width:0;overflow-wrap:anywhere"><span x-text="selected.label"></span><span class="le-hint" x-show="selected.hint" x-text="selected.hint"></span></span>
+            <button class="le-btn" style="padding:1px 8px" @click="resetItem(selected)" title="Back to how the plugin draws it"><i class="fas fa-eraser mr-1"></i>Reset</button>
           </div>
 
           <template x-if="!selected.box && located[selected.id]">
@@ -178,7 +235,7 @@
                   <div class="text-gray-300 mb-1">Not drawn on this screen. It shows on:</div>
                   <div class="flex flex-wrap gap-1">
                     <template x-for="m in located[selected.id].modes" :key="m">
-                      <button class="le-btn" style="padding:1px 8px" @click="showOn(m, selected)" x-text="m"></button>
+                      <button class="le-btn" style="padding:1px 8px" @click="showOn(m, selected)" x-text="screenName(m)"></button>
                     </template>
                   </div>
                 </div>
@@ -194,6 +251,10 @@
               </template>
             </div>
           </template>
+
+          <div class="text-xs mb-3 p-2 rounded text-gray-300" style="background:#1f2430;line-height:1.5" x-show="outOfView(selected)">
+            This is on the screen, but not in this picture: it may be further along a scroll. Changes still apply to it.
+          </div>
 
           <template x-if="styleModes.length && styleMode">
             <div class="mb-3">
@@ -223,6 +284,10 @@
                          @change="setLayout(selected.layoutKey, f, f === 'scale' ? parseFloat($event.target.value) : parseInt($event.target.value, 10), f === 'scale')">
                 </div>
               </template>
+              <div class="flex gap-1 mt-2" x-show="canCentre(selected, 'x_offset') || canCentre(selected, 'y_offset')">
+                <button class="le-btn flex-1" x-show="canCentre(selected, 'x_offset')" @click="centre(selected, 'x_offset')" title="Centre across the panel"><i class="fas fa-arrows-alt-h mr-1"></i>Centre</button>
+                <button class="le-btn flex-1" x-show="canCentre(selected, 'y_offset')" @click="centre(selected, 'y_offset')" title="Centre down the panel"><i class="fas fa-arrows-alt-v mr-1"></i>Middle</button>
+              </div>
             </div>
           </template>
 
@@ -230,7 +295,7 @@
           <template x-for="sk in styleKeysFor(selected)" :key="sk">
             <div class="mb-4 border-t pt-2" style="border-color:#2a2f3a">
               <div class="le-label mb-1">
-                <span x-text="'Text style · ' + humanize(sk)"></span>
+                <span x-text="autoInfo(sk) || sk.startsWith('auto:') ? 'Look' : 'Text style · ' + humanize(sk)"></span>
               </div>
               <div class="text-xs text-gray-500 mb-1" x-show="sharedWith(sk, selected).length" style="line-height:1.4">
                 Also used by <span x-text="sharedWith(sk, selected).join(', ')"></span>
@@ -259,7 +324,8 @@
                 <div class="flex items-center gap-2 mb-1">
                   <label class="text-xs text-gray-400 w-16">Colour</label>
                   <input type="color" :value="toHex(styleValue(sk, 'text_color'))" @input="setStyle(sk, 'text_color', fromHex($event.target.value), false)">
-                  <span class="text-xs text-gray-500" x-text="(styleValue(sk, 'text_color') || []).join(', ')"></span>
+                  <span class="text-xs text-gray-500" x-text="styleValue(sk, 'text_color') ? styleValue(sk, 'text_color').join(', ') : 'Plugin\'s own'"></span>
+                  <button class="le-btn" style="padding:1px 8px" x-show="sk.startsWith('auto:') && styleValue(sk, 'text_color')" @click="clearColor(sk)" title="Use the plugin's own colour">Clear</button>
                 </div>
               </template>
               <template x-if="styleProp(sk, 'align')">

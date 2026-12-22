@@ -64,6 +64,8 @@ _FONT_SIZE_MAP = {
 }
 
 _PLUGIN_ID_RE = re.compile(r'\A[a-z][a-z0-9-]{0,62}\Z')
+# Ids of plugins that already exist are the store's to choose: 7-segment-clock.
+_INSTALLED_ID_RE = re.compile(r'\A[a-z0-9][a-z0-9-]{0,62}\Z')
 #: \Z, not $. Python's $ also matches just before a trailing newline,
 #: so '$' would accept "myplugin\\n" and create a directory whose name
 #: ends in one. Not traversal, but not a name anything should have to
@@ -770,7 +772,7 @@ class ComposerInputError(ValueError):
         self.user_message = user_message
 
 
-def _plugin_dir(plugin_id: str) -> Optional[Path]:
+def _plugin_dir(plugin_id: str, installed: bool = False) -> Optional[Path]:
     """Resolve a plugin directory, refusing anything outside plugins_dir.
 
     _PLUGIN_ID_RE already rejects '/', '.' and '..', so this cannot currently
@@ -785,8 +787,11 @@ def _plugin_dir(plugin_id: str) -> Optional[Path]:
     rather than raises so the handlers answer with a fixed literal: routing a
     caught exception's text into a response is what py/stack-trace-exposure
     flags, and there is nothing here a caller needs beyond "that id is not ok".
+
+    ``installed`` accepts any id an installed plugin can have (the layout
+    editor); without it, only ids the composer would create.
     """
-    if not _PLUGIN_ID_RE.match(plugin_id or ''):
+    if not (_INSTALLED_ID_RE if installed else _PLUGIN_ID_RE).match(plugin_id or ''):
         return None
     # secure_filename strips path separators and traversal. Every id the regex
     # above accepts passes through it byte-for-byte -- verified across the whole
@@ -1156,14 +1161,18 @@ def _saved_plugin_config(plugin_id: str) -> dict:
 @composer_bp.route('/layout/')
 @composer_bp.route('/layout/<plugin_id>')
 def layout_editor(plugin_id=None):
-    if plugin_id is not None and not _PLUGIN_ID_RE.match(plugin_id):
+    if plugin_id is not None and not _INSTALLED_ID_RE.match(plugin_id):
         plugin_id = None
     return render_template('v3/layout_editor.html', plugin_id=plugin_id or '')
 
 
 @composer_bp.route('/api/layout/plugins')
 def layout_plugins():
-    """Installed plugins that declare at least one editable element."""
+    """Installed plugins, and whether they declare their editable elements.
+
+    One that declares none gets the elements the editor can detect in what it
+    draws (``auto``), so its count is not known until it is rendered.
+    """
     from src.plugin_system.layout_preview import describe_elements
 
     width, height = _panel_size()
@@ -1171,25 +1180,25 @@ def layout_plugins():
     plugins_dir = Path(composer_bp.plugins_dir) if composer_bp.plugins_dir else None
     if plugins_dir and plugins_dir.is_dir():
         for entry in sorted(plugins_dir.iterdir()):
-            if not entry.is_dir() or _plugin_dir(entry.name) is None:
+            if not entry.is_dir() or _plugin_dir(entry.name, installed=True) is None:
                 continue
             manifest_path = entry / 'manifest.json'
             schema_path = entry / 'config_schema.json'
-            if not manifest_path.exists() or not schema_path.exists():
+            if not manifest_path.exists():
                 continue
             try:
                 manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-                described = describe_elements(json.loads(schema_path.read_text(encoding='utf-8')))
+                described = describe_elements(
+                    json.loads(schema_path.read_text(encoding='utf-8')) if schema_path.exists() else {})
             except (OSError, ValueError) as exc:
                 logger.warning('layout editor: skipping %s (%s)', entry.name, exc)
                 continue
             count = len(set(described['style']) | set(described['layout']))
-            if not count:
-                continue
             out.append({
                 'id': entry.name,
                 'name': manifest.get('name', entry.name),
                 'elements': count,
+                'auto': not count,
                 'has_fixtures': (entry / 'test' / 'harness.json').exists(),
             })
     return jsonify({'status': 'ok', 'plugins': out,
@@ -1197,13 +1206,18 @@ def layout_plugins():
 
 
 def _locate_targets(value):
-    """``[[kind, key], ...]`` (validated) or None. Keys are schema names."""
+    """``[[kind, key], ...]`` (validated) or None. Keys are schema names, or
+    for ``auto`` the names auto_elements.py gives."""
+    from src.plugin_system.auto_elements import valid_key
+
     if not isinstance(value, list):
         return None
     out = []
     for item in value[:40]:
-        if (isinstance(item, list) and len(item) == 2 and item[0] in ('style', 'layout')
-                and isinstance(item[1], str) and _PYTHON_IDENT_RE.match(item[1])):
+        if not (isinstance(item, list) and len(item) == 2 and isinstance(item[1], str)):
+            continue
+        if (item[0] in ('style', 'layout') and _PYTHON_IDENT_RE.match(item[1])
+                or item[0] == 'auto' and valid_key(item[1])):
             out.append([item[0], item[1]])
     return out or None
 
@@ -1211,7 +1225,7 @@ def _locate_targets(value):
 @composer_bp.route('/api/layout/<plugin_id>/render', methods=['POST'])
 def layout_render(plugin_id):
     """Render one screen of an installed plugin with unsaved customization."""
-    plugin_dir = _plugin_dir(plugin_id)
+    plugin_dir = _plugin_dir(plugin_id, installed=True)
     if plugin_dir is None:
         return jsonify({'status': 'error', 'message': 'Invalid plugin ID'}), 400
     if not (plugin_dir / 'manifest.json').exists():
@@ -1290,7 +1304,7 @@ def _layout_context(plugin_id):
     """(plugin_dir, elements) or an error response."""
     from src.plugin_system import layouts as L
 
-    plugin_dir = _plugin_dir(plugin_id)
+    plugin_dir = _plugin_dir(plugin_id, installed=True)
     if plugin_dir is None:
         return None, (jsonify({'status': 'error', 'message': 'Invalid plugin ID'}), 400)
     if not (plugin_dir / 'manifest.json').exists():
