@@ -957,6 +957,12 @@ def install_locally():
         logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
 
+    # An id uninstalled earlier is on a list whose directories the web app
+    # deletes at every start; leaving it there would delete this plugin.
+    store = getattr(composer_bp, 'plugin_store_manager', None)
+    if store:
+        store.forget_uninstalled_plugin(plugin_id)
+
     # Trigger plugin discovery so it shows up in the Plugin Manager immediately
     if composer_bp.plugin_catalog:
         try:
