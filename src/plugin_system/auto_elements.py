@@ -1,6 +1,6 @@
 """Find and adjust a plugin's text and images without its help.
 
-A plugin that declares no ``customization`` elements still draws through a few
+A plugin that declares no movable ``customization`` elements still draws through a few
 Pillow calls. Those calls are intercepted, each one is traced back to the
 plugin source line responsible, and that place in the code becomes an element
 that can be moved, recoloured or hidden. The values live in the plugin's
@@ -30,7 +30,8 @@ and core's own drawing are unaffected. A failure in here draws the original.
 
 Limits: shapes are not elements; a plugin that sets pixels itself is
 invisible; renaming the variable or the method renames the element. Plugins
-that declare real elements (docs/PLUGIN_ELEMENT_STYLING.md) do not use this.
+that declare layout elements (docs/PLUGIN_ELEMENT_STYLING.md) do not use this;
+ones that only declare text styles use both.
 """
 
 from __future__ import annotations
@@ -447,7 +448,7 @@ def configure(plugin_id: str, plugin_dir: Optional[Path], config: Any, schema: A
     """
     custom = config.get('customization') if isinstance(config, dict) else None
     overrides = clean(custom.get('auto')) if isinstance(custom, dict) else {}
-    if overrides and declares_elements(schema):
+    if overrides and declares_layout(schema):
         overrides = {}
     with _lock:
         current = _live.get(plugin_id)
@@ -465,14 +466,17 @@ def configure(plugin_id: str, plugin_dir: Optional[Path], config: Any, schema: A
     return False
 
 
-def declares_elements(schema: Any) -> bool:
-    """True for a plugin with real elements, which are used instead."""
+def declares_layout(schema: Any) -> bool:
+    """True for a plugin with movable elements of its own, used instead.
+
+    Text styles alone (a font, a colour) do not count: nothing in such a
+    plugin could be moved, which is what most people open the editor for.
+    """
     from src.plugin_system.layout_preview import describe_elements
 
     if not isinstance(schema, dict):
         return False
-    described = describe_elements(schema)
-    return bool(described['style'] or described['layout'])
+    return bool(describe_elements(schema)['layout'])
 
 
 # ── Describing ───────────────────────────────────────────────────────────────

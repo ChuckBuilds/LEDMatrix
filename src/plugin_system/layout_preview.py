@@ -157,6 +157,10 @@ def build_probes(elements: Dict[str, Any], width: int, height: int,
             probes.append(('style', key, both([key, 'text_color'], list(probe_color))))
         elif 'visible' in fields:
             probes.append(('style', key, both([key, 'visible'], False)))
+        elif 'font_size' in fields:
+            smallest = fields['font_size'].get('minimum')
+            size = smallest if isinstance(smallest, int) and smallest > 0 else 4
+            probes.append(('style', key, both([key, 'font_size'], size)))
     for key, fields in elements['layout'].items():
         # Off the bottom (or the right, for an x-only element) by a whole
         # panel, so the element leaves no part of itself behind.
@@ -275,7 +279,7 @@ class _Renderer:
         saved_custom = (user_config or {}).get('customization')
         if isinstance(saved_custom, dict):
             self.config = _deep_merge(self.config, {'customization': saved_custom})
-        # A plugin with no elements of its own: find them in what it draws.
+        # A plugin with no movable elements of its own: find them in what it draws.
         self.auto = False
         self.drawn: Dict[str, Dict[str, Any]] = {}
         self.freeze_time = spec.get('freeze_time')
@@ -449,7 +453,7 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
 
     r = _Renderer(plugin_id, plugin_dir, width, height,
                   request.get('user_config') or {}, request.get('fixtures', True))
-    r.auto = not (elements['style'] or elements['layout'])
+    r.auto = not elements['layout']
     if request.get('locate'):
         return _locate(r, elements, request)
     with _freeze(r.freeze_time):
@@ -501,7 +505,10 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
         'elements': elements,
         'auto': r.auto,
         'boxes': boxes,
-        'links': link_styles(masks['style'], masks['layout']) if request.get('probe') else {},
+        # Detected elements go by 'auto:<key>', as in layout-editor.js.
+        'links': link_styles(masks['style'], {
+            **masks['layout'],
+            **{f'auto:{k}': m for k, m in masks.get('auto', {}).items()}}) if request.get('probe') else {},
         # What the user has saved, so the editor can show current values.
         'saved_customization': (request.get('user_config') or {}).get('customization') or {},
         'elapsed_ms': int((time.monotonic() - started) * 1000),

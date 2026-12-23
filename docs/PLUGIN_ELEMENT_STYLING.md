@@ -158,9 +158,9 @@ code the display uses. If your ticker cards are drawn separately from your
 normal screens, read the same `customization` settings in both, or an edit
 will only show in one of them.
 
-### Plugins that declare nothing
+### Plugins that declare no layout elements
 
-A plugin with no elements can still be opened. The editor finds the text and
+A plugin with nothing movable, or only text styles, can still be opened. The editor finds the text and
 images it draws and lets the user move, recolour and hide them, with no
 change to the plugin (`src/plugin_system/auto_elements.py`). Edits are stored
 under `customization.auto`, keyed by the method and variable that drew them:
@@ -176,7 +176,7 @@ Declaring real elements is still better, and replaces this for your plugin:
 * shapes, and text drawn pixel by pixel, are not found;
 * everything one line draws in a loop is a single element.
 
-When you declare elements, edits under `customization.auto` stop applying.
+When you declare layout elements, edits under `customization.auto` stop applying.
 
 ### Saved layouts and presets
 

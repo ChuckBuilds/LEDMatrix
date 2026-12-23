@@ -256,6 +256,8 @@
       _size() {
         return this.sizes.find((s) => s.key === this.sizeKey) || { w: this.panel.width, h: this.panel.height };
       },
+      /** Whether the plugin also has text styles (fonts) of its own. */
+      hasOwnStyles() { return Object.keys(this.elements.style || {}).some((k) => !isAuto(k)); },
       onTicker() { return this.mode === TICKER; },
       hasTicker() { return this.modes.includes(TICKER); },
 
@@ -331,17 +333,25 @@
             if (Object.values(fields || {}).some((v) => v !== null && v !== 0 && v !== true)) names.add(key);
           }
         }
+        const declared = this.elements.style || {};
         const style = {};
         const layout = {};
+        // Drawn in a text style that sets its colour: one colour control.
+        const coloured = new Set();
+        for (const [sk, drawn] of Object.entries(this.links)) {
+          if (declared[sk] && declared[sk].text_color) drawn.forEach((lk) => coloured.add(lk));
+        }
         for (const key of names) {
           if (UNSAFE_KEYS.has(key)) continue;
           const picture = found[key] && found[key].kind === 'image';
           layout[AUTO + key] = AUTO_LAYOUT;
-          style[AUTO + key] = picture ? { visible: { type: 'boolean', default: true } }
+          style[AUTO + key] = picture || coloured.has(AUTO + key) ? { visible: { type: 'boolean', default: true } }
             : { text_color: { type: 'array' }, visible: { type: 'boolean', default: true } };
           boxes.layout[AUTO + key] = (boxes.auto || {})[key] || null;
         }
-        this.elements = { ...this.elements, style, layout };
+        // The plugin's own text styles come after, so each detected element
+        // is an item and the styles show in its panel.
+        this.elements = { ...this.elements, style: { ...style, ...declared }, layout };
       },
       autoInfo(key) { return isAuto(key) ? getPath(this.elements, ['auto', key.slice(AUTO.length)]) || null : null; },
       labelFor(key) {
@@ -367,6 +377,8 @@
           const box = (boxes.style || {})[key] || null;
           // Fold a style into the one element it draws, or its namesake.
           const drawn = this.links[key] || [];
+          // Reached through the detected elements it draws.
+          if (drawn.length && drawn.every(isAuto)) continue;
           const twin = items.find((it) => !it.styleKey && (
             it.layoutKey === key
             || (drawn.length === 1 && drawn[0] === it.layoutKey)
@@ -602,7 +614,7 @@
       sharedWith(sk, it) {
         return (this.links[sk] || [])
           .filter((lk) => !it || lk !== it.layoutKey)
-          .map((lk) => humanize(lk));
+          .map((lk) => this.labelFor(lk));
       },
 
       fontsWith(current) {

@@ -115,7 +115,9 @@
         <button type="button" class="underline" @click="mode = 'vegas_ticker'; loadScreen(true)">Edit the ticker</button>
       </div>
       <div class="text-xs text-gray-400 mb-3 px-2" x-show="auto && items.length" style="line-height:1.45">
-        This plugin doesn't list its own elements, so these were found in what it draws. You can move, recolour and hide them. Fonts and sizes can't be changed.
+        This plugin doesn't list its own elements, so these were found in what it draws. You can move, recolour and hide them.
+        <span x-show="hasOwnStyles()">Where the plugin has a font setting, it's shown too.</span>
+        <span x-show="!hasOwnStyles()">Fonts and sizes can't be changed.</span>
       </div>
       <div class="le-label mb-1">On this screen</div>
       <template x-for="it in onScreen" :key="it.id">

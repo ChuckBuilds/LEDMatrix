@@ -116,13 +116,24 @@ def test_other_code_is_not_affected(tmp_path):
     assert image.getbbox()
 
 
-def test_a_plugin_with_its_own_elements_ignores_auto_edits(tmp_path):
+def test_a_plugin_with_its_own_layout_ignores_auto_edits(tmp_path):
+    schema = {'type': 'object', 'properties': {'customization': {
+        'type': 'object', 'x-style-elements': {'title': {
+            'title': 'Title', 'color': {'default': [255, 255, 255]}}},
+        'properties': {'layout': {'type': 'object', 'properties': {'title': {
+            'type': 'object', 'properties': {'x_offset': {'type': 'integer', 'default': 0}}}}}}}}}
+    assert ae.declares_layout(schema)
+    _manager(tmp_path, {'display.title': {'visible': False}}, schema)
+    assert not ae._originals
+
+
+def test_a_plugin_with_only_text_styles_can_still_be_moved(tmp_path):
     schema = {'type': 'object', 'properties': {'customization': {
         'type': 'object', 'x-style-elements': {'title': {
             'title': 'Title', 'color': {'default': [255, 255, 255]}}}}}}
-    assert ae.declares_elements(schema)
-    _manager(tmp_path, {'display.title': {'visible': False}}, schema)
-    assert not ae._originals
+    assert not ae.declares_layout(schema)
+    pm, dm = _manager(tmp_path, {'display.title': {'visible': False}}, schema)
+    assert _frame(pm, dm).getbbox() is None
 
 
 def test_a_broken_lookup_draws_the_original(tmp_path, monkeypatch):
@@ -162,5 +173,8 @@ def test_layouts_carry_scale_and_reset_auto_edits():
 
 
 def test_declared_elements_leave_no_room_for_auto_in_a_layout():
-    elements = {'style': {'title': {'visible': {'type': 'boolean', 'default': True}}}, 'layout': {}, 'modes': []}
-    assert L.sanitize({'auto': {'a.b': {'x_offset': 1}}}, elements)[0] == {}
+    style = {'title': {'visible': {'type': 'boolean', 'default': True}}}
+    auto = {'auto': {'a.b': {'x_offset': 1}}}
+    layout = {'title': {'x_offset': {'type': 'integer', 'default': 0}}}
+    assert L.sanitize(auto, {'style': style, 'layout': layout, 'modes': []})[0] == {}
+    assert L.sanitize(auto, {'style': style, 'layout': {}, 'modes': []})[0] == auto

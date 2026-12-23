@@ -103,11 +103,11 @@ def _fields(elements: Dict[str, Any]) -> List[Tuple[List[str], str, Dict[str, An
 def _with_auto(elements: Dict[str, Any], *blocks: Any) -> Dict[str, Any]:
     """``elements`` plus the auto elements these customization blocks mention.
 
-    Only for a plugin that declares none of its own. What it draws is known
+    Only for a plugin that declares no movable ones. What it draws is known
     only by running it (auto_elements.py), so a key is accepted by its form;
     one the plugin never draws has no effect.
     """
-    if elements['style'] or elements['layout']:
+    if elements['layout']:
         return elements
     keys = dict.fromkeys(elements.get('auto') or ())
     for block in blocks:
