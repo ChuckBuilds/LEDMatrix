@@ -578,6 +578,9 @@
                         <i class="fas fa-font" aria-hidden="true"></i>Fonts
                     </button>
                     {# Separate pages, not tabs: they need the whole window. #}
+                    <a href="/composer/" class="nav-tab">
+                        <i class="fas fa-magic" aria-hidden="true"></i>Plugin Composer
+                    </a>
                     <a href="/composer/layout/" class="nav-tab">
                         <i class="fas fa-object-group" aria-hidden="true"></i>Layout Editor
                     </a>
@@ -941,6 +944,7 @@
     <!-- Load plugin management modules -->
     <script src="{{ url_for('static', filename='v3/js/plugins/state_manager.js') }}" defer></script>
     <script src="{{ url_for('static', filename='v3/js/plugins/install_manager.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='v3/js/plugins/shared_plugin.js') }}" defer></script>
     <!-- Shared search/filter/sort controller for the plugin card grids -->
     <script src="{{ url_for('static', filename='v3/js/plugins/list_filter.js') }}" defer></script>
 

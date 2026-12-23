@@ -6,6 +6,7 @@ const JS = path.resolve(__dirname, '../../../web_interface/static/v3/js/composer
 global.window = global;
 const load = (name, tail = '') => (0, eval)(fs.readFileSync(path.join(JS, name), 'utf8') + tail);
 load('composer-data.js');
+load('composer-drafts.js');
 load('composer-app.js', '\n;globalThis.TEMPLATES = COMPOSER_TEMPLATES; globalThis.App = composerApp;');
 const { formatSample, moveKeyOut, freeSpot } = window.ComposerData;
 
@@ -45,4 +46,41 @@ app._saveDataDraft({ always: true });
 ok('a key never enters the design', !JSON.stringify(app._buildPayload()).includes('sesame')
   && app._dataSecrets.feed.api_key === 'sesame');
 
-process.exit(failures ? 1 : 0);
+// ── Drafts (composer-drafts.js) ──
+(async () => {
+  const sent = [];
+  let answer = () => [200, { slug: 'my-clock' }];
+  global.fetch = async (url, options = {}) => {
+    sent.push([options.method || 'GET', url, options.body]);
+    const [status, body] = answer(sent.length);
+    return { ok: status < 400, status, json: async () => body };
+  };
+  global.localStorage = { removeItem() {} };
+  const draft = App();
+  draft.render = draft._snapshot = () => {};
+  draft.metadata.id = 'my-clock';
+  draft.elements = [{ id: 1, type: 'text', text: 'A' }];
+  draft.isDirty = true;
+  await draft.saveDraft();
+  ok('saving a draft leaves nothing unsaved', draft.draftSlug === 'my-clock' && !draft.isDirty);
+  await draft.saveDraft();
+  ok('saving again replaces its own draft', JSON.parse(sent[1][2]).replacing === 'my-clock');
+
+  draft.isDirty = true;
+  draft.draftSlug = '';
+  answer = () => [409, { status: 'exists', slug: 'my-clock', message: 'x' }];
+  let asked = 0;
+  global.confirm = () => { asked++; return false; };
+  sent.length = 0;
+  await draft.saveDraft();
+  ok('another draft with the name is not replaced without asking',
+    asked === 1 && sent.length === 1 && draft.isDirty && !draft.savingDraft);
+  global.confirm = () => { answer = () => [200, { slug: 'my-clock' }]; return true; };
+  await draft.saveDraft();
+  ok('it is replaced after a yes', JSON.parse(sent[2][2]).replacing === 'my-clock' && !draft.isDirty);
+
+  draft._openDesign({ metadata: { name: 'Bare' }, elements: [], dataModel: { configVars: [] } });
+  ok('a design with fields missing still fills the form', draft.metadata.author === '' && draft.metadata.version === '1.0.0');
+
+  process.exit(failures ? 1 : 0);
+})();

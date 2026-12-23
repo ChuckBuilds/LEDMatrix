@@ -18,6 +18,8 @@ Live data (what a design can connect to; src/common/plugin_data.py):
   GET  /composer/api/data/catalog           — Source types, settings, values
   GET  /composer/api/data/teams/<league>    — Teams to choose from
   POST /composer/api/data/test              — Fetch a source once
+  POST /composer/api/shared                 — Inspect or install an exported plugin
+  GET/POST /composer/api/drafts             — Drafts saved on the device
 Saving goes through the regular POST /api/v3/plugins/config.
 """
 import ast
@@ -28,6 +30,7 @@ import keyword
 import logging
 import os
 import re
+import shutil
 import subprocess  # nosec B404 - fixed argv, no shell
 import sys
 import threading
@@ -42,6 +45,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
 from src.common import plugin_data
+from src.plugin_system import composer_designs as designs
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +55,7 @@ composer_bp = Blueprint('composer', __name__)
 composer_bp.config_manager = None
 composer_bp.plugin_catalog = None
 composer_bp.plugins_dir = None
+composer_bp.plugin_store_manager = None
 composer_bp.project_root = None
 composer_bp.cache_manager = None
 
@@ -715,6 +720,9 @@ def _generate_plugin_files(data: dict) -> dict:
         'last_updated': datetime.now().strftime('%Y-%m-%d'),
         'update_interval': update_interval,
         'default_duration': float(metadata.get('display_duration', 15)),
+        # No store has it, so Update has nothing to fetch. Remove this line
+        # from manifest.json when publishing the plugin.
+        'local_only': True,
         'versions': [
             {'released': datetime.now().strftime('%Y-%m-%d'), 'version': version}
         ],
@@ -844,21 +852,43 @@ def _composer_state(payload: dict) -> str:
     An API key must never be in it: this file goes into the ZIP people share.
     The page does not send one, so this is for anything else that might.
     """
-    state = json.loads(json.dumps(payload))
-    state.pop('_force', None)
-    for source in (state.get('dataModel') or {}).get('dataSources') or []:
-        spec = plugin_data.CATALOG[source['type']]  # already validated
-        settings = source.get('settings') if isinstance(source.get('settings'), dict) else {}
-        source['settings'] = {s['key']: settings[s['key']] for s in spec['settings']
-                              if s['key'] in settings and s['type'] != 'secret'}
-        for key in set(source) - {'id', 'type', 'settings', 'fields', 'refresh', 'samples'}:
-            del source[key]
-    return json.dumps(state, indent=2, ensure_ascii=False)
+    return json.dumps(designs.without_secrets(payload), indent=2, ensure_ascii=False)
 
 
-def _save_composer_state(target_dir: Path, payload: dict) -> None:
-    """Persist the design alongside the generated plugin files."""
-    (target_dir / '_composer_state.json').write_text(_composer_state(payload), encoding='utf-8')
+def _remove_dir(path: Path) -> None:
+    """Remove a directory of ours. The display runs as root and may have left
+    root-owned bytecode in it, which the store knows how to remove."""
+    if not path.exists():
+        return
+    store = getattr(composer_bp, 'plugin_store_manager', None)
+    if store:
+        store._safe_remove_directory(path)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _write_plugin(target: Path, files: dict) -> None:
+    """Put a plugin in place whole: a failure leaves what was there before."""
+    staged = target.with_name(f'.{target.name}.new')
+    old = target.with_name(f'.{target.name}.old')
+    for leftover in (staged, old):
+        _remove_dir(leftover)
+    try:
+        staged.mkdir(parents=True)
+        for filename, content in files.items():
+            (staged / filename).write_text(content, encoding='utf-8')
+        replacing = target.exists()
+        if replacing:
+            os.replace(target, old)
+        try:
+            os.replace(staged, target)
+        except OSError:
+            if replacing:
+                os.replace(old, target)
+            raise
+    finally:
+        _remove_dir(staged)
+    _remove_dir(old)
 
 
 def _pack_zip(files: dict, plugin_id: str) -> io.BytesIO:
@@ -899,7 +929,10 @@ def generate_zip():
     # validates. Without it " my-plugin " generates successfully and then
     # fails the id check here, which reads as a bug in the generator.
     plugin_id = data.get('metadata', {}).get('id', 'plugin').strip() or 'plugin'
-    files['_composer_state.json'] = _composer_state(data)
+    try:
+        files[designs.STATE_NAME] = _composer_state(data)
+    except designs.DesignError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
     zip_buf = _pack_zip(files, plugin_id)
     return send_file(
         zip_buf,
@@ -911,16 +944,21 @@ def generate_zip():
 
 @composer_bp.route('/api/install', methods=['POST'])
 def install_locally():
-    if not composer_bp.plugins_dir:
-        return jsonify({'status': 'error', 'message': 'Plugin directory not configured'}), 503
-
     data = request.get_json(force=True, silent=True)
     if not data:
         return jsonify({'status': 'error', 'message': 'No JSON body'}), 400
+    return _install_design(data, force=bool(data.get('_force', False)))
+
+
+def _install_design(data: dict, force: bool):
+    """Generate a design's plugin and install it, disabled until the user enables it."""
+    if not composer_bp.plugins_dir:
+        return jsonify({'status': 'error', 'message': 'Plugin directory not configured'}), 503
 
     try:
         files = _generate_plugin_files(data)
-    except ComposerInputError as exc:
+        files[designs.STATE_NAME] = _composer_state(data)
+    except (ComposerInputError, designs.DesignError) as exc:
         return jsonify({'status': 'error', 'message': exc.user_message}), 422
     except ValueError as exc:
         # Not one of ours: the text may name internal paths or library
@@ -937,7 +975,6 @@ def install_locally():
     target = _plugin_dir(plugin_id)
     if target is None:
         return jsonify({'status': 'error', 'message': 'Invalid plugin ID'}), 400
-    force = bool(data.get('_force', False))
 
     if target.exists() and not force:
         return jsonify({
@@ -946,13 +983,7 @@ def install_locally():
         }), 409
 
     try:
-        if target.exists() and force:
-            import shutil as _shutil
-            _shutil.rmtree(target)
-        target.mkdir(parents=True, exist_ok=False)
-        for filename, content in files.items():
-            (target / filename).write_text(content, encoding='utf-8')
-        _save_composer_state(target, data)
+        _write_plugin(target, files)
     except OSError as exc:
         logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
@@ -975,6 +1006,87 @@ def install_locally():
         'message': f'Plugin "{plugin_id}" installed successfully.',
         'plugin_id': plugin_id,
     })
+
+
+# ── Shared plugins and drafts ─────────────────────────────────────────────────
+
+@composer_bp.route('/api/shared', methods=['POST'])
+def shared_plugin():
+    """Read an exported ZIP or design file; with ``install`` set, install it.
+
+    Only the design is used. The Python in the ZIP is ignored and generated
+    again here, so the sender's code never runs.
+    """
+    upload = request.files.get('file')
+    if upload is None:
+        return jsonify({'status': 'error', 'message': 'Choose a file first'}), 400
+    try:
+        design = designs.read_shared(upload.stream.read(designs.MAX_UPLOAD_BYTES + 1))
+        if request.form.get('install') == '1':
+            return _install_design(design, force=request.form.get('overwrite') == '1')
+        if request.args.get('open') == '1':  # to edit: it may be unfinished
+            return jsonify({'status': 'success', 'design': design})
+        _generate_plugin_files(design)  # so a design that cannot work says so now
+    except (ComposerInputError, designs.DesignError) as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError) as exc:
+        # The file is someone else's, so any field can be any type.
+        logger.warning('Unusable shared plugin: %r', exc)
+        return jsonify({'status': 'error', 'message': 'That design is damaged.'}), 422
+    metadata = design['metadata']
+    target = _plugin_dir(metadata['id'].strip()) if composer_bp.plugins_dir else None
+    return jsonify({
+        'status': 'success',
+        'design': design,
+        'plugin': {**{k: str(metadata.get(k) or '') for k in ('id', 'name', 'author', 'version', 'description')},
+                   'installed': bool(target and target.exists()), 'contacts': designs.contacts(design)},
+    })
+
+
+def _drafts_root() -> Path:
+    return _layouts_root().parent / 'composer_drafts'
+
+
+@composer_bp.route('/api/drafts')
+def draft_list():
+    return jsonify({'status': 'success', 'drafts': designs.list_drafts(_drafts_root())})
+
+
+@composer_bp.route('/api/drafts', methods=['POST'])
+def draft_save():
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    try:
+        slug = designs.save_draft(_drafts_root(), data.get('design'), str(data.get('replacing') or ''))
+    except FileExistsError as exc:
+        return jsonify({'status': 'exists', 'slug': str(exc),
+                        'message': 'Another draft has that name.'}), 409
+    except designs.DesignError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except OSError as exc:
+        logger.error('composer: could not save a draft: %s', exc)
+        return jsonify({'status': 'error', 'message': 'Could not write the draft'}), 500
+    return jsonify({'status': 'success', 'slug': slug})
+
+
+@composer_bp.route('/api/drafts/<slug>')
+def draft_get(slug):
+    document = designs.load_draft(_drafts_root(), slug)
+    if document is None:
+        return jsonify({'status': 'error', 'message': 'Draft not found'}), 404
+    return jsonify({'status': 'success', 'design': document['design']})
+
+
+@composer_bp.route('/api/drafts/<slug>', methods=['DELETE'])
+def draft_delete(slug):
+    try:
+        found = designs.delete_draft(_drafts_root(), slug)
+    except OSError as exc:
+        logger.error('composer: could not delete a draft: %s', exc)
+        return jsonify({'status': 'error', 'message': 'Could not delete the draft'}), 500
+    if not found:
+        return jsonify({'status': 'error', 'message': 'Draft not found'}), 404
+    return jsonify({'status': 'success'})
 
 
 @composer_bp.route('/api/fonts/<font_name>')

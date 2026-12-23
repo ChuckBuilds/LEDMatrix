@@ -106,9 +106,16 @@
     </button>
 
     <!-- Open existing -->
-    <button class="btn-secondary text-xs" @click="openPluginModal()" title="Open installed plugin">
+    <button class="btn-secondary text-xs" @click="openPluginModal()" title="Open a draft or an installed plugin">
       <i class="fas fa-folder-open"></i>
       <span class="hidden md:inline">Open</span>
+    </button>
+
+    <!-- Save draft -->
+    <button class="btn-secondary text-xs" @click="saveDraft()" :disabled="savingDraft"
+            title="Save a draft on this LEDMatrix, to finish later or on another device (Ctrl+S)">
+      <i class="fas" :class="savingDraft ? 'fa-spinner fa-spin' : 'fa-save'"></i>
+      <span class="hidden md:inline">Save draft</span>
     </button>
 
     <!-- Preview code -->
@@ -127,14 +134,14 @@
     <button class="btn-icon text-xs" @click="exportDesign()" title="Export design as JSON">
       <i class="fas fa-file-export" style="font-size:0.65rem"></i>
     </button>
-    <button class="btn-icon text-xs" @click="importDesign()" title="Import design from JSON">
+    <button class="btn-icon text-xs" @click="importDesign()" title="Open a shared plugin (ZIP) or an exported design">
       <i class="fas fa-file-import" style="font-size:0.65rem"></i>
     </button>
 
     <!-- ZIP + Install -->
     <button class="btn-secondary text-xs"
             @click="generateZip()" :disabled="generateStatus === 'working'"
-            title="Download ZIP">
+            title="Download a ZIP to share this plugin">
       <i class="fas" :class="generateStatus === 'working' ? 'fa-spinner fa-spin' : 'fa-download'"></i>
       <span class="hidden md:inline">ZIP</span>
     </button>
@@ -1871,10 +1878,24 @@
        @keydown.escape.window="showOpenModal=false" @click.self="showOpenModal=false">
     <div class="modal-box w-96 max-h-[80vh] flex flex-col">
       <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-gray-800">Open Installed Plugin</h3>
+        <h3 class="text-sm font-semibold text-gray-800">Open</h3>
         <button class="text-gray-400 hover:text-gray-600" @click="showOpenModal=false"><i class="fas fa-times"></i></button>
       </div>
       <div class="p-4 overflow-y-auto flex-1">
+        <div x-show="drafts.length > 0" class="space-y-1 mb-4">
+          <p class="text-xs text-gray-400 mb-2">Drafts:</p>
+          <template x-for="d in drafts" :key="d.slug">
+            <div class="flex items-center gap-1">
+              <button class="flex-1 min-w-0 text-left px-3 py-2 rounded border border-gray-100 hover:bg-blue-50 hover:border-blue-200 transition-colors"
+                      @click="openDraft(d.slug)">
+                <div class="text-sm font-medium text-gray-700 truncate" x-text="d.name"></div>
+                <div class="text-xs text-gray-400" x-text="'Saved ' + new Date(d.saved_at * 1000).toLocaleString()"></div>
+              </button>
+              <button class="btn-icon" @click="deleteDraft(d)" title="Delete this draft"
+                      :aria-label="'Delete draft ' + d.name"><i class="fas fa-trash"></i></button>
+            </div>
+          </template>
+        </div>
         <div x-show="loadPluginsStatus === 'loading'" class="text-center py-6 text-gray-400 text-sm">
           <i class="fas fa-spinner fa-spin mr-2"></i>Loading…
         </div>
@@ -1886,7 +1907,7 @@
           No installed plugins found
         </div>
         <div x-show="loadPluginsStatus === 'done' && installedPlugins.length > 0" class="space-y-1">
-          <p class="text-xs text-gray-400 mb-2">Click a plugin to load it:</p>
+          <p class="text-xs text-gray-400 mb-2">Installed plugins:</p>
           <template x-for="p in installedPlugins" :key="p.id">
             <button class="w-full text-left flex items-center gap-3 px-3 py-2 rounded border border-gray-100 hover:bg-blue-50 hover:border-blue-200 transition-colors"
                     @click="loadPlugin(p.id)">
@@ -1972,6 +1993,7 @@
         <span class="text-gray-400">Nudge (snap-aware)</span><span class="font-mono text-gray-700">↑ ↓ ← →</span>
         <span class="text-gray-400">Nudge 5px (override)</span><span class="font-mono text-gray-700">Shift + arrow</span>
         <span class="text-gray-400">Delete selected</span><span class="font-mono text-gray-700">Del / Backspace</span>
+        <span class="text-gray-400">Save draft</span><span class="font-mono text-gray-700">Ctrl+S</span>
         <span class="text-gray-400">Undo / Redo</span><span class="font-mono text-gray-700">Ctrl+Z / Ctrl+Y</span>
         <span class="text-gray-400">Copy / Paste element</span><span class="font-mono text-gray-700">Ctrl+C / Ctrl+V</span>
         <span class="text-gray-400">Copy / Paste style</span><span class="font-mono text-gray-700">Ctrl+Shift+C / V</span>
@@ -1986,9 +2008,10 @@
 
 </div><!-- /#app -->
 
-<script src="/static/v3/js/composer/composer-canvas.js?v=18"></script>
-<script src="/static/v3/js/composer/composer-data.js?v=18"></script>
-<script src="/static/v3/js/composer/composer-app.js?v=18"></script>
+<script src="/static/v3/js/composer/composer-canvas.js?v=19"></script>
+<script src="/static/v3/js/composer/composer-data.js?v=19"></script>
+<script src="/static/v3/js/composer/composer-drafts.js?v=19"></script>
+<script src="/static/v3/js/composer/composer-app.js?v=19"></script>
 <script defer src="/static/v3/js/alpinejs.min.js"></script>
 <script>
 // Alpine CDN fallback

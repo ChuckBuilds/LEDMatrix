@@ -450,6 +450,17 @@
                     </button>
                 </div>
                 
+                <!-- A plugin exported from the Plugin Composer (js/plugins/shared_plugin.js) -->
+                <div class="bg-gray-50 rounded-lg p-5 border border-gray-200 shadow-sm">
+                    <h4 class="text-base font-bold text-gray-900 mb-3">
+                        <i class="fas fa-file-archive mr-2 text-blue-600"></i>Install a Shared Plugin
+                    </h4>
+                    <p class="text-xs text-gray-600 mb-3">Install a ZIP someone made in the <a href="/composer/" class="text-blue-600 hover:underline">Plugin Composer</a>. You will see what it is before anything is installed.</p>
+                    <input type="file" id="shared-plugin-file" accept=".zip,.json" aria-label="Shared plugin file"
+                           class="block w-full text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                    <div id="shared-plugin-status" class="mt-2 text-sm" role="status"></div>
+                </div>
+
                 <!-- Direct Plugin Installation -->
                 <div class="bg-gray-50 rounded-lg p-5 border border-gray-200 shadow-sm">
                     <h4 class="text-base font-bold text-gray-900 mb-3">

@@ -47,6 +47,25 @@ limit.
 Plugins with live data need a LEDMatrix version that has
 `src/common/plugin_data.py`, which does the fetching.
 
+## Saving, sharing and backups
+
+- **Save draft** (Ctrl+S) keeps an unfinished design on the LEDMatrix. Open it
+  from any device under **Open**. Installing the plugin removes its draft,
+  because the design is then kept with the plugin.
+- An installed plugin is marked **Made in Composer** in the Plugin Manager.
+  **Edit in Composer** takes the place of Update: no store has a copy.
+- **ZIP** downloads the plugin to share. The other person installs it with
+  *Plugin Manager → Install a Shared Plugin*, or opens it in the Composer to
+  change it first. Only the design in the ZIP is used and the plugin's code is
+  generated again, so changes made by hand to `manager.py` are not shared, and
+  a stranger's ZIP cannot run code of its own. They are shown what it gets data
+  from before it is installed.
+- **Backups** include plugins made in the Composer, hand edits too, and drafts.
+  A restore puts back the ones that are missing and leaves installed ones alone.
+
+To publish a plugin, put its files on GitHub like any other plugin and remove
+`"local_only": true` from its `manifest.json`, which is what turns updates off.
+
 ## Adding a source type
 
 Add an entry to `CATALOG` (settings and values) and a function to `FETCHERS` in

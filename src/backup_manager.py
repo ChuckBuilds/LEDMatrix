@@ -94,6 +94,18 @@ _PLUGIN_UPLOADS_REL = Path("assets/plugins")
 _LAYOUTS_REL = Path("config/layouts")
 _LAYOUT_MEMBER_RE = re.compile(r"\Aconfig/layouts/[a-z0-9][a-z0-9._-]{0,99}/[a-z0-9][a-z0-9-]{0,59}\.json\Z")
 
+# Unfinished Plugin Composer designs saved on the device; also with "config".
+_DRAFTS_REL = Path("config/composer_drafts")
+_DRAFT_MEMBER_RE = re.compile(r"\Aconfig/composer_drafts/[a-z0-9][a-z0-9-]{0,62}\.json\Z")
+# Plugins made in the Plugin Composer. No store has a copy to download again,
+# so the backup carries their files: made_plugins/<plugin-id>/<file>.
+_MADE_PLUGINS_ARC = "made_plugins"
+_MADE_MEMBER_RE = re.compile(
+    r"\Amade_plugins/(?P<id>[a-z][a-z0-9-]{0,62})/(?P<file>(?:[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99}/){0,4}"
+    r"[A-Za-z0-9_-][A-Za-z0-9._ -]{0,99})\Z")
+#: The design the Composer saves with a plugin; its presence marks one.
+COMPOSER_STATE_NAME = "_composer_state.json"
+
 #: The sections that are one file each: (section name, path, the
 #: RestoreOptions flag that restores it). create, preview, validate and
 #: restore all walk this table. ytm_auth follows restore_wifi: it is
@@ -147,6 +159,8 @@ class RestoreResult:
     restored: List[str] = field(default_factory=list)
     skipped: List[str] = field(default_factory=list)
     plugins_to_install: List[Dict[str, Any]] = field(default_factory=list)
+    #: Put back from the backup's own files; not in plugins_to_install.
+    made_plugins: List[str] = field(default_factory=list)
     plugins_installed: List[str] = field(default_factory=list)
     plugins_failed: List[Dict[str, str]] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
@@ -286,6 +300,46 @@ def iter_saved_layouts(project_root: Path) -> List[Path]:
             if p.is_file() and _LAYOUT_MEMBER_RE.match(p.relative_to(project_root).as_posix())]
 
 
+def iter_composer_drafts(project_root: Path) -> List[Path]:
+    """Every Plugin Composer draft saved on the device."""
+    root = project_root / _DRAFTS_REL
+    if not root.is_dir():
+        return []
+    return [p for p in sorted(root.glob("*.json"))
+            if p.is_file() and _DRAFT_MEMBER_RE.match(p.relative_to(project_root).as_posix())]
+
+
+def iter_made_plugins(project_root: Path) -> Dict[str, List[Tuple[Path, str]]]:
+    """Plugins made in the Plugin Composer: id -> [(file, archive name)].
+
+    A git checkout is left out: it can be downloaded again. So are links and
+    files too large for a restore to accept.
+    """
+    root = _plugins_directory(project_root, _read_config(project_root))
+    made: Dict[str, List[Tuple[Path, str]]] = {}
+    if not root.is_dir():
+        return made
+    for entry in sorted(root.iterdir()):
+        if (entry.is_symlink() or (entry / ".git").exists()
+                or not (entry / COMPOSER_STATE_NAME).is_file() or not (entry / "manifest.json").is_file()):
+            continue
+        files = []
+        for folder, dirs, names in os.walk(entry):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+            for name in sorted(names):
+                path = Path(folder) / name
+                arcname = f"{_MADE_PLUGINS_ARC}/{path.relative_to(root).as_posix()}"
+                if path.is_symlink() or not _MADE_MEMBER_RE.match(arcname):
+                    continue
+                if path.stat().st_size > _MAX_MEMBER_BYTES:
+                    logger.warning("[Backup] %s is too large to back up", path)
+                    continue
+                files.append((path, arcname))
+        if files:
+            made[entry.name] = files
+    return made
+
+
 def iter_plugin_uploads(project_root: Path) -> List[Path]:
     """Return every file under ``assets/plugins/*/uploads/`` (recursive)."""
     plugin_root = project_root / _PLUGIN_UPLOADS_REL
@@ -367,6 +421,19 @@ def create_backup(
                     zf.write(layout, layout.relative_to(project_root).as_posix())
                 contents.append("layouts")
 
+            drafts = iter_composer_drafts(project_root)
+            if drafts:
+                for draft in drafts:
+                    zf.write(draft, draft.relative_to(project_root).as_posix())
+                contents.append("composer_drafts")
+
+            made = iter_made_plugins(project_root)
+            if made:
+                for files in made.values():
+                    for path, arcname in files:
+                        zf.write(path, arcname)
+                contents.append("made_plugins")
+
             # Installed plugins manifest.
             plugins = list_installed_plugins(project_root)
             if plugins:
@@ -416,6 +483,8 @@ def preview_backup_contents(project_root: Path) -> Dict[str, Any]:
         "user_fonts": [p.name for p in iter_user_fonts(project_root)],
         "plugin_uploads": len(iter_plugin_uploads(project_root)),
         "layouts": len(iter_saved_layouts(project_root)),
+        "composer_drafts": len(iter_composer_drafts(project_root)),
+        "made_plugins": sorted(iter_made_plugins(project_root)),
         "plugins": list_installed_plugins(project_root),
     })
     return preview
@@ -502,6 +571,10 @@ def validate_backup(zip_path: Path) -> Tuple[bool, str, Dict[str, Any]]:
                 detected.append("plugin_uploads")
             if any(_LAYOUT_MEMBER_RE.match(n) for n in names):
                 detected.append("layouts")
+            if any(_DRAFT_MEMBER_RE.match(n) for n in names):
+                detected.append("composer_drafts")
+            if any(_MADE_MEMBER_RE.match(n) for n in names):
+                detected.append("made_plugins")
 
             # Whatever the archive's manifest holds; checked below.
             plugins: Any = []
@@ -611,6 +684,40 @@ def _copy_file(src: Path, dst: Path, new_mode: Optional[int] = None) -> None:
         raise
 
 
+def _restore_made_plugins(tmp_dir: Path, plugins_root: Path, result: RestoreResult) -> None:
+    """Put back each Composer plugin that is not installed.
+
+    An installed one is left alone, as store plugins are: it may be newer
+    than the backup. Each appears whole or not at all.
+    """
+    for source in sorted((tmp_dir / _MADE_PLUGINS_ARC).iterdir()):
+        plugin_id = source.name
+        files = sorted(p for p in source.rglob("*") if p.is_file()) if source.is_dir() else []
+        names = {p.relative_to(source).as_posix() for p in files}
+        if (not {"manifest.json", COMPOSER_STATE_NAME} <= names
+                or not all(_MADE_MEMBER_RE.match(p.relative_to(tmp_dir).as_posix()) for p in files)):
+            result.errors.append(f"Rejected unexpected plugin files: {plugin_id}")
+            continue
+        target = plugins_root / plugin_id
+        if target.exists():
+            continue  # the caller reports it as installed
+        staged = plugins_root / f".{plugin_id}.restoring"
+        try:
+            shutil.rmtree(staged, ignore_errors=True)  # left by a crash
+            for path in files:
+                copy = staged / path.relative_to(source)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, copy)
+            os.replace(staged, target)
+            result.made_plugins.append(plugin_id)
+        except OSError as e:
+            logger.error("[Backup] Failed to restore plugin %s: %s", plugin_id, e, exc_info=True)
+            result.errors.append(f"Failed to restore plugin {plugin_id}")
+            shutil.rmtree(staged, ignore_errors=True)
+    if result.made_plugins:
+        result.restored.append(f"made_plugins ({', '.join(result.made_plugins)})")
+
+
 def restore_backup(
     zip_path: Path,
     project_root: Path,
@@ -633,6 +740,9 @@ def restore_backup(
         result.errors.append(err)
         return result
     result.manifest = manifest
+    # Read before config.json is replaced: the plugins go where the running
+    # web app, which started with today's config, will look for them.
+    plugins_root = _plugins_directory(project_root, _read_config(project_root))
 
     with tempfile.TemporaryDirectory(prefix="ledmatrix_restore_") as tmp:
         tmp_dir = Path(tmp)
@@ -725,6 +835,36 @@ def restore_backup(
             else:
                 result.skipped.append("layouts")
 
+        # Composer drafts, alongside config.
+        tmp_drafts = tmp_dir / _DRAFTS_REL
+        if tmp_drafts.is_dir():
+            if options.restore_config:
+                count = 0
+                for src in sorted(tmp_drafts.rglob("*")):
+                    if not src.is_file():
+                        continue
+                    rel = src.relative_to(tmp_dir)
+                    if not _DRAFT_MEMBER_RE.match(rel.as_posix()):
+                        result.errors.append(f"Rejected unexpected draft path: {rel}")
+                        continue
+                    try:
+                        _copy_file(src, project_root / rel)
+                        count += 1
+                    except OSError as e:
+                        logger.error("[Backup] Failed to restore %s: %s", rel, e, exc_info=True)
+                        result.errors.append(f"Failed to restore {rel}")
+                if count:
+                    result.restored.append(f"composer_drafts ({count})")
+            else:
+                result.skipped.append("composer_drafts")
+
+        # Plugins made here, before the list below: one put back is installed.
+        if (tmp_dir / _MADE_PLUGINS_ARC).is_dir():
+            if options.reinstall_plugins:
+                _restore_made_plugins(tmp_dir, plugins_root, result)
+            else:
+                result.skipped.append("made_plugins")
+
         # Plugins list (for caller to reinstall).
         if options.reinstall_plugins and (tmp_dir / PLUGINS_MANIFEST_NAME).exists():
             try:
@@ -735,6 +875,7 @@ def restore_backup(
                         {"plugin_id": p.get("plugin_id"), "version": p.get("version", "")}
                         for p in plugins
                         if isinstance(p, dict) and p.get("plugin_id")
+                        and p["plugin_id"] not in result.made_plugins
                     ]
             except (OSError, json.JSONDecodeError) as e:
                 logger.error("[Backup] Could not read plugins.json: %s", e, exc_info=True)

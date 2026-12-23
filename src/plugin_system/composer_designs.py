@@ -1,0 +1,190 @@
+"""Plugin Composer designs: drafts kept on the device, and shared files.
+
+A design is the JSON the Composer edits. An installed plugin and an exported
+ZIP both carry it as ``_composer_state.json``. Someone else's ZIP also carries
+Python, which is never read: the plugin is generated again from the design, so
+installing a shared plugin runs no code its sender wrote.
+"""
+import io
+import json
+import re
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
+
+from src.common import plugin_data
+from src.config_manager_atomic import atomic_write_text
+
+STATE_NAME = '_composer_state.json'
+MAX_DESIGN_BYTES = 1024 * 1024
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_MEMBERS = 200
+MAX_DRAFTS = 100
+
+_SLUG_RE = re.compile(r'\A[a-z0-9][a-z0-9-]{0,62}\Z')
+
+
+class DesignError(ValueError):
+    """Something the user can act on; ``user_message`` is safe to show."""
+
+    def __init__(self, user_message: str):
+        super().__init__(user_message)
+        self.user_message = user_message
+
+
+def check_design(data: Any) -> Dict[str, Any]:
+    """``data`` with the shape the Composer and the generator rely on."""
+    model = data.get('dataModel') if isinstance(data, dict) else None
+    if (not isinstance(data, dict) or not data.get('composer_version')
+            or not isinstance(data.get('metadata'), dict)
+            or not isinstance(model, dict)
+            or not all(isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
+                       for rows in (data.get('elements'), model.get('configVars', []),
+                                    model.get('dataSources') or []))):
+        raise DesignError('This is not a Plugin Composer design.')
+    return data
+
+
+def without_secrets(design: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy that can be stored or shared: no API key, nothing unknown."""
+    state: Dict[str, Any] = json.loads(json.dumps(design))
+    state.pop('_force', None)
+    model = state.get('dataModel') or {}
+    kept = []
+    for source in model.get('dataSources') or []:
+        spec = plugin_data.CATALOG.get(str(source.get('type')))
+        if spec is None:
+            continue
+        found = source.get('settings')
+        settings = found if isinstance(found, dict) else {}
+        source['settings'] = {s['key']: settings[s['key']] for s in spec['settings']
+                              if s['key'] in settings and s['type'] != 'secret'}
+        for name in ('url', 'address'):
+            if plugin_data.key_in_url(str(source['settings'].get(name) or '')):
+                raise DesignError('The web address holds a key. Move the key to the API key box first.')
+        kept.append({k: v for k, v in source.items()
+                     if k in ('id', 'type', 'settings', 'fields', 'refresh', 'samples')})
+    if kept or 'dataSources' in model:
+        model['dataSources'] = kept
+    return state
+
+
+# ── Shared files ──────────────────────────────────────────────────────────────
+
+def read_shared(blob: bytes) -> Dict[str, Any]:
+    """The design inside an exported ZIP or design file."""
+    if len(blob) > MAX_UPLOAD_BYTES:
+        raise DesignError('That file is too large to be a Composer plugin.')
+    if blob[:2] == b'PK':
+        blob = _design_member(blob)
+    try:
+        data = json.loads(blob.decode('utf-8'))
+    except (ValueError, RecursionError) as exc:
+        raise DesignError('That file is not a plugin made in the Plugin Composer.') from exc
+    return without_secrets(check_design(data))
+
+
+def _design_member(blob: bytes) -> bytes:
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            members = zf.infolist()
+            found = [m for m in members[:MAX_MEMBERS]
+                     if m.filename.split('/')[-1] == STATE_NAME and m.filename.count('/') <= 1]
+            if len(members) > MAX_MEMBERS or len(found) != 1:
+                raise DesignError('That ZIP was not made by the Plugin Composer. '
+                                  'Install other plugins from the store or their GitHub address.')
+            with zf.open(found[0]) as member:
+                content = member.read(MAX_DESIGN_BYTES + 1)
+    except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError) as exc:
+        raise DesignError('That ZIP file is damaged.') from exc
+    if len(content) > MAX_DESIGN_BYTES:
+        raise DesignError('That design is too large.')
+    return content
+
+
+def contacts(design: Dict[str, Any]) -> List[str]:
+    """What the finished plugin talks to, to show before installing it."""
+    found = []
+    for source in (design.get('dataModel') or {}).get('dataSources') or []:
+        settings = source.get('settings') or {}
+        address = str(settings.get('url') or settings.get('address') or '')
+        try:
+            host = urlsplit(address).hostname
+        except ValueError:
+            host = None
+        label = plugin_data.CATALOG[source['type']]['label']
+        entry = f'{label} ({host})' if host else label
+        if entry not in found:
+            found.append(entry)
+    return found
+
+
+# ── Drafts ────────────────────────────────────────────────────────────────────
+
+def draft_slug(design: Dict[str, Any]) -> str:
+    metadata = design['metadata']
+    for name in (metadata.get('id'), metadata.get('name')):
+        slug = re.sub(r'[^a-z0-9]+', '-', str(name or '').lower()).strip('-')[:63].strip('-')
+        if slug:
+            return slug
+    return 'untitled'
+
+
+def _draft_path(root: Path, slug: str) -> Optional[Path]:
+    """The path of a draft, or None for a name no draft can have."""
+    return root / f'{slug}.json' if _SLUG_RE.match(slug or '') else None
+
+
+def list_drafts(root: Path) -> List[Dict[str, Any]]:
+    """Newest first. A file that cannot be read is left out."""
+    drafts = []
+    for path in root.glob('*.json') if root.is_dir() else ():
+        document = load_draft(root, path.stem)
+        if document:
+            drafts.append({'slug': path.stem, 'saved_at': document['saved_at'],
+                           'name': str(document['design']['metadata'].get('name') or path.stem)})
+    return sorted(drafts, key=lambda d: d['saved_at'], reverse=True)
+
+
+def load_draft(root: Path, slug: str) -> Optional[Dict[str, Any]]:
+    path = _draft_path(root, slug)
+    if path is None or not path.is_file():
+        return None
+    try:
+        document = json.loads(path.read_text(encoding='utf-8'))
+        return {'saved_at': float(document.get('saved_at') or 0), 'design': check_design(document.get('design'))}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def save_draft(root: Path, design: Any, replacing: str = '') -> str:
+    """Save a draft under its plugin's id, returning that name.
+
+    ``replacing`` is the draft this session opened or last saved. Any other
+    draft that has the name raises FileExistsError rather than being lost.
+    """
+    state = without_secrets(check_design(design))
+    slug = draft_slug(state)
+    text = json.dumps({'saved_at': time.time(), 'design': state}, indent=2, ensure_ascii=False)
+    if len(text.encode('utf-8')) > MAX_DESIGN_BYTES:
+        raise DesignError('This design is too large to save.')
+    path = root / f'{slug}.json'
+    if path.exists() and slug != replacing:
+        raise FileExistsError(slug)
+    root.mkdir(parents=True, exist_ok=True)
+    if not path.exists() and len(list(root.glob('*.json'))) >= MAX_DRAFTS:
+        raise DesignError(f'There are already {MAX_DRAFTS} drafts. Delete one first.')
+    atomic_write_text(path, text)
+    if replacing and replacing != slug:
+        delete_draft(root, replacing)  # renamed
+    return slug
+
+
+def delete_draft(root: Path, slug: str) -> bool:
+    path = _draft_path(root, slug)
+    if path is None or not path.is_file():
+        return False
+    path.unlink()
+    return True

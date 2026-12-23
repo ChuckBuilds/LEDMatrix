@@ -151,6 +151,15 @@ def backup_restore():
     if any(str(item).startswith('fonts') for item in result.restored):
         delete_cached('fonts_catalog')
 
+    # A plugin put back from the backup must also leave the uninstalled list,
+    # or the next start of the web app deletes it again.
+    if result.made_plugins:
+        store = getattr(api_v3, 'plugin_store_manager', None)
+        if store:
+            store.forget_uninstalled_plugin(*result.made_plugins)
+        if api_v3.plugin_catalog:
+            api_v3.plugin_catalog.discover_plugins()
+
     # Reinstall plugins if requested and store manager available
     if options.reinstall_plugins and result.plugins_to_install:
         psm = getattr(api_v3, 'plugin_store_manager', None)

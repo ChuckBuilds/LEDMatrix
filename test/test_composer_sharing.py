@@ -1,0 +1,298 @@
+"""Keeping and passing on plugins made in the Composer: shared ZIPs, drafts,
+backups, and how the Plugin Manager lists them."""
+import ast
+import copy
+import io
+import json
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import flask
+import pytest
+
+from src import backup_manager
+from src.plugin_system import composer_designs as D
+from src.plugin_system.store_manager import PluginStoreManager
+from web_interface.blueprints import composer as C
+
+ROOT = Path(__file__).resolve().parent.parent
+
+DESIGN = {
+    'composer_version': '1.0',
+    'preset': '128×32',
+    'metadata': {'id': 'my-clock', 'name': 'My Clock', 'author': 'me', 'version': '1.0.0'},
+    'elements': [{'id': 1, 'type': 'text', 'text': 'HI {temp}', 'x': 0, 'y': 0}],
+    'dataModel': {
+        'configVars': [{'key': 'label', 'type': 'string', 'default': 'x'}],
+        'dataSources': [{'id': 'feed', 'type': 'url', 'settings': {'url': 'https://api.example.com/x'},
+                         'fields': [{'key': 'temp', 'path': ['t']}], 'refresh': 60}],
+    },
+}
+
+
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    """The Composer's routes over a project in tmp_path."""
+    plugins = tmp_path / 'plugin-repos'
+    plugins.mkdir()
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config' / 'config.json').write_text('{}')
+    store = PluginStoreManager(plugins_dir=str(plugins),
+                               uninstalled_registry_path=str(tmp_path / 'uninstalled.json'))
+    for name, value in {'plugins_dir': str(plugins), 'plugin_catalog': None, 'plugin_store_manager': store,
+                        'config_manager': None, 'project_root': str(tmp_path)}.items():
+        monkeypatch.setattr(C.composer_bp, name, value, raising=False)
+    app = flask.Flask(__name__)
+    app.register_blueprint(C.composer_bp, url_prefix='/composer')
+    return SimpleNamespace(client=app.test_client(), plugins=plugins, store=store, root=tmp_path)
+
+
+def design(**metadata):
+    copied = copy.deepcopy(DESIGN)
+    copied['metadata'].update(metadata)
+    return copied
+
+
+def share(web, blob, query='', **fields):
+    return web.client.post(f'/composer/api/shared{query}', data={'file': (io.BytesIO(blob), 'x.zip'), **fields})
+
+
+def zipped(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
+
+
+# ── Shared ZIPs ──────────────────────────────────────────────────────────────
+
+def test_an_exported_zip_installs_on_another_device(web):
+    exported = web.client.post('/composer/api/generate', json=DESIGN).data
+
+    seen = share(web, exported).get_json()['plugin']
+    assert (seen['id'], seen['author'], seen['installed']) == ('my-clock', 'me', False)
+    assert seen['contacts'] == ['Any web address (api.example.com)']
+    assert not (web.plugins / 'my-clock').exists()  # looking installs nothing
+
+    assert share(web, exported, install='1').status_code == 200
+    assert (web.plugins / 'my-clock' / 'manager.py').exists()
+    assert share(web, exported, install='1').status_code == 409
+    assert share(web, exported, install='1', overwrite='1').status_code == 200
+    assert sorted(p.name for p in web.plugins.iterdir()) == ['my-clock']  # nothing staged is left
+
+
+def test_code_in_a_shared_zip_is_never_used(web):
+    blob = zipped({'my-clock/_composer_state.json': json.dumps(DESIGN),
+                   'my-clock/manager.py': 'import os; EVIL = 1', 'my-clock/evil.py': 'EVIL = 1',
+                   'my-clock/requirements.txt': 'evil-package', '../../escape.py': 'EVIL = 1'})
+    assert share(web, blob, install='1').status_code == 200
+    installed = web.plugins / 'my-clock'
+    assert not (installed / 'evil.py').exists() and not (web.root / 'escape.py').exists()
+    assert all('evil' not in p.read_text().lower() for p in installed.iterdir())
+
+
+@pytest.mark.parametrize('blob', [
+    b'', b'hello', b'PK broken', b'[1]', b'{}', b'[' * 100000,
+    zipped({'thing/manager.py': 'x'}),
+    zipped({'a/_composer_state.json': '{}', 'b/_composer_state.json': '{}'}),
+    zipped({'a/_composer_state.json': ' ' * (D.MAX_DESIGN_BYTES + 1)}),
+    zipped({f'{i}': '' for i in range(D.MAX_MEMBERS + 1)}),
+])
+def test_a_file_that_is_not_a_composer_plugin_is_refused(web, blob):
+    answer = share(web, blob)
+    assert answer.status_code == 422 and answer.get_json()['message']
+
+
+def test_an_unfinished_design_opens_but_does_not_install(web):
+    blob = json.dumps(design(name='', author='')).encode()
+    assert share(web, blob, query='?open=1').status_code == 200
+    assert share(web, blob).status_code == 422
+
+
+def _leaves(node, path=()):
+    if isinstance(node, (dict, list)):
+        for key, value in node.items() if isinstance(node, dict) else enumerate(node):
+            yield from _leaves(value, path + (key,))
+    else:
+        yield path
+
+
+EVERY_TYPE = design()
+EVERY_TYPE['elements'] = [
+    {'id': i, 'type': kind, 'x': 1, 'y': 1, 'x0': 1, 'y0': 1, 'x1': 9, 'y1': 9, 'width': 9, 'height': 9,
+     'text': 'a', 'text2': 'b', 'format': '%H', 'format2': '%M', 'font': 'press_start', 'xAnchor': 'center',
+     'yAnchor': 'top', 'minWidth': 1, 'r': 1, 'fillR': 1, 'outR': 1, 'bgR': 1, 'trackR': 1, 'emptyR': 1,
+     'labelR': 1, 'lineWidth': 1, 'startAngle': 1, 'endAngle': 9, 'borderRadius': 1, 'count': 3, 'pipSize': 2,
+     'pipSpacing': 1, 'barCount': 3, 'barSpacing': 1, 'barWidth': 9, 'barHeight': 3, 'gap': 1,
+     'scrollSpeed': 1, 'direction': 'left', 'countdownFormat': 'dh', 'textAlign': 'left', 'lineSpacing': 1,
+     'orientation': 'vertical', 'blink': True, 'binding': {'source': 'config', 'key': 'label', 'format': 'x'}}
+    for i, kind in enumerate(sorted(C._RENDERABLE_ELEMENT_TYPES), 1)]
+EVERY_TYPE['metadata'].update(description='d', category='c', update_interval=60, display_duration=15,
+                              bgColor={'r': 1, 'g': 1, 'b': 1})
+
+
+@pytest.mark.parametrize('evil', [
+    '0 or PWNED()', '"""\nPWNED()\n"""', "'+PWNED()+'", '{{ PWNED() }}', 'x\nPWNED()', '\\', [['PWNED()']],
+    {'PWNED()': 1}, None, float('inf')], ids=repr)
+def test_no_field_of_a_strangers_design_becomes_code(web, evil):
+    """Every value in a design, one at a time, replaced by something hostile."""
+    first, *others = EVERY_TYPE['elements']
+    # One element per design keeps this quick; the shared parts are covered once.
+    cases = [({**EVERY_TYPE, 'elements': [first]}, path)
+             for path in _leaves({**EVERY_TYPE, 'elements': [first]})]
+    cases += [({**EVERY_TYPE, 'elements': [other]}, ('elements', 0, *path))
+              for other in others for path in _leaves(other)]
+    for whole, path in cases:
+        hostile = copy.deepcopy(whole)
+        node = hostile
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = evil
+        answer = share(web, json.dumps(hostile).encode(), install='1', overwrite='1')
+        assert answer.status_code in (200, 422), (path, answer.status_code)
+        if answer.status_code == 200:
+            for installed in web.plugins.glob('*/manager.py'):
+                tree = ast.parse(installed.read_text())
+                names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+                assert 'PWNED' not in names, path
+
+
+# ── Installing over a plugin ─────────────────────────────────────────────────
+
+def test_a_failed_reinstall_keeps_the_old_plugin(web, monkeypatch):
+    assert web.client.post('/composer/api/install', json=DESIGN).status_code == 200
+    before = (web.plugins / 'my-clock' / 'manager.py').read_text()
+    real = Path.write_text
+
+    def full_disk(self, *args, **kwargs):
+        if self.name == 'manifest.json':
+            raise OSError('disk full')
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'write_text', full_disk)
+    assert web.client.post('/composer/api/install', json={**DESIGN, '_force': True}).status_code == 500
+    assert (web.plugins / 'my-clock' / 'manager.py').read_text() == before
+    assert sorted(p.name for p in web.plugins.iterdir()) == ['my-clock']
+
+
+# ── Drafts ───────────────────────────────────────────────────────────────────
+
+def save(web, body, replacing=''):
+    return web.client.post('/composer/api/drafts', json={'design': body, 'replacing': replacing})
+
+
+def test_a_draft_is_saved_listed_opened_and_deleted(web):
+    assert save(web, design(author='')).get_json()['slug'] == 'my-clock'  # unfinished is fine
+    listed, = web.client.get('/composer/api/drafts').get_json()['drafts']
+    assert (listed['slug'], listed['name']) == ('my-clock', 'My Clock')
+    opened = web.client.get('/composer/api/drafts/my-clock').get_json()['design']
+    assert opened['elements'] == DESIGN['elements'] and opened['dataModel'] == DESIGN['dataModel']
+    assert web.client.delete('/composer/api/drafts/my-clock').status_code == 200
+    assert web.client.get('/composer/api/drafts/my-clock').status_code == 404
+
+
+def test_a_draft_does_not_replace_someone_elses(web):
+    save(web, DESIGN)
+    clash = save(web, DESIGN)
+    assert clash.status_code == 409 and clash.get_json()['slug'] == 'my-clock'
+    assert save(web, DESIGN, replacing='my-clock').status_code == 200
+
+
+def test_renaming_a_draft_does_not_leave_the_old_one(web):
+    save(web, DESIGN)
+    assert save(web, design(id='new-name'), replacing='my-clock').status_code == 200
+    assert [d['slug'] for d in web.client.get('/composer/api/drafts').get_json()['drafts']] == ['new-name']
+
+
+@pytest.mark.parametrize('metadata,slug', [
+    ({'id': '', 'name': 'Über Clock!'}, 'ber-clock'), ({'id': '../../etc/passwd'}, 'etc-passwd'),
+    ({'id': '', 'name': '日本'}, 'untitled'), ({'id': 'a' * 200}, 'a' * 63)])
+def test_a_draft_name_is_always_a_plain_file_name(web, metadata, slug):
+    assert save(web, design(**metadata)).get_json()['slug'] == slug
+    assert [p.name for p in (web.root / 'config' / 'composer_drafts').iterdir()] == [f'{slug}.json']
+
+
+def test_a_draft_never_holds_a_key(web):
+    leaky = design()
+    leaky['dataModel']['dataSources'][0]['settings']['api_key'] = 'SESAME'
+    assert save(web, leaky).status_code == 200
+    assert 'SESAME' not in (web.root / 'config' / 'composer_drafts' / 'my-clock.json').read_text()
+    leaky['dataModel']['dataSources'][0]['settings']['url'] = 'https://x.test/?api_key=SESAME'
+    assert save(web, leaky, 'my-clock').status_code == 422
+
+
+@pytest.mark.parametrize('slug', ['..', '../config', '%2e%2e%2fconfig', 'A', 'x.y'])
+def test_drafts_stay_in_their_folder(web, slug):
+    (web.root / 'config' / 'composer_drafts').mkdir()
+    assert web.client.get(f'/composer/api/drafts/{slug}').status_code == 404
+    assert web.client.delete(f'/composer/api/drafts/{slug}').status_code in (404, 405)
+    assert (web.root / 'config' / 'config.json').exists()
+
+
+# ── Backups ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def fresh(tmp_path):
+    """A new SD card."""
+    root = tmp_path / 'fresh'
+    (root / 'config').mkdir(parents=True)
+    (root / 'plugin-repos').mkdir()
+    return root
+
+
+def test_a_backup_brings_back_plugins_and_drafts_made_here(web, fresh):
+    web.client.post('/composer/api/install', json=DESIGN)
+    (web.plugins / 'my-clock' / '__pycache__').mkdir()
+    (web.plugins / 'my-clock' / '__pycache__' / 'manager.pyc').write_text('x')
+    (web.plugins / 'from-store').mkdir()
+    (web.plugins / 'from-store' / 'manifest.json').write_text('{"id": "from-store"}')
+    save(web, design(id='half-done'))
+
+    preview = backup_manager.preview_backup_contents(web.root)
+    assert (preview['made_plugins'], preview['composer_drafts']) == (['my-clock'], 1)
+    archive = backup_manager.create_backup(web.root, web.root / 'out')
+    ok, _, manifest = backup_manager.validate_backup(archive)
+    assert ok and {'made_plugins', 'composer_drafts'} <= set(manifest['detected_contents'])
+
+    result = backup_manager.restore_backup(archive, fresh)
+    assert result.success, result.errors
+    assert result.made_plugins == ['my-clock']
+    assert [p['plugin_id'] for p in result.plugins_to_install] == ['from-store']  # only this is downloaded
+    original = {p.name: p.read_bytes() for p in (web.plugins / 'my-clock').iterdir() if p.is_file()}
+    assert {p.name: p.read_bytes() for p in (fresh / 'plugin-repos' / 'my-clock').iterdir()} == original
+    assert (fresh / 'config' / 'composer_drafts' / 'half-done.json').exists()
+
+
+def test_a_restore_leaves_an_installed_plugin_alone(web):
+    web.client.post('/composer/api/install', json=DESIGN)
+    archive = backup_manager.create_backup(web.root, web.root / 'out')
+    (web.plugins / 'my-clock' / 'manager.py').write_text('# newer')
+    result = backup_manager.restore_backup(archive, web.root)
+    assert result.success and result.made_plugins == []
+    assert (web.plugins / 'my-clock' / 'manager.py').read_text() == '# newer'
+
+
+def test_plugins_are_not_restored_when_not_asked_for(web, fresh):
+    web.client.post('/composer/api/install', json=DESIGN)
+    archive = backup_manager.create_backup(web.root, web.root / 'out')
+    options = backup_manager.RestoreOptions(reinstall_plugins=False)
+    result = backup_manager.restore_backup(archive, fresh, options)
+    assert 'made_plugins' in result.skipped and not list((fresh / 'plugin-repos').iterdir())
+
+
+@pytest.mark.parametrize('name', ['made_plugins/Bad Id/manifest.json', 'made_plugins/ok/.git/config',
+                                  'made_plugins/stray.txt', 'made_plugins/ok/only-this.py'])
+def test_a_tampered_backup_cannot_place_other_files(tmp_path, fresh, name):
+    archive = tmp_path / 'b.zip'
+    archive.write_bytes(zipped({name: 'x', 'manifest.json': json.dumps(
+        {'schema_version': backup_manager.SCHEMA_VERSION})}))
+    result = backup_manager.restore_backup(archive, fresh)
+    assert result.errors and not list((fresh / 'plugin-repos').iterdir())
+
+
+def test_the_plugin_says_it_has_no_store_copy(web):
+    """Update, Update All and automatic updates all skip ``local_only``."""
+    web.client.post('/composer/api/install', json=DESIGN)
+    assert json.loads((web.plugins / 'my-clock' / 'manifest.json').read_text())['local_only'] is True
