@@ -107,6 +107,13 @@
 
     <!-- Element list -->
     <aside class="le-panel border-r w-56 flex-shrink-0 overflow-y-auto p-2" x-show="pluginId">
+      <div class="text-xs text-gray-400 mb-3 px-2" x-show="onTicker()" style="line-height:1.45">
+        The start of what this plugin shows in the scrolling ticker (Vegas scroll).
+      </div>
+      <div class="text-xs text-gray-400 mb-3 px-2" x-show="hasTicker() && !onTicker()" style="line-height:1.45">
+        The scrolling ticker can draw this plugin differently.
+        <button type="button" class="underline" @click="mode = 'vegas_ticker'; loadScreen(true)">Edit the ticker</button>
+      </div>
       <div class="text-xs text-gray-400 mb-3 px-2" x-show="auto && items.length" style="line-height:1.45">
         This plugin doesn't list its own elements, so these were found in what it draws. You can move, recolour and hide them. Fonts and sizes can't be changed.
       </div>

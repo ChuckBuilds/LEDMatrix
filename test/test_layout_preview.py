@@ -266,3 +266,87 @@ def test_check_layout_settings_script(plugin_dir, capsys):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.check_plugin(plugin_dir, 64, 32, 120)["unused"] == []
+
+
+# ── The scrolling ticker as a screen ─────────────────────────────────────────
+
+TICKER_PLUGIN = '''
+from PIL import Image, ImageDraw
+from src.plugin_system.base_plugin import BasePlugin
+
+
+class Plug(BasePlugin):
+    def update(self):
+        pass
+
+    def display(self, force_clear=False):
+        d = ImageDraw.Draw(self.display_manager.image)
+        title = "SCREEN"
+        d.text((2, 2), title, fill=(255, 255, 255))
+        self.display_manager.update_display()
+
+    def _card(self, name):
+        im = Image.new("RGB", (100, 32))
+        d = ImageDraw.Draw(im)
+        d.text((2, 2), name, fill=(255, 255, 255))
+        return im
+
+    def get_vegas_content(self):
+        return [self._card("CARD%d" % n) for n in range(CARDS)]
+'''
+
+
+@pytest.fixture
+def ticker_plugin(tmp_path):
+    def make(cards=3):
+        # The loader keeps a module per plugin id, so each test needs its own.
+        d = tmp_path / f'{tmp_path.name.replace("_", "-")}-{cards}'
+        d.mkdir()
+        (d / 'manifest.json').write_text(json.dumps({
+            'id': d.name, 'name': 'Tick', 'version': '1.0.0', 'class_name': 'Plug',
+            'entry_point': 'manager.py', 'display_modes': ['tick']}))
+        (d / 'config_schema.json').write_text(json.dumps({'type': 'object', 'properties': {}}))
+        (d / 'manager.py').write_text(TICKER_PLUGIN.replace('CARDS', str(cards)))
+        return d
+    return make
+
+
+def _run_ticker(d, **kw):
+    return lp.run({'plugin_id': d.name, 'plugin_dir': str(d), 'width': 128, 'height': 32, **kw})
+
+
+def test_ticker_is_a_screen_only_for_plugins_with_their_own_ticker_content(plugin_dir, ticker_plugin):
+    assert lp.TICKER_MODE not in _run(plugin_dir)['modes']
+    r = _run_ticker(ticker_plugin())
+    assert r['modes'] == ['tick', lp.TICKER_MODE]
+    assert (r['mode'], r['width']) == ('tick', 128)  # still opens on the normal screen
+
+
+def test_ticker_finds_what_the_cards_draw_not_what_the_screen_draws(ticker_plugin):
+    d = ticker_plugin()
+    screen = _run_ticker(d, probe=True)
+    ticker = _run_ticker(d, probe=True, mode=lp.TICKER_MODE)
+    assert list(screen['boxes']['auto']) == ['display.title']
+    assert len(ticker['boxes']['auto']) == 1 and 'display.title' not in ticker['boxes']['auto']
+    assert ticker['width'] > 128 and ticker['height'] == 32
+    assert all(ticker['boxes']['auto'].values())
+
+
+def test_ticker_edit_changes_the_ticker_and_not_the_screen(ticker_plugin):
+    d = ticker_plugin()
+    key = next(iter(_run_ticker(d, probe=True, mode=lp.TICKER_MODE)['boxes']['auto']))
+    edit = {'auto': {key: {'text_color': [255, 0, 0]}}}
+    for mode, changes in (('tick', False), (lp.TICKER_MODE, True)):
+        before = _run_ticker(d, mode=mode)['image']
+        assert (_run_ticker(d, mode=mode, customization=edit)['image'] != before) is changes
+
+
+def test_long_ticker_is_cut_and_an_empty_one_is_survived(ticker_plugin):
+    assert _run_ticker(ticker_plugin(40), mode=lp.TICKER_MODE)['width'] == lp.TICKER_WIDTH
+    assert _run_ticker(ticker_plugin(0), mode=lp.TICKER_MODE)['status'] == 'success'
+
+
+def test_locate_includes_the_ticker(ticker_plugin):
+    d = ticker_plugin()
+    found = _run_ticker(d, locate='all')['found']['auto']
+    assert sorted(m for modes in found.values() for m in modes) == ['tick', lp.TICKER_MODE]

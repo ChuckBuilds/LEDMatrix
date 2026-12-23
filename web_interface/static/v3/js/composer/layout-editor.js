@@ -82,6 +82,9 @@
   const MAX_UNDO = 100;
 
   /** Sorts items as the display reads; ones with no box go last. */
+  // The scrolling ticker, as layout_preview.py names it.
+  const TICKER = 'vegas_ticker';
+
   function readingOrder(it) { return it.box ? it.box[1] * 1000 + it.box[0] : 1000000; }
 
   function humanize(key) {
@@ -249,9 +252,16 @@
         }, probe ? 500 : 250);
       },
 
+      /** The panel size being previewed. The picture can be wider (ticker). */
+      _size() {
+        return this.sizes.find((s) => s.key === this.sizeKey) || { w: this.panel.width, h: this.panel.height };
+      },
+      onTicker() { return this.mode === TICKER; },
+      hasTicker() { return this.modes.includes(TICKER); },
+
       async loadScreen(probe) {
         if (!this.pluginId) return;
-        const size = this.sizes.find((s) => s.key === this.sizeKey) || { w: this.panel.width, h: this.panel.height };
+        const size = this._size();
         const seq = ++this._seq;
         this.loading = true;
         this.loadingText = probe ? 'Finding elements…' : 'Rendering…';
@@ -524,7 +534,7 @@
           const res = await fetch('/composer/api/layout/' + encodeURIComponent(this.pluginId) + '/render', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: this.mode || null, width: this.width, height: this.height }),
+            body: JSON.stringify({ mode: this.mode || null, width: this._size().w, height: this._size().h }),
           });
           const data = await res.json();
           if (data.status !== 'success') return;
@@ -554,6 +564,7 @@
         this.scheduleRender(false);
       },
       canCentre(it, field) {
+        if (field === 'x_offset' && this.onTicker()) return false;  // a strip has no middle
         return !!(it && it.box && it.layoutKey && this.layoutFieldNames(it.layoutKey).includes(field));
       },
       centre(it, field) {
@@ -613,6 +624,7 @@
       },
       /** nhl_live -> NHL live: short league codes read as initials. */
       screenName(m) {
+        if (m === TICKER) return 'Scrolling ticker';
         const words = String(m).split(/[_-]+/).filter(Boolean);
         if (!words.length) return String(m);
         const known = /^(nhl|pwhl|nfl|nba|mlb|ncaa|ncaam|ncaaw|ncaafb|afl|nrl|ufc|wnba|milb|f1|mls)$/i;
@@ -750,7 +762,7 @@
           // Catch on the middle of the panel; Alt drags freely.
           const offX = Math.round((this.width - d.box[0] - d.box[2]) / 2);
           const offY = Math.round((this.height - d.box[1] - d.box[3]) / 2);
-          d.midX = !e.altKey && d.dx !== 0 && Math.abs(d.dx - offX) <= 1;
+          d.midX = !e.altKey && !this.onTicker() && d.dx !== 0 && Math.abs(d.dx - offX) <= 1;
           d.midY = !e.altKey && d.dy !== 0 && Math.abs(d.dy - offY) <= 1;
           if (d.midX) d.dx = offX;
           if (d.midY) d.dy = offY;
@@ -823,7 +835,7 @@
           if (it.layoutKey) targets.push(['layout', it.layoutKey]);
           if (it.styleKey) targets.push(['style', it.styleKey]);
         }
-        const size = this.sizes.find((s) => s.key === this.sizeKey) || { w: this.width, h: this.height };
+        const size = this._size();
         try {
           const res = await fetch('/composer/api/layout/' + encodeURIComponent(this.pluginId) + '/render', {
             method: 'POST',

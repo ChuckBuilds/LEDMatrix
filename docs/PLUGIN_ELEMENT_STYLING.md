@@ -149,6 +149,15 @@ frames (`src/plugin_system/layout_preview.py`). For that to work well:
 Rendering runs in a subprocess with a timeout, so a plugin that hangs or
 crashes costs one preview, not the web UI.
 
+### The scrolling ticker
+
+A plugin that supplies its own ticker content (`get_vegas_content()` or a
+`scroll_helper`) gets an extra screen in the layout editor, "Scrolling ticker".
+It shows the start of what that plugin puts in Vegas scroll, built by the same
+code the display uses. If your ticker cards are drawn separately from your
+normal screens, read the same `customization` settings in both, or an edit
+will only show in one of them.
+
 ### Plugins that declare nothing
 
 A plugin with no elements can still be opened. The editor finds the text and

@@ -235,6 +235,24 @@ def _png_b64(image) -> str:
     return base64.b64encode(buf.getvalue()).decode('ascii')
 
 
+#: The extra screen for what a plugin puts in the scrolling (Vegas) ticker.
+#: Often drawn by other code than its normal screens, so an edit made on one
+#: of those may not show there.
+TICKER_MODE = 'vegas_ticker'
+#: A ticker strip can be thousands of pixels long; its items repeat one
+#: design, so the editor gets the start of it.
+TICKER_WIDTH = 512
+TICKER_GAP = 8
+
+
+def has_ticker_content(plugin: Any) -> bool:
+    """Whether a plugin gives the ticker something other than its screens."""
+    from src.plugin_system.base_plugin import BasePlugin
+    native = getattr(type(plugin), 'get_vegas_content', None)
+    return (native is not None and native is not BasePlugin.get_vegas_content
+            or getattr(plugin, 'scroll_helper', None) is not None)
+
+
 class _Renderer:
     """Renders one plugin screen with config overlays, sharing one cache."""
 
@@ -262,6 +280,7 @@ class _Renderer:
         self.drawn: Dict[str, Dict[str, Any]] = {}
         self.freeze_time = spec.get('freeze_time')
         self.run_update = not spec.get('skip_update', False)
+        self._ticker_window: Optional[Tuple[int, int]] = None
         self.cache = MockCacheManager()
         for k, v in (spec.get('mock_data_contents') or {}).items():
             self.cache.set(k, v)
@@ -272,7 +291,35 @@ class _Renderer:
         dm = VisualTestDisplayManager(width=self.width, height=self.height)
         inst = _instantiate(self.plugin_id, self.manifest, self.plugin_dir,
                             self.config, {}, dm, self.cache)
-        return list_modes(inst, self.manifest, self.plugin_id)
+        modes = list(list_modes(inst, self.manifest, self.plugin_id))
+        if has_ticker_content(inst):
+            modes.append(TICKER_MODE)
+        return modes
+
+    def _ticker(self, inst: Any, dm: Any):
+        """The start of the strip the scrolling ticker would show."""
+        from PIL import Image
+        from src.vegas_mode.config import VegasModeConfig
+        from src.vegas_mode.plugin_adapter import PluginAdapter
+
+        # Untrimmed: trimming follows the ink, so hiding one element would
+        # shift all the others and they could not be told apart.
+        adapter = PluginAdapter(dm, VegasModeConfig(auto_trim=False))
+        images = adapter.get_content(inst, self.plugin_id) or []
+        strip = Image.new('RGB', (max(1, sum(i.width + TICKER_GAP for i in images)), self.height))
+        x = 0
+        for im in images:
+            strip.paste(im.convert('RGB'), (x, 0))
+            x += im.width + TICKER_GAP
+        if self._ticker_window is None:
+            # Skip the blank run-in. Decided once, so that every render of
+            # this request shows the same stretch.
+            ink = strip.getbbox()
+            left = max(0, ink[0] - TICKER_GAP) if ink else 0
+            right = ink[2] + TICKER_GAP if ink else self.width
+            self._ticker_window = (left, min(max(self.width, TICKER_WIDTH), right - left))
+        left, width = self._ticker_window
+        return strip.crop((left, 0, left + width, self.height))
 
     def render(self, mode: str, overlay: Dict[str, Any]):
         if not self.auto:
@@ -300,14 +347,17 @@ class _Renderer:
                 inst.update()
             except _TOLERATED_UPDATE_ERRORS:
                 pass
-        _render_mode(inst, mode)
-        image = dm.get_image().copy()
-        # A scroll or transition can start blank; give it a few frames.
-        tries = 0
-        while not _has_content(image) and tries < 8:
-            _render_mode_again(inst, mode)
+        if mode == TICKER_MODE:
+            image = self._ticker(inst, dm)
+        else:
+            _render_mode(inst, mode)
             image = dm.get_image().copy()
-            tries += 1
+            # A scroll or transition can start blank; give it a few frames.
+            tries = 0
+            while not _has_content(image) and tries < 8:
+                _render_mode_again(inst, mode)
+                image = dm.get_image().copy()
+                tries += 1
         cleanup = getattr(inst, 'cleanup', None)
         if callable(cleanup):
             try:
@@ -440,8 +490,8 @@ def run(request: Dict[str, Any]) -> Dict[str, Any]:
     return {
         'status': 'success',
         'plugin_id': plugin_id,
-        'width': width,
-        'height': height,
+        'width': base.width,  # the ticker's strip is not panel-sized
+        'height': base.height,
         'modes': modes,
         'mode': mode,
         'style_mode': style_mode,
