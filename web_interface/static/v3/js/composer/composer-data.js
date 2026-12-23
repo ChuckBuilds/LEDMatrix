@@ -18,6 +18,15 @@ window.ComposerData = (() => {
   const MISSING = '--';
   const KEY_PARAM = /([?&][^=&#]*(?:api_?key|app_?id|key|token|secret|password|auth)=)([^&#]+)/i;
 
+  // Alpine's proxies cannot go through structuredClone; this is plain JSON data.
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function without(object, key) {
+    return Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
+  }
+
   // As format_value() in plugin_data.py, for a value that was tested raw.
   function formatSample(raw, field) {
     if (raw === undefined || raw === null || raw === '' || raw === MISSING) return MISSING;
@@ -54,19 +63,21 @@ window.ComposerData = (() => {
     return { x: 2, y: 1 };
   }
 
-  const state = () => ({
-    dataTypes: {},
-    dataTypeOrder: [],
-    showDataModal: false,
-    dataDraft: null,        // the source being set up; a copy until a value is added
-    dataRows: [],
-    dataFilter: '',
-    dataStatus: 'idle',     // idle | working | ok | error
-    dataMessage: '',
-    dataTeams: [],
-    _dataSecrets: {},
-    _dataRequest: 0,
-  });
+  function state() {
+    return {
+      dataTypes: {},
+      dataTypeOrder: [],
+      showDataModal: false,
+      dataDraft: null,        // the source being set up; a copy until a value is added
+      dataRows: [],
+      dataFilter: '',
+      dataStatus: 'idle',     // idle | working | ok | error
+      dataMessage: '',
+      dataTeams: [],
+      _dataSecrets: {},
+      _dataRequest: 0,
+    };
+  }
 
   const methods = {
     async _loadDataTypes() {
@@ -118,7 +129,7 @@ window.ComposerData = (() => {
       this.dataDraft = null;
       this._resetDataTest();
       this.showDataModal = true;
-      if (source) this._editData(composerClone(source));
+      if (source) this._editData(clone(source));
     },
     closeDataModal() {
       this.showDataModal = false;
@@ -254,7 +265,7 @@ window.ComposerData = (() => {
       for (const s of [this.dataDraft, ...this.dataModel.dataSources]) {
         if (s?.id !== sourceId) continue;
         s.fields = s.fields.filter(f => f.key !== key);
-        delete s.samples[key];
+        s.samples = without(s.samples, key);
       }
       this._dataChanged();
     },
@@ -268,7 +279,7 @@ window.ComposerData = (() => {
       this.elements = this.elements.filter(e => !used.includes(e));
       if (!this.selectedElement) this.selectedId = null;
       this.dataModel.dataSources = this.dataModel.dataSources.filter(s => s.id !== source.id);
-      delete this._dataSecrets[source.id];
+      this._dataSecrets = without(this._dataSecrets, source.id);
       this._dataChanged();
     },
 
@@ -278,12 +289,12 @@ window.ComposerData = (() => {
       const list = this.dataModel.dataSources;
       const index = list.findIndex(s => s.id === draft.id);
       if (index < 0 && !always) return;
-      const saved = composerClone(draft);
+      const saved = clone(draft);
       const secrets = {};
       for (const s of this.dataTypes[draft.type].settings) {
         if (s.type !== 'secret') continue;
         if (saved.settings[s.key]) secrets[s.key] = saved.settings[s.key];
-        delete saved.settings[s.key];
+        saved.settings = without(saved.settings, s.key);
       }
       this._dataSecrets[draft.id] = secrets;
       if (index < 0) list.push(saved); else list.splice(index, 1, saved);

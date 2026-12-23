@@ -163,7 +163,7 @@ window.ComposerCanvas = (() => {
 
   // As to_number() in src/common/plugin_data.py: "72°" is 72, "$1,204" 1204.
   function _number(value) {
-    const match = /[-+]?\d[\d,]*(?:\.\d+)?|[-+]?\.\d+/.exec(String(value ?? ''));
+    const match = /[-+]?(?:\d|\.\d)[\d,.]*/.exec(String(value ?? ''));
     return match ? parseFloat(match[0].replace(/,/g, '')) : 0;
   }
 
