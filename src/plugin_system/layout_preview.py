@@ -34,6 +34,7 @@ shows a game even in the off-season. Without one, the plugin renders live.
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import io
 import json
@@ -257,6 +258,19 @@ def has_ticker_content(plugin: Any) -> bool:
             or getattr(plugin, 'scroll_helper', None) is not None)
 
 
+def run_in(strip: Any, panel_width: int) -> int:
+    """How much of a scrolling strip's blank start to skip.
+
+    A strip either opens with a panel's width of blank or it does not. Going by
+    where the first pixel is instead would follow the leftmost element, so
+    moving that element would look like moving everything else.
+    """
+    ink = strip.convert('RGB').getbbox()
+    if not ink or ink[0] <= panel_width // 2:
+        return 0
+    return max(0, panel_width - TICKER_GAP)
+
+
 class _Renderer:
     """Renders one plugin screen with config overlays, sharing one cache."""
 
@@ -285,6 +299,7 @@ class _Renderer:
         self.freeze_time = spec.get('freeze_time')
         self.run_update = not spec.get('skip_update', False)
         self._ticker_window: Optional[Tuple[int, int]] = None
+        self._scroll_left: Dict[str, int] = {}
         self.cache = MockCacheManager()
         for k, v in (spec.get('mock_data_contents') or {}).items():
             self.cache.set(k, v)
@@ -316,16 +331,47 @@ class _Renderer:
             strip.paste(im.convert('RGB'), (x, 0))
             x += im.width + TICKER_GAP
         if self._ticker_window is None:
-            # Skip the blank run-in. Decided once, so that every render of
-            # this request shows the same stretch.
-            ink = strip.getbbox()
-            left = max(0, ink[0] - TICKER_GAP) if ink else 0
-            right = ink[2] + TICKER_GAP if ink else self.width
+            # Decided once, so that every render of this request shows the
+            # same stretch.
+            left = run_in(strip, self.width)
+            right = strip.width if strip.getbbox() else self.width
             self._ticker_window = (left, min(max(self.width, TICKER_WIDTH), right - left))
         left, width = self._ticker_window
         return strip.crop((left, 0, left + width, self.height))
 
+    @contextlib.contextmanager
+    def _scroll_held(self, mode: str):
+        """Hold scrolling screens where their content starts.
+
+        A scroll opens with its content still off the panel, so its first
+        frames are blank or a sliver, and later ones depend on the clock. The
+        start is decided once per screen, so every render of this request
+        shows the same stretch and only an edit can make them differ.
+        """
+        from src.common.scroll_helper import ScrollHelper
+
+        def held(helper):
+            strip = helper.cached_image
+            if strip is None:
+                return None
+            if mode not in self._scroll_left:
+                self._scroll_left[mode] = run_in(strip, helper.display_width)
+            left = self._scroll_left[mode]
+            return strip.convert('RGB').crop(
+                (left, 0, left + helper.display_width, helper.display_height))
+
+        real = ScrollHelper.get_visible_portion
+        ScrollHelper.get_visible_portion = held
+        try:
+            yield
+        finally:
+            ScrollHelper.get_visible_portion = real
+
     def render(self, mode: str, overlay: Dict[str, Any]):
+        with self._scroll_held(mode):
+            return self._render_elements(mode, overlay)
+
+    def _render_elements(self, mode: str, overlay: Dict[str, Any]):
         if not self.auto:
             return self._render(mode, overlay)
         from src.plugin_system import auto_elements
@@ -372,7 +418,6 @@ class _Renderer:
 
 
 def _freeze(freeze_time: Optional[str]):
-    import contextlib
     if not freeze_time:
         return contextlib.nullcontext()
     try:

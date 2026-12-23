@@ -346,7 +346,60 @@ def test_long_ticker_is_cut_and_an_empty_one_is_survived(ticker_plugin):
     assert _run_ticker(ticker_plugin(0), mode=lp.TICKER_MODE)['status'] == 'success'
 
 
+def test_moving_the_leftmost_ticker_item_shows(ticker_plugin):
+    d = ticker_plugin(1)
+    before = _run_ticker(d, probe=True, mode=lp.TICKER_MODE)
+    (key, box), = before['boxes']['auto'].items()
+    after = _run_ticker(d, probe=True, mode=lp.TICKER_MODE,
+                        customization={'auto': {key: {'x_offset': 10}}})
+    assert after['boxes']['auto'][key][0] == box[0] + 10
+
+
 def test_locate_includes_the_ticker(ticker_plugin):
     d = ticker_plugin()
     found = _run_ticker(d, locate='all')['found']['auto']
     assert sorted(m for modes in found.values() for m in modes) == ['tick', lp.TICKER_MODE]
+
+
+# ── Screens that scroll ──────────────────────────────────────────────────────
+
+SCROLL_PLUGIN = '''
+from PIL import Image, ImageDraw
+from src.common.scroll_helper import ScrollHelper
+from src.plugin_system.base_plugin import BasePlugin
+
+
+class Plug(BasePlugin):
+    def update(self):
+        self.scroll_helper = ScrollHelper(128, 32)
+        im = Image.new("RGB", (300, 32))
+        d = ImageDraw.Draw(im)
+        headline = "HEADLINE"
+        d.text((2, 10), headline, fill=(255, 255, 255))
+        self.scroll_helper.create_scrolling_image([im], item_gap=8)
+
+    def display(self, force_clear=False):
+        self.scroll_helper.update_scroll_position()
+        self.display_manager.image.paste(self.scroll_helper.get_visible_portion(), (0, 0))
+        self.display_manager.update_display()
+'''
+
+
+def test_scrolling_screen_is_shown_where_its_content_starts(tmp_path):
+    from src.common.scroll_helper import ScrollHelper
+    real = ScrollHelper.get_visible_portion
+    d = tmp_path / 'scroll-held'
+    d.mkdir()
+    (d / 'manifest.json').write_text(json.dumps({
+        'id': d.name, 'name': 'Scroll', 'version': '1.0.0', 'class_name': 'Plug',
+        'entry_point': 'manager.py', 'display_modes': ['scroll']}))
+    (d / 'config_schema.json').write_text(json.dumps({'type': 'object', 'properties': {}}))
+    (d / 'manager.py').write_text(SCROLL_PLUGIN)
+
+    r = _run_ticker(d, probe=True)
+    (key, box), = r['boxes']['auto'].items()
+    assert box and box[0] < 20  # not off the right-hand edge
+    assert _run_ticker(d)['image'] == r['image']  # the clock does not move it
+    moved = _run_ticker(d, probe=True, customization={'auto': {key: {'x_offset': 10}}})
+    assert moved['boxes']['auto'][key][0] == box[0] + 10
+    assert ScrollHelper.get_visible_portion is real  # preview only
