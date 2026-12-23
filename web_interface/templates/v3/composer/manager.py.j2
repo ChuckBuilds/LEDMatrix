@@ -92,10 +92,11 @@ class {{ class_name }}(BasePlugin):
 
             width = self.display_manager.width
             height = self.display_manager.height
-{% if bg_color %}
 
-            self.display_manager.draw.rectangle([0, 0, width, height], fill={{ bg_color }})
-{% endif %}
+            # Every frame starts blank, or a changed clock or score would be
+            # drawn over the old one. Painted, not clear(): that also blanks
+            # the panel itself, which would flicker.
+            self.display_manager.draw.rectangle([0, 0, width, height], fill={{ bg_color or '(0, 0, 0)' }})
 
             # ── Elements (rendered bottom to top) ──────────────────────────
 {% for el in elements %}
