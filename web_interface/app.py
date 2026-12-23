@@ -214,6 +214,7 @@ api_v3.operation_history = operation_history
 composer_bp.config_manager = config_manager
 composer_bp.plugin_catalog = plugin_catalog
 composer_bp.plugins_dir = plugins_dir
+composer_bp.plugin_store_manager = plugin_store_manager
 composer_bp.project_root = project_root
 
 # Initialize cache manager for API endpoints
