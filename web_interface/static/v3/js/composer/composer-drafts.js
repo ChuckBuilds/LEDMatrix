@@ -9,8 +9,8 @@
     display_duration: 15, update_interval: 60, api_requirements: [], bgColor: { r: 0, g: 0, b: 0 },
   };
 
-  async function call(url, options) {
-    const resp = await fetch(url, options);
+  async function call(path, options) {
+    const resp = await fetch(`/composer/api/${path}`, options);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const error = new Error(data.message || `HTTP ${resp.status}`);
@@ -36,7 +36,7 @@
 
     async loadDrafts() {
       try {
-        this.drafts = (await call('/composer/api/drafts')).drafts;
+        this.drafts = (await call('drafts')).drafts;
       } catch (e) {
         this.drafts = [];
         this._setStatus('Could not load the drafts: ' + e.message, 'error');
@@ -52,7 +52,7 @@
       this.savingDraft = true;
       const saved = JSON.stringify(this._buildPayload());
       try {
-        const data = await call('/composer/api/drafts', {
+        const data = await call('drafts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ design: JSON.parse(saved), replacing }),
@@ -83,7 +83,7 @@
     async openDraft(slug) {
       if (!this._mayReplaceDesign()) return;
       try {
-        const data = await call(`/composer/api/drafts/${encodeURIComponent(slug)}`);
+        const data = await call(`drafts/${encodeURIComponent(slug)}`);
         this.showOpenModal = false;
         this._openDesign(data.design);
         this.draftSlug = slug;
@@ -97,7 +97,7 @@
     async deleteDraft(draft) {
       if (!confirm(`Delete the draft "${draft.name}"? This cannot be undone.`)) return;
       try {
-        await call(`/composer/api/drafts/${encodeURIComponent(draft.slug)}`, { method: 'DELETE' });
+        await call(`drafts/${encodeURIComponent(draft.slug)}`, { method: 'DELETE' });
         if (this.draftSlug === draft.slug) this.draftSlug = '';
       } catch (e) {
         this._setStatus('Could not delete the draft: ' + e.message, 'error');
@@ -111,7 +111,7 @@
       const slug = this.draftSlug;
       this.draftSlug = '';
       try {
-        await call(`/composer/api/drafts/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+        await call(`drafts/${encodeURIComponent(slug)}`, { method: 'DELETE' });
       } catch (e) {
         console.warn('The draft was not removed:', e);
       }
@@ -123,7 +123,7 @@
       const form = new FormData();
       form.append('file', file);
       try {
-        const data = await call('/composer/api/shared?open=1', { method: 'POST', body: form });
+        const data = await call('shared?open=1', { method: 'POST', body: form });
         this._openDesign(data.design);
         this.isDirty = false;
         this._setStatus('Design loaded', 'success');

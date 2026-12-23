@@ -11,7 +11,7 @@
     async function send(file, fields) {
         const form = new FormData();
         form.append('file', file);
-        Object.entries(fields || {}).forEach(([name, value]) => form.append(name, value));
+        for (const [name, value] of Object.entries(fields || {})) form.append(name, value);
         const response = await fetch('/composer/api/shared', { method: 'POST', body: form });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
@@ -42,24 +42,25 @@
             : `Installed "${plugin.name}". Turn it on above, and check its settings.`;
     }
 
+    function show(status, text, color) {
+        status.className = `mt-2 text-sm ${color}`;
+        status.textContent = text;
+    }
+
     async function onChoose(input) {
         const file = input.files && input.files[0];
         const status = document.getElementById('shared-plugin-status');
         if (!file || !status) return;
-        const show = (text, color) => {
-            status.className = `mt-2 text-sm ${color}`;
-            status.textContent = text;
-        };
         input.disabled = true;
-        show('Reading the file…', 'text-gray-600');
+        show(status, 'Reading the file…', 'text-gray-600');
         try {
             const done = await install(file, text => window.confirm(text));
-            show(done || 'Not installed.', done ? 'text-green-600' : 'text-gray-600');
+            show(status, done || 'Not installed.', done ? 'text-green-600' : 'text-gray-600');
             if (done && window.pluginManager && window.pluginManager.loadInstalledPlugins) {
                 await window.pluginManager.loadInstalledPlugins(true);
             }
         } catch (error) {
-            show(error.message, 'text-red-600');
+            show(status, error.message, 'text-red-600');
         } finally {
             input.disabled = false;
             input.value = ''; // so the same file can be chosen again
