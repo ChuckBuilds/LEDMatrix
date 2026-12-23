@@ -339,7 +339,8 @@
         // Drawn in a text style that sets its colour: one colour control.
         const coloured = new Set();
         for (const [sk, drawn] of Object.entries(this.links)) {
-          if (declared[sk] && declared[sk].text_color) drawn.forEach((lk) => coloured.add(lk));
+          if (!declared[sk] || !declared[sk].text_color) continue;
+          for (const lk of drawn) coloured.add(lk);
         }
         for (const key of names) {
           if (UNSAFE_KEYS.has(key)) continue;
