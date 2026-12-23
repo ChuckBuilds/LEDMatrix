@@ -37,6 +37,7 @@ Rules for the package:
 | [`logo_helper`](#logo_helper) | Load, resize and cache team logos | Yes | — |
 | [`path_safety`](#path_safety) | Turn request-supplied names into safe paths | No, core-internal | n/a |
 | [`permission_utils`](#permission_utils) | File modes and shared-group ownership | Rarely | — |
+| [`plugin_data`](#plugin_data) | Live data for plugins made in the Plugin Composer | Generated plugins | 3.10.0 |
 | [`render_gate`](#render_gate) | Keep background Python off the GIL while the panel swaps | No, core-internal | n/a |
 | [`scroll_config`](#scroll_config) | Plugin scroll config → configured `ScrollHelper` | Yes (scrollers) | 3.4.0 |
 | [`scroll_helper`](#scroll_helper) | Pre-rendered horizontal scrolling | Yes | — |
@@ -219,6 +220,15 @@ let the root display service and the web user share files:
 `safe_pip_install.sh` path). `ConfigManager`, `CacheManager` and the store
 already call these; a plugin needs them only when it creates its own files
 outside the cache. See [docs/PERMISSIONS.md](../../docs/PERMISSIONS.md).
+
+### plugin_data
+
+[`plugin_data.py`](plugin_data.py). `PluginData(sources, plugin)`: `update()`
+fetches the sources that are due and never raises, `values()` returns the text
+to draw. `to_number('72°')` reads the number in such a text. Source types
+(sports, weather, crypto, Home Assistant, any JSON address) are in `CATALOG`
+and `FETCHERS`. Written for the plugins the Composer generates; see
+[docs/PLUGIN_COMPOSER.md](../../docs/PLUGIN_COMPOSER.md).
 
 ### render_gate
 

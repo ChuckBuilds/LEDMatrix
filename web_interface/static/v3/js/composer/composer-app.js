@@ -63,68 +63,83 @@ const COMPOSER_TEMPLATES = [
   },
   {
     id: 'scoreboard',
-    label: 'Scoreboard',
-    description: 'Two-team scores with status line',
+    label: 'Live Scoreboard',
+    description: 'Your team\'s live, latest or next game',
     icon: 'fas fa-trophy',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:2,  binding:{source:'config',key:'home_team',format:null}, font:'four_by_six', r:255,g:255,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'home team', conditions:[] },
-      { id:2, type:'dynamic_text', x:2, y:12, binding:{source:'config',key:'home_score',format:null}, font:'press_start', r:255,g:220,b:50, xAnchor:null,yAnchor:null,minWidth:0, label:'home score', conditions:[] },
-      { id:3, type:'divider', x:64, y:0, orientation:'vertical', r:60,g:60,b:60, xAnchor:null,yAnchor:null,minWidth:0, label:'', conditions:[] },
-      { id:4, type:'dynamic_text', x:68, y:2,  binding:{source:'config',key:'away_team',format:null}, font:'four_by_six', r:200,g:200,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'away team', conditions:[] },
-      { id:5, type:'dynamic_text', x:68, y:12, binding:{source:'config',key:'away_score',format:null}, font:'press_start', r:100,g:180,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'away score', conditions:[] },
-      { id:6, type:'dynamic_text', x:44, y:25, binding:{source:'config',key:'game_status',format:null}, font:'four_by_six', r:150,g:150,b:150, xAnchor:null,yAnchor:null,minWidth:0, label:'status', conditions:[] },
+      { id:1, type:'dynamic_text', x:2, y:2, binding:{source:'config',key:'game_away',format:null}, font:'four_by_six', r:255,g:255,b:255, label:'away team', conditions:[] },
+      { id:2, type:'dynamic_text', x:2, y:11, binding:{source:'config',key:'game_away_score',format:null}, font:'press_start', r:100,g:180,b:255, label:'away score', conditions:[] },
+      { id:3, type:'divider', x:0, y:21, orientation:'horizontal', r:60,g:60,b:60, label:'', conditions:[] },
+      { id:4, type:'dynamic_text', x:84, y:2, binding:{source:'config',key:'game_home',format:null}, font:'four_by_six', r:200,g:200,b:255, label:'home team', conditions:[] },
+      { id:5, type:'dynamic_text', x:84, y:11, binding:{source:'config',key:'game_home_score',format:null}, font:'press_start', r:255,g:220,b:50, label:'home score', conditions:[] },
+      { id:6, type:'dynamic_text', x:2, y:24, binding:{source:'config',key:'game_status',format:null}, font:'four_by_six', r:150,g:150,b:150, label:'status', conditions:[] },
     ],
     dataModel: {
-      configVars:[
-        {key:'home_team',  label:'Home Team',   type:'string', default:'HOME', description:'Home team abbreviation'},
-        {key:'home_score', label:'Home Score',  type:'string', default:'0',    description:'Home team score'},
-        {key:'away_team',  label:'Away Team',   type:'string', default:'AWAY', description:'Away team abbreviation'},
-        {key:'away_score', label:'Away Score',  type:'string', default:'0',    description:'Away team score'},
-        {key:'game_status',label:'Game Status', type:'string', default:'LIVE', description:'Status label'},
-      ],
-      dataSources:[], computedVars:[],
+      configVars:[], computedVars:[],
+      dataSources:[{
+        id:'game', type:'sports', settings:{ league:'nfl', team:'' }, refresh:60,
+        fields:[
+          { key:'game_away', path:['away'], label:'Away team' },
+          { key:'game_away_score', path:['away_score'], label:'Away score' },
+          { key:'game_home', path:['home'], label:'Home team' },
+          { key:'game_home_score', path:['home_score'], label:'Home score' },
+          { key:'game_status', path:['status'], label:'Status or start time' },
+        ],
+        samples:{ game_away:'TB', game_away_score:'24', game_home:'ATL', game_home_score:'17', game_status:'Q3 4:12' },
+      }],
     },
   },
   {
     id: 'weather',
-    label: 'Weather Card',
-    description: 'Temperature + condition + location',
+    label: 'Live Weather',
+    description: 'Temperature, conditions, high and low',
     icon: 'fas fa-cloud-sun',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:4,  binding:{source:'config',key:'temperature',format:null}, font:'press_start', r:255,g:140,b:40, xAnchor:null,yAnchor:null,minWidth:0, label:'temp', conditions:[] },
-      { id:2, type:'divider', x:0, y:16, orientation:'horizontal', r:50,g:50,b:80, xAnchor:null,yAnchor:null,minWidth:0, label:'', conditions:[] },
-      { id:3, type:'dynamic_text', x:2, y:20,  binding:{source:'config',key:'condition',format:null}, font:'four_by_six', r:180,g:200,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'condition', conditions:[] },
-      { id:4, type:'dynamic_text', x:80, y:20, binding:{source:'config',key:'location',format:null}, font:'four_by_six', r:120,g:120,b:120, xAnchor:null,yAnchor:null,minWidth:0, label:'location', conditions:[] },
+      { id:1, type:'dynamic_text', x:2, y:4, binding:{source:'config',key:'weather_temperature',format:null}, font:'press_start', r:255,g:140,b:40, label:'temp', conditions:[] },
+      { id:2, type:'dynamic_text', x:48, y:5, binding:{source:'config',key:'weather_condition',format:null}, font:'four_by_six', r:180,g:200,b:255, label:'condition', conditions:[] },
+      { id:3, type:'divider', x:0, y:16, orientation:'horizontal', r:60,g:60,b:60, label:'', conditions:[] },
+      { id:4, type:'text', x:2, y:21, text:'H {weather_high}  L {weather_low}', font:'four_by_six', r:200,g:200,b:200, label:'high and low', conditions:[] },
+      { id:5, type:'dynamic_text', x:72, y:21, binding:{source:'config',key:'weather_location',format:null}, font:'four_by_six', r:120,g:120,b:120, label:'location', conditions:[] },
     ],
     dataModel: {
-      configVars:[
-        {key:'temperature', label:'Temperature', type:'string', default:'72°F',   description:'Current temperature'},
-        {key:'condition',   label:'Condition',   type:'string', default:'Sunny',  description:'Weather condition'},
-        {key:'location',    label:'Location',    type:'string', default:'My City', description:'City name'},
-      ],
-      dataSources:[], computedVars:[],
+      configVars:[], computedVars:[],
+      dataSources:[{
+        id:'weather', type:'weather', settings:{ location:'', units:'fahrenheit' }, refresh:900,
+        fields:[
+          { key:'weather_temperature', path:['temperature'], label:'Temperature' },
+          { key:'weather_condition', path:['condition'], label:'Condition' },
+          { key:'weather_high', path:['high'], label:'Today\'s high' },
+          { key:'weather_low', path:['low'], label:'Today\'s low' },
+          { key:'weather_location', path:['location'], label:'Location' },
+        ],
+        samples:{ weather_temperature:'72°', weather_condition:'Sunny', weather_high:'81°', weather_low:'66°', weather_location:'Tampa' },
+      }],
     },
   },
   {
     id: 'crypto',
-    label: 'Crypto Ticker',
-    description: 'Asset price + 24h change percentage',
+    label: 'Live Crypto',
+    description: 'Price and 24-hour change',
     icon: 'fas fa-chart-line',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:2,  binding:{source:'config',key:'ticker',format:null}, font:'press_start', r:255,g:165,b:0, xAnchor:null,yAnchor:null,minWidth:0, label:'ticker', conditions:[] },
-      { id:2, type:'dynamic_text', x:2, y:16, binding:{source:'config',key:'price',format:null}, font:'press_start', r:255,g:255,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'price', conditions:[] },
-      { id:3, type:'dynamic_text', x:88, y:16, binding:{source:'config',key:'change_pct',format:null}, font:'four_by_six', r:100,g:255,b:100, xAnchor:null,yAnchor:null,minWidth:0, label:'change', conditions:[] },
+      { id:1, type:'dynamic_text', x:2, y:3, binding:{source:'config',key:'coin_symbol',format:null}, font:'press_start', r:255,g:165,b:0, label:'coin', conditions:[] },
+      { id:2, type:'dynamic_text', x:2, y:17, binding:{source:'config',key:'coin_price',format:null}, font:'press_start', r:255,g:255,b:255, label:'price', conditions:[] },
+      { id:3, type:'dynamic_text', x:88, y:18, binding:{source:'config',key:'coin_change',format:null}, font:'four_by_six', r:100,g:255,b:100, label:'change', conditions:[] },
     ],
     dataModel: {
-      configVars:[
-        {key:'ticker',     label:'Ticker',    type:'string', default:'BTC',      description:'Asset symbol'},
-        {key:'price',      label:'Price',     type:'string', default:'$0.00',    description:'Asset price'},
-        {key:'change_pct', label:'Change %',  type:'string', default:'+0.00%',   description:'24h change'},
-      ],
-      dataSources:[], computedVars:[],
+      configVars:[], computedVars:[],
+      dataSources:[{
+        id:'coin', type:'crypto', settings:{ symbol:'BTC', currency:'USD' }, refresh:120,
+        fields:[
+          { key:'coin_symbol', path:['symbol'], label:'Coin' },
+          { key:'coin_price', path:['price'], label:'Price' },
+          { key:'coin_change', path:['change'], label:'24-hour change' },
+        ],
+        samples:{ coin_symbol:'BTC', coin_price:'$46,863', coin_change:'+1.7%' },
+      }],
     },
   },
   {
@@ -210,6 +225,9 @@ function _debouncedAutosave(payload) {
 // biome-ignore lint/correctness/noUnusedVariables: called from the template as x-data="composerApp()" (composer.html), which the linter cannot see.
 function composerApp() {
   return {
+    ...window.ComposerData.state(),
+    ...window.ComposerData.methods,
+
     // ── Plugin metadata ───────────────────────────────────────────────
     metadata: {
       id: '',
@@ -380,6 +398,7 @@ function composerApp() {
           });
         }
         document.addEventListener('keydown', (e) => this._onKeyDown(e));
+        this._loadDataTypes();
       });
     },
 
@@ -411,7 +430,7 @@ function composerApp() {
     // they typed one, else the var's default, so a fresh template reads as a
     // real display (HOME 0 AWAY 0) rather than a row of {placeholders}.
     _effectivePreviewValues() {
-      const vals = {};
+      const vals = this.dataSamples();
       for (const cv of this.dataModel?.configVars || []) {
         if (cv?.key && cv.default !== undefined && cv.default !== '') vals[cv.key] = cv.default;
       }
@@ -486,7 +505,10 @@ function composerApp() {
         ...el,
         id: el.id ?? (this._nextId++),
       }));
-      if (state.dataModel)  this.dataModel  = state.dataModel;
+      if (state.dataModel) {
+        this.dataModel = { configVars: [], dataSources: [], computedVars: [], ...state.dataModel };
+        for (const s of this.dataModel.dataSources) { s.fields ??= []; s.samples ??= {}; s.settings ??= {}; }
+      }
       // _buildPayload writes this as `preset`; older drafts and hand-edited
       // files may carry `currentPreset`. Reading only the latter meant every
       // saved design restored onto the default 128x32 canvas, with every
@@ -1178,6 +1200,7 @@ function composerApp() {
       this._snapshot();
       this.render();
       this._setStatus(`Loaded template: ${tmpl.label}`, 'success');
+      this._firstUnfinishedSource();
     },
 
     // ── Metadata helpers ──────────────────────────────────────────────
@@ -1199,7 +1222,7 @@ function composerApp() {
       if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
         this._setStatus('Key must be a valid Python identifier', 'error'); return;
       }
-      if (this.dataModel.configVars.find(v => v.key === key)) {
+      if (this.bindable().find(v => v.key === key)) {
         this._setStatus(`"${key}" already exists`, 'error'); return;
       }
       this.dataModel.configVars.push({ ...this.newConfigVar, key });
@@ -1358,6 +1381,7 @@ function composerApp() {
         e => BOUND_TYPES.includes(e.type) && !e.binding?.key
       );
       if (unbound.length) { this._setStatus(`${unbound.length} element(s) have no variable bound`, 'error'); return false; }
+      if (this._firstUnfinishedSource()) return false;
       return true;
     },
 
@@ -1409,11 +1433,13 @@ function composerApp() {
         }
 
         if (!resp.ok) throw new Error(data.message || `HTTP ${resp.status}`);
+        const saved = await this._saveDataSettings(this.metadata.id, !force);
 
         this.installStatus = 'done';
         this.isDirty = false;
         localStorage.removeItem(LS_KEY);
-        this._setStatus(`"${this.metadata.id}" installed — enable it in the Plugin Manager`, 'success');
+        this._setStatus(`"${this.metadata.id}" installed — enable it in the Plugin Manager`
+          + (saved ? '' : ', and check its settings there'), saved ? 'success' : 'warning');
         setTimeout(() => { if (this.installStatus === 'done') this.installStatus = 'idle'; }, 6000);
       } catch (err) {
         this.installStatus = 'error';

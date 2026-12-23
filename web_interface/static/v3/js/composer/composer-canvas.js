@@ -161,6 +161,12 @@ window.ComposerCanvas = (() => {
     },
   };
 
+  // As to_number() in src/common/plugin_data.py: "72°" is 72, "$1,204" 1204.
+  function _number(value) {
+    const match = /[-+]?\d[\d,]*(?:\.\d+)?|[-+]?\.\d+/.exec(String(value ?? ''));
+    return match ? parseFloat(match[0].replace(/,/g, '')) : 0;
+  }
+
   // ── Anchor resolution ────────────────────────────────────────────────
   function resolveAnchor(val, anchor, dim) {
     if (!anchor || anchor === 'left' || anchor === 'top') return val;
@@ -500,7 +506,7 @@ window.ComposerCanvas = (() => {
           const pipCount = Math.max(1, el.count ?? 5);
           const pvPips = opts.previewValues?.[el.binding?.key];
           const filledN = pvPips !== undefined
-            ? Math.max(0, Math.min(pipCount, Math.round(parseFloat(pvPips) || 0)))
+            ? Math.max(0, Math.min(pipCount, Math.round(_number(pvPips))))
             : Math.max(0, Math.min(pipCount, el.filled ?? 3));
           const ps = Math.max(1, el.pipSize ?? 4);
           const pg = Math.max(0, el.pipSpacing ?? 2);
@@ -557,7 +563,7 @@ window.ComposerCanvas = (() => {
           const totalSweep = ((endDeg - startDeg) + 360) % 360 || 360;
           const pvGauge = opts.previewValues?.[el.binding?.key];
           const pct = pvGauge !== undefined
-            ? Math.max(0, Math.min(100, parseFloat(pvGauge) || 0)) / 100
+            ? Math.max(0, Math.min(100, _number(pvGauge))) / 100
             : Math.max(0, Math.min(100, el.previewPct ?? 65)) / 100;
           const fillSweep = totalSweep * pct;
           // A small imported gauge with a wide lineWidth would otherwise send
@@ -626,7 +632,7 @@ window.ComposerCanvas = (() => {
           const bw = el.barWidth ?? 60, bh = el.barHeight ?? 6;
           const pvPb = opts.previewValues?.[el.binding?.key];
           const pct = pvPb !== undefined
-            ? Math.max(0, Math.min(100, parseFloat(pvPb) || 0)) / 100
+            ? Math.max(0, Math.min(100, _number(pvPb))) / 100
             : Math.max(0, Math.min(100, el.previewPct ?? 65)) / 100;
           const rx = ax * s, ry = ay * s;
           if (el.hasBg) {

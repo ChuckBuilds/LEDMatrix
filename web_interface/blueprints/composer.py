@@ -13,6 +13,11 @@ Layout editor (restyle and move the elements of an installed plugin):
   GET  /composer/api/layout/plugins         — Installed plugins it can edit
   POST /composer/api/layout/<id>/render     — Render a screen, optionally
                                               locating its elements
+
+Live data (what a design can connect to; src/common/plugin_data.py):
+  GET  /composer/api/data/catalog           — Source types, settings, values
+  GET  /composer/api/data/teams/<league>    — Teams to choose from
+  POST /composer/api/data/test              — Fetch a source once
 Saving goes through the regular POST /api/v3/plugins/config.
 """
 import ast
@@ -36,6 +41,8 @@ import jsonschema
 from flask import Blueprint, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
+from src.common import plugin_data
+
 logger = logging.getLogger(__name__)
 
 composer_bp = Blueprint('composer', __name__)
@@ -45,6 +52,7 @@ composer_bp.config_manager = None
 composer_bp.plugin_catalog = None
 composer_bp.plugins_dir = None
 composer_bp.project_root = None
+composer_bp.cache_manager = None
 
 # Fonts safe to serve to the browser for canvas rendering
 _ALLOWED_FONTS = frozenset({'PressStart2P-Regular.ttf', '4x6-font.ttf', '5by7.regular.ttf'})
@@ -626,6 +634,12 @@ def _generate_plugin_files(data: dict) -> dict:
             raise ComposerInputError(
                 f'Config variable key "{key}" is reserved by BasePlugin.')
 
+    try:
+        sources = plugin_data.clean_sources(
+            data_model.get('dataSources'), [cv.get('key') for cv in config_vars])
+    except plugin_data.DataError as exc:
+        raise ComposerInputError(exc.user_message) from exc
+
     class_name = _to_class_name(plugin_name)
     # Only consider visible elements for code generation flags
     visible_elements = [e for e in elements if e.get('visible') is not False]
@@ -669,6 +683,7 @@ def _generate_plugin_files(data: dict) -> dict:
         has_countdown=has_countdown,
         has_text_template=has_text_template,
         bg_color=bg_color,
+        sources_json=json.dumps(sources) if sources else '',
     )
 
     # Syntax-check the generated Python
@@ -676,6 +691,13 @@ def _generate_plugin_files(data: dict) -> dict:
         ast.parse(manager_py)
     except SyntaxError as exc:
         raise ComposerInputError(f'Generated code has a syntax error: {exc}') from exc
+
+    # update() is only called this often, so it bounds how fresh live data is.
+    update_interval = int(metadata.get('update_interval', 60))
+    if sources:
+        update_interval = min([update_interval, *(s['refresh'] for s in sources)])
+        if any(s['type'] == 'sports' for s in sources):
+            update_interval = min(update_interval, plugin_data.MIN_REFRESH)
 
     # Build manifest
     manifest = {
@@ -691,7 +713,7 @@ def _generate_plugin_files(data: dict) -> dict:
         'display_modes': [plugin_id],
         'compatible_versions': ['>=2.0.0'],
         'last_updated': datetime.now().strftime('%Y-%m-%d'),
-        'update_interval': int(metadata.get('update_interval', 60)),
+        'update_interval': update_interval,
         'default_duration': float(metadata.get('display_duration', 15)),
         'versions': [
             {'released': datetime.now().strftime('%Y-%m-%d'), 'version': version}
@@ -744,6 +766,7 @@ def _generate_plugin_files(data: dict) -> dict:
         else:
             prop['default'] = default
         config_properties[cv['key']] = prop
+    config_properties.update(plugin_data.settings_schema(sources))
 
     config_schema = {
         '$schema': 'http://json-schema.org/draft-07/schema#',
@@ -815,11 +838,27 @@ def _plugin_dir(plugin_id: str, installed: bool = False) -> Optional[Path]:
     return Path(candidate)
 
 
+def _composer_state(payload: dict) -> str:
+    """The design as saved with the plugin, for reopening it in the Composer.
+
+    An API key must never be in it: this file goes into the ZIP people share.
+    The page does not send one, so this is for anything else that might.
+    """
+    state = json.loads(json.dumps(payload))
+    state.pop('_force', None)
+    for source in (state.get('dataModel') or {}).get('dataSources') or []:
+        spec = plugin_data.CATALOG[source['type']]  # already validated
+        settings = source.get('settings') if isinstance(source.get('settings'), dict) else {}
+        source['settings'] = {s['key']: settings[s['key']] for s in spec['settings']
+                              if s['key'] in settings and s['type'] != 'secret'}
+        for key in set(source) - {'id', 'type', 'settings', 'fields', 'refresh', 'samples'}:
+            del source[key]
+    return json.dumps(state, indent=2, ensure_ascii=False)
+
+
 def _save_composer_state(target_dir: Path, payload: dict) -> None:
-    """Persist the raw composer payload alongside the generated plugin files."""
-    (target_dir / '_composer_state.json').write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8'
-    )
+    """Persist the design alongside the generated plugin files."""
+    (target_dir / '_composer_state.json').write_text(_composer_state(payload), encoding='utf-8')
 
 
 def _pack_zip(files: dict, plugin_id: str) -> io.BytesIO:
@@ -860,7 +899,7 @@ def generate_zip():
     # validates. Without it " my-plugin " generates successfully and then
     # fails the id check here, which reads as a bug in the generator.
     plugin_id = data.get('metadata', {}).get('id', 'plugin').strip() or 'plugin'
-    files['_composer_state.json'] = json.dumps(data, indent=2, ensure_ascii=False)
+    files['_composer_state.json'] = _composer_state(data)
     zip_buf = _pack_zip(files, plugin_id)
     return send_file(
         zip_buf,
@@ -1109,6 +1148,56 @@ def load_plugin(plugin_id):
         'dataModel': {'configVars': config_vars, 'dataSources': [], 'computedVars': []},
     }
     return jsonify({'status': 'ok', 'source': 'schema_import', 'state': partial_state})
+
+
+# ── Live data ─────────────────────────────────────────────────────────────────
+
+def _data_context() -> plugin_data.Context:
+    config = {}
+    if composer_bp.config_manager:
+        try:
+            config = composer_bp.config_manager.load_config() or {}
+        except Exception as exc:  # noqa: BLE001 - a test must not fail on this
+            logger.warning('composer: could not load the config: %s', exc)
+    from src.common.sports_timezone import resolve_timezone
+    tz = resolve_timezone(config, plugin_label='composer')
+    # Guarded: this server fetches the address, on behalf of a browser.
+    return plugin_data.Context(composer_bp.cache_manager, config.get('location'), tz, guarded=True)
+
+
+@composer_bp.route('/api/data/catalog')
+def data_catalog():
+    return jsonify({'status': 'success', 'types': plugin_data.CATALOG,
+                    'order': list(plugin_data.CATALOG)})  # jsonify sorts keys
+
+
+@composer_bp.route('/api/data/teams/<league>')
+def data_teams(league):
+    if league not in plugin_data.LEAGUES:
+        return jsonify({'status': 'error', 'message': 'Unknown league'}), 404
+    try:
+        return jsonify({'status': 'success', 'teams': plugin_data.teams(league, _data_context())})
+    except plugin_data.DataError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 502
+
+
+@composer_bp.route('/api/data/test', methods=['POST'])
+def data_test():
+    """Fetch a source once and list its values. The key, if any, is used and forgotten."""
+    body = request.get_json(force=True, silent=True)
+    body = body if isinstance(body, dict) else {}
+    kind, settings = body.get('type'), body.get('settings')
+    if not isinstance(kind, str) or kind not in plugin_data.CATALOG or not isinstance(settings, dict):
+        return jsonify({'status': 'error', 'message': 'Unknown data source'}), 400
+    settings = {str(k): str(v if v is not None else '')[:4000] for k, v in settings.items()}
+    try:
+        values = plugin_data.probe(kind, settings, _data_context())
+    except plugin_data.DataError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except Exception:  # noqa: BLE001 - an answer in a shape nobody expected
+        logger.exception('composer: testing a %s source failed', kind)
+        return jsonify({'status': 'error', 'message': 'The answer could not be understood.'}), 502
+    return jsonify({'status': 'success', 'values': values})
 
 
 # ── Layout editor ─────────────────────────────────────────────────────────────
