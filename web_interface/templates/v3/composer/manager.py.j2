@@ -18,7 +18,9 @@ Extension points:
 {% if sources_json %}
 import json
 
-from src.common.plugin_data import PluginData, to_number
+{% endif %}
+{% if data_names %}
+from src.common.plugin_data import {{ data_names }}
 {% endif %}
 from src.plugin_system.base_plugin import BasePlugin
 {% if has_clock or has_countdown %}
@@ -112,7 +114,7 @@ class {{ class_name }}(BasePlugin):
 {% if el.type == 'text' %}
 {{ pi }}self.display_manager.draw_text(
 {% if el.text_is_template %}
-{{ pi }}    {{ el.text | tojson }}.format_map(values),
+{{ pi }}    {{ 'small_text(' if el.small }}{{ el.text | tojson }}.format_map(values){{ ')' if el.small }},
 {% else %}
 {{ pi }}    {{ el.text | tojson }},
 {% endif %}
@@ -123,7 +125,7 @@ class {{ class_name }}(BasePlugin):
 {% if el.text2 %}
 {{ pi }}self.display_manager.draw_text(
 {% if el.text_is_template %}
-{{ pi }}    {{ el.text2 | tojson }}.format_map(values),
+{{ pi }}    {{ 'small_text(' if el.small }}{{ el.text2 | tojson }}.format_map(values){{ ')' if el.small }},
 {% else %}
 {{ pi }}    {{ el.text2 | tojson }},
 {% endif %}
@@ -135,7 +137,7 @@ class {{ class_name }}(BasePlugin):
 {% elif el.type == 'dynamic_text' %}
 {% if el.binding_source == 'config' %}
 {{ pi }}self.display_manager.draw_text(
-{{ pi }}    values.get({{ el.binding_key | tojson }}, ''),
+{{ pi }}    {{ 'small_text(' if el.small }}values.get({{ el.binding_key | tojson }}, ''){{ ')' if el.small }},
 {{ pi }}    x={{ el.x_expr }}, y={{ el.y_expr }},
 {{ pi }}    color={{ el.rgb_tuple }},
 {{ pi }}    font=self.display_manager.{{ el.font_attr }},

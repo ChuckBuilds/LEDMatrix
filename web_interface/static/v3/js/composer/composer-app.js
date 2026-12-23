@@ -202,6 +202,28 @@ const LED_PALETTE = [
   { label: 'Off/Black',  hex: '#000000', r: 0,   g: 0,   b: 0   },
 ];
 
+/**
+ * A 128×32 starter template laid out for this display: enlarged by whole
+ * steps and centred. A display too small for it keeps the template's size.
+ */
+function fitTemplate(elements, panel) {
+  const [w, h] = panel;
+  const k = Math.floor(Math.min(w / 128, h / 32));
+  if (k < 1 || (w === 128 && h === 32)) return { elements, preset: '128×32' };
+  const left = Math.floor((w - 128 * k) / 2), top = Math.floor((h - 32 * k) / 2);
+  const sizes = ['width', 'height', 'barWidth', 'barHeight', 'pipSize', 'pipSpacing', 'lineSpacing', 'gap'];
+  const placed = elements.map(el => {
+    const out = { ...el };
+    for (const name of ['x', 'x0', 'x1']) if (typeof el[name] === 'number') out[name] = left + el[name] * k;
+    for (const name of ['y', 'y0', 'y1']) if (typeof el[name] === 'number') out[name] = top + el[name] * k;
+    for (const name of sizes) if (typeof el[name] === 'number') out[name] = el[name] * k;
+    // 8 px is the largest font there is: exactly twice the width of 4x6.
+    if (k > 1 && el.font === 'four_by_six') out.font = 'press_start';
+    return out;
+  });
+  return { elements: placed, preset: `${w}×${h}` };
+}
+
 // ── Autosave helpers ─────────────────────────────────────────────────────────
 const LS_KEY = 'ledmatrix_composer_draft';
 
@@ -392,6 +414,8 @@ function composerApp() {
         if (canvas) {
           window.ComposerCanvas.init(canvas);
           window.ComposerCanvas.updateCanvasSize(this.MATRIX_W, this.MATRIX_H, this.SCALE);
+          // A new design starts at the size of this display.
+          if (window.COMPOSER_PANEL) this.applyPresetLabel(window.COMPOSER_PANEL.join('×'), { silent: true });
           this._loadFonts().then(async () => {
             this._loadRecentColors();
             // "Edit in Composer" on a plugin's card asks for that plugin, so
@@ -1182,7 +1206,9 @@ function composerApp() {
       if (this.isDirty && this.elements.length > 0) {
         if (!confirm('Load template? Your current canvas will be replaced.')) return;
       }
-      this.elements = tmpl.elements.map((el, i) => ({
+      const fitted = tmpl.preset === '128×32'
+        ? fitTemplate(tmpl.elements, window.COMPOSER_PANEL || [128, 32]) : tmpl;
+      this.elements = fitted.elements.map((el, i) => ({
         xAnchor: null, yAnchor: null, minWidth: 0, conditions: [],
         ...composerClone(el),
         id: i + 1,
@@ -1190,7 +1216,7 @@ function composerApp() {
       this._nextId = this.elements.length + 1;
       this.draftSlug = '';
       this.dataModel = composerClone(tmpl.dataModel);
-      if (tmpl.preset) this.changePreset(tmpl.preset, { silent: true });
+      if (fitted.preset) this.applyPresetLabel(fitted.preset, { silent: true });
       this.selectedId = null;
       this.showTemplateModal = false;
       this.isDirty = true;

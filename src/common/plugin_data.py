@@ -28,6 +28,7 @@ import logging
 import re
 import socket
 import time
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, quote, urljoin, urlsplit
@@ -212,6 +213,19 @@ def to_number(value: Any, default: float = 0.0) -> float:
         return float(value)
     match = _NUMBER_RE.search(str(value if value is not None else ''))
     return float(match.group().replace(',', '')) if match else default
+
+
+_SMALL_FONT = {'°': '', '–': '-', '—': '-', '−': '-', '’': "'", '‘': "'", '“': '"', '”': '"',
+               '…': '...', '€': 'EUR ', '£': 'GBP ', '·': '-', '•': '-', 'ß': 'ss', 'ø': 'o', 'Ø': 'O'}
+
+
+def small_text(text: Any) -> str:
+    """``text`` in the characters the 4x6 font has: ``'82°'`` is ``'82'`` and
+    ``'São Paulo'`` ``'Sao Paulo'``. It has only ASCII, and draws a box for
+    anything else. composer-canvas.js does the same in the preview."""
+    swapped = ''.join(_SMALL_FONT.get(c, c) for c in str(text))
+    plain = (c for c in unicodedata.normalize('NFKD', swapped) if not unicodedata.combining(c))
+    return ''.join(c if ' ' <= c <= '~' else '?' for c in plain)
 
 
 def lookup(payload: Any, path: List[Any]) -> Any:

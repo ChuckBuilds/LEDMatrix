@@ -242,6 +242,12 @@ def test_a_design_setting_cannot_share_a_name_with_a_source():
             pd.clean_sources([source()], taken=[taken])
 
 
+@pytest.mark.parametrize('text,shown', [
+    ('82°', '82'), ('São Paulo', 'Sao Paulo'), ('−3', '-3'), ('€5', 'EUR 5'), ('日', '?'), (7, '7')])
+def test_the_small_font_is_only_given_characters_it_has(text, shown):
+    assert pd.small_text(text) == shown
+
+
 def test_key_placeholder_is_not_mistaken_for_a_key():
     assert pd.clean_sources([source(settings={'url': 'https://x.test/a?api_key={key}&city=x'})])
 

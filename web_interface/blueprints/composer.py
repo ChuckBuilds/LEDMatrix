@@ -573,6 +573,14 @@ def _preprocess_elements(elements: list) -> list:
             p['data_key'] = f"mq_{raw_id or '0'}"
             p['blink'] = bool(el.get('blink', False))
 
+        # Text only known when it runs; what is known now is converted now.
+        p['small'] = (p.get('font_attr') == 'extra_small_font'
+                      and (t == 'dynamic_text' or bool(p.get('text_is_template'))))
+        if p.get('font_attr') == 'extra_small_font' and t in ('text', 'marquee'):
+            for name in ('text', 'text2'):
+                if isinstance(p.get(name), str):
+                    p[name] = plugin_data.small_text(p[name])
+
         result.append(p)
     return result
 
@@ -689,6 +697,9 @@ def _generate_plugin_files(data: dict) -> dict:
         has_text_template=has_text_template,
         bg_color=bg_color,
         sources_json=json.dumps(sources) if sources else '',
+        data_names=', '.join(
+            (['PluginData'] if sources else []) + (['small_text'] if any(p['small'] for p in processed) else [])
+            + (['to_number'] if sources else [])),
     )
 
     # Syntax-check the generated Python
@@ -907,7 +918,7 @@ def _pack_zip(files: dict, plugin_id: str) -> io.BytesIO:
 
 @composer_bp.route('/')
 def index():
-    return render_template('v3/composer.html')
+    return render_template('v3/composer.html', panel=_panel_size())
 
 
 @composer_bp.route('/api/generate', methods=['POST'])

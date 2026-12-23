@@ -167,6 +167,16 @@ window.ComposerCanvas = (() => {
     return match ? parseFloat(match[0].replace(/,/g, '')) : 0;
   }
 
+  // As small_text() in src/common/plugin_data.py: the 4x6 font has only ASCII.
+  const SMALL_FONT = {
+    '°': '', '–': '-', '—': '-', '−': '-', '’': "'", '‘': "'", '“': '"', '”': '"',
+    '…': '...', '€': 'EUR ', '£': 'GBP ', '·': '-', '•': '-', 'ß': 'ss', 'ø': 'o', 'Ø': 'O',
+  };
+  function smallText(text) {
+    return [...[...String(text)].map(c => SMALL_FONT[c] ?? c).join('').normalize('NFKD').replace(/\p{M}/gu, '')]
+      .map(c => (c >= ' ' && c <= '~' ? c : '?')).join('');
+  }
+
   // ── Anchor resolution ────────────────────────────────────────────────
   function resolveAnchor(val, anchor, dim) {
     if (!anchor || anchor === 'left' || anchor === 'top') return val;
@@ -364,16 +374,17 @@ window.ComposerCanvas = (() => {
             const v = opts.previewValues?.[k];
             return v !== undefined && v !== '' ? String(v) : `{${k}}`;
           });
-          const displayText =
+          const fit = el.font === 'four_by_six' ? smallText : String;
+          const displayText = fit(
             el.type === 'text'    ? _subVars(el.text || '')
             : el.type === 'clock' ? (el.format || '%H:%M')
-            : (pv !== undefined && pv !== '' ? String(pv) : `{${key}}`);
+            : (pv !== undefined && pv !== '' ? String(pv) : `{${key}}`));
           ctx.font = `${finfo.sizePx * s}px ${finfo.family}`;
           ctx.fillStyle = `rgb(${el.r},${el.g},${el.b})`;
           ctx.fillText(displayText, _textX(displayText, finfo), (ay + finfo.sizePx) * s);
           // Second line (text and clock)
           if (el.type === 'text' && el.text2) {
-            const t2 = _subVars(el.text2);
+            const t2 = fit(_subVars(el.text2));
             const y2 = ay + finfo.sizePx + (el.lineSpacing ?? 2);
             ctx.fillText(t2, _textX(t2, finfo), (y2 + finfo.sizePx) * s);
           }
@@ -603,7 +614,7 @@ window.ComposerCanvas = (() => {
 
         case 'marquee': {
           const finfo = FONT_MAP[el.font] || FONT_MAP.press_start;
-          const text = el.text || 'Scrolling text';
+          const text = (el.font === 'four_by_six' ? smallText : String)(el.text || 'Scrolling text');
           const tw = text.length * finfo.charW * s;
           const gap = (el.gap ?? 16) * s;
           const totalW = tw + gap;
@@ -818,6 +829,6 @@ window.ComposerCanvas = (() => {
     init, render, setGrid, updateCanvasSize,
     hitTest, getBoundingBox, computeActualPos, resolveAnchor,
     getResizeHandle, getCursorForHandle,
-    ELEMENT_DEFAULTS, FONT_MAP, DISPLAY_PRESETS, RESIZABLE_TYPES,
+    smallText, ELEMENT_DEFAULTS, FONT_MAP, DISPLAY_PRESETS, RESIZABLE_TYPES,
   };
 })();

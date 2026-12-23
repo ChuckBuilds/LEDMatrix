@@ -7,7 +7,7 @@ global.window = global;
 const load = (name, tail = '') => (0, eval)(fs.readFileSync(path.join(JS, name), 'utf8') + tail);
 load('composer-data.js');
 load('composer-drafts.js');
-load('composer-app.js', '\n;globalThis.TEMPLATES = COMPOSER_TEMPLATES; globalThis.App = composerApp;');
+load('composer-app.js', '\n;globalThis.TEMPLATES = COMPOSER_TEMPLATES; globalThis.App = composerApp; globalThis.fit = fitTemplate;');
 const { formatSample, moveKeyOut, freeSpot } = window.ComposerData;
 
 let failures = 0;
@@ -29,6 +29,16 @@ ok('leaves an address without a key alone', !moveKeyOut({ url: 'https://x.test/a
 const placed = [];
 for (let i = 0; i < 8; i++) placed.push(freeSpot(placed, 128, 32));
 ok('added values do not land on each other', new Set(placed.map(p => `${p.x},${p.y}`)).size === 8);
+
+// The generated plugin's small_text(), in the preview.
+load('composer-canvas.js');
+ok('the small font preview shows what the display can', window.ComposerCanvas.smallText('H 82° São €5 日') === 'H 82 Sao EUR 5 ?');
+
+const wide = fit(TEMPLATES.find(t => t.id === 'weather').elements, [512, 64]);
+ok('a template is enlarged and centred on a bigger display', wide.preset === '512×64'
+  && wide.elements[0].x === 128 + 2 * 2 && wide.elements[0].y === 4 * 2 && wide.elements[1].font === 'press_start');
+ok('and left alone on its own size or a smaller one', fit(TEMPLATES[0].elements, [128, 32]).elements === TEMPLATES[0].elements
+  && fit(TEMPLATES[0].elements, [64, 32]).preset === '128×32');
 
 for (const t of TEMPLATES) {
   const keys = new Set([...t.dataModel.configVars.map(v => v.key),
