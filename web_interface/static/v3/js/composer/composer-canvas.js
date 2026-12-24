@@ -166,8 +166,11 @@ window.ComposerCanvas = (() => {
     const text = String(value ?? '');
     const match = /[-+]?(?:\d|\.\d)[\d,.]*/.exec(text);
     if (!match) return 0;
-    const exponent = /^e[-+]?\d+/i.exec(text.slice(match.index + match[0].length));
-    const number = parseFloat(match[0].replace(/,/g, '') + (exponent ? exponent[0] : ''));
+    // Commas group the whole part only: "1.2,3.4" is 1.2 and something else.
+    const [whole, fraction = '', ...more] = match[0].split('.');
+    const complete = !more.length && (match[0].includes('.') ? /^\d+$/.test(fraction) : true);
+    const exponent = complete && /^e[-+]?\d+/i.exec(text.slice(match.index + match[0].length));
+    const number = parseFloat(`${whole.replace(/,/g, '')}.${fraction}${exponent ? exponent[0] : ''}`);
     return Number.isFinite(number) ? number : 0;
   }
 

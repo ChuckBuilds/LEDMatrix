@@ -23,7 +23,6 @@ Live data (what a design can connect to; src/common/plugin_data.py):
 Saving goes through the regular POST /api/v3/plugins/config.
 """
 import ast
-import copy
 import io
 import json
 import math
@@ -963,15 +962,29 @@ def install_locally():
     return _install_design(data, force=bool(data.get('_force', False)))
 
 
-def _restore_settings(plugin_id: str, before: dict) -> None:
-    """Put back what _drop_settings_for_another_site removed."""
-    for name, section in before.items():
+def _restore_settings(plugin_id: str, removed: dict) -> None:
+    """Put back what _drop_settings_for_another_site removed, and only that.
+
+    The addresses go first, and the keys only if every address is as it was:
+    a key must not end up with an address it was not saved for.
+    """
+    manager = getattr(composer_bp, 'config_manager', None)
+    for name in ('main', 'secrets'):
+        values = removed.get(name)
+        if not values:
+            continue
         try:
-            content = composer_bp.config_manager.get_raw_file_content(name)
-            content[plugin_id] = section
-            composer_bp.config_manager.save_raw_file_content(name, content)
+            content = manager.get_raw_file_content(name)
+            section = content.setdefault(plugin_id, {})
+            missing = {key: value for key, value in values.items() if key not in section}
+            if missing:
+                section.update(missing)
+                manager.save_raw_file_content(name, content)
         except (ConfigError, OSError) as exc:
-            logger.error('Could not put back the %s settings of %s: %s', name, plugin_id, exc)
+            logger.error('Could not put back the settings of %s: %s', plugin_id, exc)
+            return
+        if any(section[key] != value for key, value in values.items()):
+            return  # someone has saved other settings since; theirs stand
 
 
 def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, dict]:
@@ -980,7 +993,7 @@ def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, d
     Settings outlive the plugin they were entered for, and are found by name.
     A design from someone else can use the same names with its own address,
     and would then be sent the key saved here. Returns whether a key was
-    removed, and the changed settings as they were, for _restore_settings.
+    removed, and what was removed from each file, for _restore_settings.
     """
     manager = getattr(composer_bp, 'config_manager', None)
     sources = [s for s in plugin_data.clean_sources((data.get('dataModel') or {}).get('dataSources'))
@@ -993,8 +1006,8 @@ def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, d
     main, private = manager.get_raw_file_content('main'), manager.get_raw_file_content('secrets')
     saved = {name: content[plugin_id] for name, content in (('main', main), ('secrets', private))
              if isinstance(content.get(plugin_id), dict)}
-    originals = copy.deepcopy(saved)
-    changed, key_removed = set(), False
+    removed: dict = {'main': {}, 'secrets': {}}
+    key_removed = False
     for source in sources:
         spec = plugin_data.CATALOG[source['type']]['settings']
         address = 'url' if 'url' in source['settings'] else 'address'
@@ -1003,20 +1016,20 @@ def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, d
             continue
         for setting in spec:
             for name, section in saved.items():
-                if section.pop(f"{source['id']}_{setting['key']}", None):
-                    changed.add(name)
-                    key_removed = key_removed or setting['type'] == 'secret'
+                key = f"{source['id']}_{setting['key']}"
+                if key in section:
+                    removed[name][key] = section.pop(key)
+                    key_removed = key_removed or bool(setting['type'] == 'secret' and removed[name][key])
     # The keys first: without its address a key is harmless, not the reverse.
-    before = {name: originals[name] for name in changed}
     try:
-        if 'secrets' in changed:
+        if removed['secrets']:
             manager.save_raw_file_content('secrets', private)
-        if 'main' in changed:
+        if removed['main']:
             manager.save_raw_file_content('main', main)
     except (ConfigError, OSError):
-        _restore_settings(plugin_id, before)
+        _restore_settings(plugin_id, removed)
         raise
-    return key_removed, before
+    return key_removed, removed
 
 
 def _install_design(data: dict, force: bool):
@@ -1058,7 +1071,7 @@ def _install_design(data: dict, force: bool):
         return jsonify({'status': 'error', 'message': 'Could not update the list of uninstalled plugins, '
                                                       'so nothing was installed. Is the disk full?'}), 500
     try:
-        key_removed, settings_before = _drop_settings_for_another_site(plugin_id, data)
+        key_removed, settings_removed = _drop_settings_for_another_site(plugin_id, data)
     except (ConfigError, OSError) as exc:
         logger.error('Could not check the saved settings of %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Could not update the saved settings, '
@@ -1068,7 +1081,7 @@ def _install_design(data: dict, force: bool):
         _write_plugin(target, files)
     except OSError as exc:
         logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
-        _restore_settings(plugin_id, settings_before)  # the old plugin is still there
+        _restore_settings(plugin_id, settings_removed)  # the old plugin is still there
         return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
 
     # Trigger plugin discovery so it shows up in the Plugin Manager immediately

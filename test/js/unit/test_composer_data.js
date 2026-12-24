@@ -189,7 +189,8 @@ ok('a key never enters the design', !JSON.stringify(app._buildPayload()).include
 
   const { toNumber } = window.ComposerCanvas;
   ok('numbers read as the plugin reads them', toNumber('5e1') === 50 && toNumber('$1,204.5') === 1204.5
-    && toNumber('72°') === 72 && toNumber('1e999') === 0);
+    && toNumber('72°') === 72 && toNumber('1e999') === 0 && toNumber('1.2,3.4') === 1.2
+    && toNumber('-.5') === -0.5 && toNumber('1.5e2x') === 150 && toNumber('5.') === 5 && toNumber('--') === 0);
 
   process.exit(failures ? 1 : 0);
 })();

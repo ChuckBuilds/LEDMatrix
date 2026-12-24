@@ -207,8 +207,13 @@ def save_draft(root: Path, design: Any, replacing: str = '',
 
 
 def _changed_since(root: Path, slug: str, saved_at: float) -> bool:
+    """Whether there is a draft that is not that save. One that cannot be read
+    counts: it may be newer."""
+    path = _draft_path(root, slug)
+    if path is None or not path.exists():
+        return False
     document = load_draft(root, slug)
-    return document is not None and document['saved_at'] != saved_at
+    return document is None or document['saved_at'] != saved_at
 
 
 def _delete(root: Path, slug: str) -> bool:

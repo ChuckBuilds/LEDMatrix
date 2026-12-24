@@ -126,7 +126,7 @@
 
     // Installing keeps the design with the plugin, so its draft is done --
     // unless it was saved again since, from another browser.
-    async _dropDraft(slug, savedAt) {
+    async _dropDraft({ slug, savedAt }) {
       if (!slug || savedAt === null) return;
       try {
         await answer(fetch(`/composer/api/drafts/${encodeURIComponent(slug)}`, {

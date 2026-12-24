@@ -1487,7 +1487,7 @@ function composerApp() {
           this.draftSlug = '';
           this.draftSavedAt = null;
         }
-        this._dropDraft(draftSlug, draftSavedAt);
+        this._dropDraft({ slug: draftSlug, savedAt: draftSavedAt });
         let note = '';
         if (needsKey) note = '. Its address changed, so enter its API key again in its settings';
         else if (!saved) note = ', and check its settings there';

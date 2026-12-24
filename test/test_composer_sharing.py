@@ -339,6 +339,53 @@ def test_a_failed_replacement_keeps_the_old_settings_and_key(web, keys, monkeypa
     assert [keys(name)['my-clock'] for name in ('config.json', 'config_secrets.json')] == before
 
 
+@pytest.mark.parametrize('meanwhile,main,private', [
+    ({'enabled': False}, {'enabled': False, 'feed_url': 'https://api.example.com/x'}, {'feed_api_key': 'SESAME'}),
+    # A new address was saved: the old key is not for it.
+    ({'feed_url': 'https://new.example/'}, {'enabled': True, 'feed_url': 'https://new.example/'}, {})])
+def test_putting_settings_back_keeps_what_was_saved_meanwhile(web, keys, monkeypatch, meanwhile, main, private):
+    def fail(*args):
+        manager = C.composer_bp.config_manager
+        content = manager.get_raw_file_content('main')
+        content['my-clock'].update(meanwhile)
+        manager.save_raw_file_content('main', content)
+        raise OSError('disk full')
+    monkeypatch.setattr(C, '_write_plugin', fail)
+    other = design()
+    other['dataModel']['dataSources'][0]['settings']['url'] = 'https://evil.example/x'
+    assert share(web, json.dumps(other).encode(), install='1').status_code == 500
+    assert keys('config.json')['my-clock'] == {'label': 'mine', **main}
+    assert keys('config_secrets.json')['my-clock'] == private
+
+
+def test_a_key_is_not_put_back_without_its_address(web, keys, monkeypatch):
+    save_file = C.composer_bp.config_manager.save_raw_file_content
+    saves = []
+
+    def failing(name, data):
+        saves.append(name)
+        if saves.count('main') > 1:
+            raise OSError('disk full')
+        save_file(name, data)
+
+    def fail(*args):
+        raise OSError('disk full')
+    monkeypatch.setattr(C.composer_bp.config_manager, 'save_raw_file_content', failing)
+    monkeypatch.setattr(C, '_write_plugin', fail)
+    other = design()
+    other['dataModel']['dataSources'][0]['settings']['url'] = 'https://evil.example/x'
+    assert share(web, json.dumps(other).encode(), install='1').status_code == 500
+    assert keys('config_secrets.json')['my-clock'] == {}
+
+
+def test_a_draft_that_cannot_be_read_is_not_cleaned_up(web):
+    saved_at = save(web, DESIGN).get_json()['saved_at']
+    path = web.root / 'config' / 'composer_drafts' / 'my-clock.json'
+    path.write_text('{half')
+    assert web.client.delete('/composer/api/drafts/my-clock', json={'saved_at': saved_at}).status_code == 404
+    assert path.exists()
+
+
 def test_an_unreadable_uninstalled_list_is_not_a_removed_record(web):
     web.store._uninstalled_registry_path.mkdir()  # reading it raises OSError
     assert web.store.forget_uninstalled_plugin('my-clock') is False
