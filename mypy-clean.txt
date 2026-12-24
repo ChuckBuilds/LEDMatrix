@@ -28,6 +28,7 @@ src/common/json_body.py
 src/common/logo_helper.py
 src/common/path_safety.py
 src/common/permission_utils.py
+src/common/plugin_data.py
 src/common/render_gate.py
 src/common/scroll_config.py
 src/common/snapshot_policy.py
@@ -68,6 +69,7 @@ src/matrix_support.py
 src/pi5_matrix_support.py
 src/plugin_system/__init__.py
 src/plugin_system/compatibility.py
+src/plugin_system/composer_designs.py
 src/plugin_system/field_model.py
 src/plugin_system/operation_history.py
 src/plugin_system/operation_queue.py

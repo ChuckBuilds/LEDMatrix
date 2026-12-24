@@ -13,6 +13,13 @@ Layout editor (restyle and move the elements of an installed plugin):
   GET  /composer/api/layout/plugins         — Installed plugins it can edit
   POST /composer/api/layout/<id>/render     — Render a screen, optionally
                                               locating its elements
+
+Live data (what a design can connect to; src/common/plugin_data.py):
+  GET  /composer/api/data/catalog           — Source types, settings, values
+  GET  /composer/api/data/teams/<league>    — Teams to choose from
+  POST /composer/api/data/test              — Fetch a source once
+  POST /composer/api/shared                 — Inspect or install an exported plugin
+  GET/POST /composer/api/drafts             — Drafts saved on the device
 Saving goes through the regular POST /api/v3/plugins/config.
 """
 import ast
@@ -23,10 +30,11 @@ import keyword
 import logging
 import os
 import re
+import shutil
 import subprocess  # nosec B404 - fixed argv, no shell
 import sys
 import threading
-from typing import Optional
+from typing import Optional, Tuple
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +44,10 @@ import jsonschema
 from flask import Blueprint, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
+from src.common import plugin_data
+from src.exceptions import ConfigError
+from src.plugin_system import composer_designs as designs
+
 logger = logging.getLogger(__name__)
 
 composer_bp = Blueprint('composer', __name__)
@@ -44,7 +56,9 @@ composer_bp = Blueprint('composer', __name__)
 composer_bp.config_manager = None
 composer_bp.plugin_catalog = None
 composer_bp.plugins_dir = None
+composer_bp.plugin_store_manager = None
 composer_bp.project_root = None
+composer_bp.cache_manager = None
 
 # Fonts safe to serve to the browser for canvas rendering
 _ALLOWED_FONTS = frozenset({'PressStart2P-Regular.ttf', '4x6-font.ttf', '5by7.regular.ttf'})
@@ -560,6 +574,14 @@ def _preprocess_elements(elements: list) -> list:
             p['data_key'] = f"mq_{raw_id or '0'}"
             p['blink'] = bool(el.get('blink', False))
 
+        # Text only known when it runs; what is known now is converted now.
+        p['small'] = (p.get('font_attr') == 'extra_small_font'
+                      and (t == 'dynamic_text' or bool(p.get('text_is_template'))))
+        if p.get('font_attr') == 'extra_small_font' and t in ('text', 'marquee'):
+            for name in ('text', 'text2'):
+                if isinstance(p.get(name), str):
+                    p[name] = plugin_data.small_text(p[name])
+
         result.append(p)
     return result
 
@@ -626,6 +648,12 @@ def _generate_plugin_files(data: dict) -> dict:
             raise ComposerInputError(
                 f'Config variable key "{key}" is reserved by BasePlugin.')
 
+    try:
+        sources = plugin_data.clean_sources(
+            data_model.get('dataSources'), [cv.get('key') for cv in config_vars])
+    except plugin_data.DataError as exc:
+        raise ComposerInputError(exc.user_message) from exc
+
     class_name = _to_class_name(plugin_name)
     # Only consider visible elements for code generation flags
     visible_elements = [e for e in elements if e.get('visible') is not False]
@@ -669,6 +697,10 @@ def _generate_plugin_files(data: dict) -> dict:
         has_countdown=has_countdown,
         has_text_template=has_text_template,
         bg_color=bg_color,
+        sources_json=json.dumps(sources) if sources else '',
+        data_names=', '.join(
+            (['PluginData'] if sources else []) + (['small_text'] if any(p['small'] for p in processed) else [])
+            + (['to_number'] if sources else [])),
     )
 
     # Syntax-check the generated Python
@@ -676,6 +708,13 @@ def _generate_plugin_files(data: dict) -> dict:
         ast.parse(manager_py)
     except SyntaxError as exc:
         raise ComposerInputError(f'Generated code has a syntax error: {exc}') from exc
+
+    # update() is only called this often, so it bounds how fresh live data is.
+    update_interval = int(metadata.get('update_interval', 60))
+    if sources:
+        update_interval = min([update_interval, *(s['refresh'] for s in sources)])
+        if any(s['type'] == 'sports' for s in sources):
+            update_interval = min(update_interval, plugin_data.MIN_REFRESH)
 
     # Build manifest
     manifest = {
@@ -691,8 +730,11 @@ def _generate_plugin_files(data: dict) -> dict:
         'display_modes': [plugin_id],
         'compatible_versions': ['>=2.0.0'],
         'last_updated': datetime.now().strftime('%Y-%m-%d'),
-        'update_interval': int(metadata.get('update_interval', 60)),
+        'update_interval': update_interval,
         'default_duration': float(metadata.get('display_duration', 15)),
+        # No store has it, so Update has nothing to fetch. Remove this line
+        # from manifest.json when publishing the plugin.
+        'local_only': True,
         'versions': [
             {'released': datetime.now().strftime('%Y-%m-%d'), 'version': version}
         ],
@@ -744,6 +786,7 @@ def _generate_plugin_files(data: dict) -> dict:
         else:
             prop['default'] = default
         config_properties[cv['key']] = prop
+    config_properties.update(plugin_data.settings_schema(sources))
 
     config_schema = {
         '$schema': 'http://json-schema.org/draft-07/schema#',
@@ -815,11 +858,49 @@ def _plugin_dir(plugin_id: str, installed: bool = False) -> Optional[Path]:
     return Path(candidate)
 
 
-def _save_composer_state(target_dir: Path, payload: dict) -> None:
-    """Persist the raw composer payload alongside the generated plugin files."""
-    (target_dir / '_composer_state.json').write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8'
-    )
+def _composer_state(payload: dict) -> str:
+    """The design as saved with the plugin, for reopening it in the Composer.
+
+    An API key must never be in it: this file goes into the ZIP people share.
+    The page does not send one, so this is for anything else that might.
+    """
+    return json.dumps(designs.shareable(payload), indent=2, ensure_ascii=False)
+
+
+def _remove_dir(path: Path) -> None:
+    """Remove a directory of ours. The display runs as root and may have left
+    root-owned bytecode in it, which the store knows how to remove."""
+    if not path.exists():
+        return
+    store = getattr(composer_bp, 'plugin_store_manager', None)
+    if store:
+        store._safe_remove_directory(path)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _write_plugin(target: Path, files: dict) -> None:
+    """Put a plugin in place whole: a failure leaves what was there before."""
+    staged = target.with_name(f'.{target.name}.new')
+    old = target.with_name(f'.{target.name}.old')
+    for leftover in (staged, old):
+        _remove_dir(leftover)
+    try:
+        staged.mkdir(parents=True)
+        for filename, content in files.items():
+            (staged / filename).write_text(content, encoding='utf-8')
+        replacing = target.exists()
+        if replacing:
+            os.replace(target, old)
+        try:
+            os.replace(staged, target)
+        except OSError:
+            if replacing:
+                os.replace(old, target)
+            raise
+    finally:
+        _remove_dir(staged)
+    _remove_dir(old)
 
 
 def _pack_zip(files: dict, plugin_id: str) -> io.BytesIO:
@@ -838,7 +919,7 @@ def _pack_zip(files: dict, plugin_id: str) -> io.BytesIO:
 
 @composer_bp.route('/')
 def index():
-    return render_template('v3/composer.html')
+    return render_template('v3/composer.html', panel=_panel_size())
 
 
 @composer_bp.route('/api/generate', methods=['POST'])
@@ -860,7 +941,10 @@ def generate_zip():
     # validates. Without it " my-plugin " generates successfully and then
     # fails the id check here, which reads as a bug in the generator.
     plugin_id = data.get('metadata', {}).get('id', 'plugin').strip() or 'plugin'
-    files['_composer_state.json'] = json.dumps(data, indent=2, ensure_ascii=False)
+    try:
+        files[designs.STATE_NAME] = _composer_state(data)
+    except designs.DesignError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
     zip_buf = _pack_zip(files, plugin_id)
     return send_file(
         zip_buf,
@@ -872,16 +956,91 @@ def generate_zip():
 
 @composer_bp.route('/api/install', methods=['POST'])
 def install_locally():
-    if not composer_bp.plugins_dir:
-        return jsonify({'status': 'error', 'message': 'Plugin directory not configured'}), 503
-
     data = request.get_json(force=True, silent=True)
     if not data:
         return jsonify({'status': 'error', 'message': 'No JSON body'}), 400
+    return _install_design(data, force=bool(data.get('_force', False)))
+
+
+def _restore_settings(plugin_id: str, removed: dict) -> None:
+    """Put back what _drop_settings_for_another_site removed, and only that.
+
+    The addresses go first, and the keys only if every address is as it was:
+    a key must not end up with an address it was not saved for.
+    """
+    manager = getattr(composer_bp, 'config_manager', None)
+    for name in ('main', 'secrets'):
+        values = removed.get(name)
+        if not values:
+            continue
+        try:
+            content = manager.get_raw_file_content(name)
+            section = content.setdefault(plugin_id, {})
+            missing = {key: value for key, value in values.items() if key not in section}
+            if missing:
+                section.update(missing)
+                manager.save_raw_file_content(name, content)
+        except (ConfigError, OSError) as exc:
+            logger.error('Could not put back the settings of %s: %s', plugin_id, exc)
+            return
+        if any(section[key] != value for key, value in values.items()):
+            return  # someone has saved other settings since; theirs stand
+
+
+def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, dict]:
+    """Forget a source's saved settings unless they are for the same site.
+
+    Settings outlive the plugin they were entered for, and are found by name.
+    A design from someone else can use the same names with its own address,
+    and would then be sent the key saved here. Returns whether a key was
+    removed, and what was removed from each file, for _restore_settings.
+    """
+    manager = getattr(composer_bp, 'config_manager', None)
+    sources = [s for s in plugin_data.clean_sources((data.get('dataModel') or {}).get('dataSources'))
+               if s['settings'].keys() & {'url', 'address'}]  # the rest go to sites of ours, without a key
+    if manager is None or not sources:
+        return False, {}
+    keys_file = manager.get_secrets_path()
+    if os.path.exists(keys_file) and not os.access(keys_file, os.R_OK):
+        raise OSError('the saved keys cannot be read')  # reads as empty, but the display can read it
+    main, private = manager.get_raw_file_content('main'), manager.get_raw_file_content('secrets')
+    saved = {name: content[plugin_id] for name, content in (('main', main), ('secrets', private))
+             if isinstance(content.get(plugin_id), dict)}
+    removed: dict = {'main': {}, 'secrets': {}}
+    key_removed = False
+    for source in sources:
+        spec = plugin_data.CATALOG[source['type']]['settings']
+        address = 'url' if 'url' in source['settings'] else 'address'
+        before = saved.get('main', {}).get(f"{source['id']}_{address}")
+        if before and plugin_data.site_of(before) == plugin_data.site_of(source['settings'][address]):
+            continue
+        for setting in spec:
+            for name, section in saved.items():
+                key = f"{source['id']}_{setting['key']}"
+                if key in section:
+                    removed[name][key] = section.pop(key)
+                    key_removed = key_removed or bool(setting['type'] == 'secret' and removed[name][key])
+    # The keys first: without its address a key is harmless, not the reverse.
+    try:
+        if removed['secrets']:
+            manager.save_raw_file_content('secrets', private)
+        if removed['main']:
+            manager.save_raw_file_content('main', main)
+    except (ConfigError, OSError):
+        _restore_settings(plugin_id, removed)
+        raise
+    return key_removed, removed
+
+
+def _install_design(data: dict, force: bool):
+    """Generate a design's plugin and install it, disabled until the user enables it."""
+    if not composer_bp.plugins_dir:
+        return jsonify({'status': 'error', 'message': 'Plugin directory not configured'}), 503
 
     try:
         files = _generate_plugin_files(data)
-    except ComposerInputError as exc:
+        files[designs.STATE_NAME] = _composer_state(data)
+    except (ComposerInputError, designs.DesignError) as exc:
         return jsonify({'status': 'error', 'message': exc.user_message}), 422
     except ValueError as exc:
         # Not one of ours: the text may name internal paths or library
@@ -898,7 +1057,6 @@ def install_locally():
     target = _plugin_dir(plugin_id)
     if target is None:
         return jsonify({'status': 'error', 'message': 'Invalid plugin ID'}), 400
-    force = bool(data.get('_force', False))
 
     if target.exists() and not force:
         return jsonify({
@@ -906,23 +1064,25 @@ def install_locally():
             'message': f'Plugin "{plugin_id}" is already installed.',
         }), 409
 
-    try:
-        if target.exists() and force:
-            import shutil as _shutil
-            _shutil.rmtree(target)
-        target.mkdir(parents=True, exist_ok=False)
-        for filename, content in files.items():
-            (target / filename).write_text(content, encoding='utf-8')
-        _save_composer_state(target, data)
-    except OSError as exc:
-        logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
-        return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
-
     # An id uninstalled earlier is on a list whose directories the web app
     # deletes at every start; leaving it there would delete this plugin.
     store = getattr(composer_bp, 'plugin_store_manager', None)
-    if store:
-        store.forget_uninstalled_plugin(plugin_id)
+    if store and not store.forget_uninstalled_plugin(plugin_id):
+        return jsonify({'status': 'error', 'message': 'Could not update the list of uninstalled plugins, '
+                                                      'so nothing was installed. Is the disk full?'}), 500
+    try:
+        key_removed, settings_removed = _drop_settings_for_another_site(plugin_id, data)
+    except (ConfigError, OSError) as exc:
+        logger.error('Could not check the saved settings of %s: %s', plugin_id, exc)
+        return jsonify({'status': 'error', 'message': 'Could not update the saved settings, '
+                                                      'so nothing was installed.'}), 500
+
+    try:
+        _write_plugin(target, files)
+    except OSError as exc:
+        logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
+        _restore_settings(plugin_id, settings_removed)  # the old plugin is still there
+        return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
 
     # Trigger plugin discovery so it shows up in the Plugin Manager immediately
     if composer_bp.plugin_catalog:
@@ -935,7 +1095,91 @@ def install_locally():
         'status': 'success',
         'message': f'Plugin "{plugin_id}" installed successfully.',
         'plugin_id': plugin_id,
+        'key_removed': key_removed,
     })
+
+
+# ── Shared plugins and drafts ─────────────────────────────────────────────────
+
+@composer_bp.route('/api/shared', methods=['POST'])
+def shared_plugin():
+    """Read an exported ZIP or design file; with ``install`` set, install it.
+
+    Only the design is used. The Python in the ZIP is ignored and generated
+    again here, so the sender's code never runs.
+    """
+    upload = request.files.get('file')
+    if upload is None:
+        return jsonify({'status': 'error', 'message': 'Choose a file first'}), 400
+    try:
+        design = designs.read_shared(upload.stream.read(designs.MAX_UPLOAD_BYTES + 1))
+        if request.form.get('install') == '1':
+            return _install_design(design, force=request.form.get('overwrite') == '1')
+        if request.args.get('open') == '1':  # to edit: it may be unfinished
+            return jsonify({'status': 'success', 'design': design})
+        _generate_plugin_files(design)  # so a design that cannot work says so now
+    except (ComposerInputError, designs.DesignError) as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError) as exc:
+        # The file is someone else's, so any field can be any type.
+        logger.warning('Unusable shared plugin: %r', exc)
+        return jsonify({'status': 'error', 'message': 'That design is damaged.'}), 422
+    metadata = design['metadata']
+    target = _plugin_dir(metadata['id'].strip()) if composer_bp.plugins_dir else None
+    return jsonify({
+        'status': 'success',
+        'design': design,
+        'plugin': {**{k: str(metadata.get(k) or '') for k in ('id', 'name', 'author', 'version', 'description')},
+                   'installed': bool(target and target.exists()), 'contacts': designs.contacts(design)},
+    })
+
+
+def _drafts_root() -> Path:
+    return _layouts_root().parent / 'composer_drafts'
+
+
+@composer_bp.route('/api/drafts')
+def draft_list():
+    return jsonify({'status': 'success', 'drafts': designs.list_drafts(_drafts_root())})
+
+
+@composer_bp.route('/api/drafts', methods=['POST'])
+def draft_save():
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    try:
+        saved = designs.save_draft(_drafts_root(), data.get('design'), str(data.get('replacing') or ''),
+                                   data.get('opened'))
+    except designs.DraftExists as exc:
+        return jsonify({'status': 'exists', 'slug': exc.slug, 'message': exc.user_message}), 409
+    except designs.DesignError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except OSError as exc:
+        logger.error('composer: could not save a draft: %s', exc)
+        return jsonify({'status': 'error', 'message': 'Could not write the draft'}), 500
+    return jsonify({'status': 'success', **saved})
+
+
+@composer_bp.route('/api/drafts/<slug>')
+def draft_get(slug):
+    document = designs.load_draft(_drafts_root(), slug)
+    if document is None:
+        return jsonify({'status': 'error', 'message': 'Draft not found'}), 404
+    return jsonify({'status': 'success', 'design': document['design'], 'saved_at': document['saved_at']})
+
+
+@composer_bp.route('/api/drafts/<slug>', methods=['DELETE'])
+def draft_delete(slug):
+    data = request.get_json(silent=True)
+    saved_at = data.get('saved_at') if isinstance(data, dict) else None  # delete only that save of it
+    try:
+        found = designs.delete_draft(_drafts_root(), slug, saved_at)
+    except OSError as exc:
+        logger.error('composer: could not delete a draft: %s', exc)
+        return jsonify({'status': 'error', 'message': 'Could not delete the draft'}), 500
+    if not found:
+        return jsonify({'status': 'error', 'message': 'Draft not found'}), 404
+    return jsonify({'status': 'success'})
 
 
 @composer_bp.route('/api/fonts/<font_name>')
@@ -1115,6 +1359,56 @@ def load_plugin(plugin_id):
         'dataModel': {'configVars': config_vars, 'dataSources': [], 'computedVars': []},
     }
     return jsonify({'status': 'ok', 'source': 'schema_import', 'state': partial_state})
+
+
+# ── Live data ─────────────────────────────────────────────────────────────────
+
+def _data_context() -> plugin_data.Context:
+    config = {}
+    if composer_bp.config_manager:
+        try:
+            config = composer_bp.config_manager.load_config() or {}
+        except Exception as exc:  # noqa: BLE001 - a test must not fail on this
+            logger.warning('composer: could not load the config: %s', exc)
+    from src.common.sports_timezone import resolve_timezone
+    tz = resolve_timezone(config, plugin_label='composer')
+    # Guarded: this server fetches the address, on behalf of a browser.
+    return plugin_data.Context(composer_bp.cache_manager, config.get('location'), tz, guarded=True)
+
+
+@composer_bp.route('/api/data/catalog')
+def data_catalog():
+    return jsonify({'status': 'success', 'types': plugin_data.CATALOG,
+                    'order': list(plugin_data.CATALOG)})  # jsonify sorts keys
+
+
+@composer_bp.route('/api/data/teams/<league>')
+def data_teams(league):
+    if league not in plugin_data.LEAGUES:
+        return jsonify({'status': 'error', 'message': 'Unknown league'}), 404
+    try:
+        return jsonify({'status': 'success', 'teams': plugin_data.teams(league, _data_context())})
+    except plugin_data.DataError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 502
+
+
+@composer_bp.route('/api/data/test', methods=['POST'])
+def data_test():
+    """Fetch a source once and list its values. The key, if any, is used and forgotten."""
+    body = request.get_json(force=True, silent=True)
+    body = body if isinstance(body, dict) else {}
+    kind, settings = body.get('type'), body.get('settings')
+    if not isinstance(kind, str) or kind not in plugin_data.CATALOG or not isinstance(settings, dict):
+        return jsonify({'status': 'error', 'message': 'Unknown data source'}), 400
+    settings = {str(k): str(v if v is not None else '')[:4000] for k, v in settings.items()}
+    try:
+        values = plugin_data.probe(kind, settings, _data_context())
+    except plugin_data.DataError as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except Exception:  # noqa: BLE001 - an answer in a shape nobody expected
+        logger.exception('composer: testing a %s source failed', kind)
+        return jsonify({'status': 'error', 'message': 'The answer could not be understood.'}), 502
+    return jsonify({'status': 'success', 'values': values})
 
 
 # ── Layout editor ─────────────────────────────────────────────────────────────

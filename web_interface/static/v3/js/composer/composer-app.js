@@ -63,68 +63,83 @@ const COMPOSER_TEMPLATES = [
   },
   {
     id: 'scoreboard',
-    label: 'Scoreboard',
-    description: 'Two-team scores with status line',
+    label: 'Live Scoreboard',
+    description: 'Your team\'s live, latest or next game',
     icon: 'fas fa-trophy',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:2,  binding:{source:'config',key:'home_team',format:null}, font:'four_by_six', r:255,g:255,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'home team', conditions:[] },
-      { id:2, type:'dynamic_text', x:2, y:12, binding:{source:'config',key:'home_score',format:null}, font:'press_start', r:255,g:220,b:50, xAnchor:null,yAnchor:null,minWidth:0, label:'home score', conditions:[] },
-      { id:3, type:'divider', x:64, y:0, orientation:'vertical', r:60,g:60,b:60, xAnchor:null,yAnchor:null,minWidth:0, label:'', conditions:[] },
-      { id:4, type:'dynamic_text', x:68, y:2,  binding:{source:'config',key:'away_team',format:null}, font:'four_by_six', r:200,g:200,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'away team', conditions:[] },
-      { id:5, type:'dynamic_text', x:68, y:12, binding:{source:'config',key:'away_score',format:null}, font:'press_start', r:100,g:180,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'away score', conditions:[] },
-      { id:6, type:'dynamic_text', x:44, y:25, binding:{source:'config',key:'game_status',format:null}, font:'four_by_six', r:150,g:150,b:150, xAnchor:null,yAnchor:null,minWidth:0, label:'status', conditions:[] },
+      { id:1, type:'dynamic_text', x:2, y:2, binding:{source:'config',key:'game_away',format:null}, font:'four_by_six', r:255,g:255,b:255, label:'away team', conditions:[] },
+      { id:2, type:'dynamic_text', x:2, y:11, binding:{source:'config',key:'game_away_score',format:null}, font:'press_start', r:100,g:180,b:255, label:'away score', conditions:[] },
+      { id:3, type:'divider', x:0, y:21, orientation:'horizontal', r:60,g:60,b:60, label:'', conditions:[] },
+      { id:4, type:'dynamic_text', x:84, y:2, binding:{source:'config',key:'game_home',format:null}, font:'four_by_six', r:200,g:200,b:255, label:'home team', conditions:[] },
+      { id:5, type:'dynamic_text', x:84, y:11, binding:{source:'config',key:'game_home_score',format:null}, font:'press_start', r:255,g:220,b:50, label:'home score', conditions:[] },
+      { id:6, type:'dynamic_text', x:2, y:24, binding:{source:'config',key:'game_status',format:null}, font:'four_by_six', r:150,g:150,b:150, label:'status', conditions:[] },
     ],
     dataModel: {
-      configVars:[
-        {key:'home_team',  label:'Home Team',   type:'string', default:'HOME', description:'Home team abbreviation'},
-        {key:'home_score', label:'Home Score',  type:'string', default:'0',    description:'Home team score'},
-        {key:'away_team',  label:'Away Team',   type:'string', default:'AWAY', description:'Away team abbreviation'},
-        {key:'away_score', label:'Away Score',  type:'string', default:'0',    description:'Away team score'},
-        {key:'game_status',label:'Game Status', type:'string', default:'LIVE', description:'Status label'},
-      ],
-      dataSources:[], computedVars:[],
+      configVars:[], computedVars:[],
+      dataSources:[{
+        id:'game', type:'sports', settings:{ league:'nfl', team:'' }, refresh:60,
+        fields:[
+          { key:'game_away', path:['away'], label:'Away team' },
+          { key:'game_away_score', path:['away_score'], label:'Away score' },
+          { key:'game_home', path:['home'], label:'Home team' },
+          { key:'game_home_score', path:['home_score'], label:'Home score' },
+          { key:'game_status', path:['status'], label:'Status or start time' },
+        ],
+        samples:{ game_away:'TB', game_away_score:'24', game_home:'ATL', game_home_score:'17', game_status:'Q3 4:12' },
+      }],
     },
   },
   {
     id: 'weather',
-    label: 'Weather Card',
-    description: 'Temperature + condition + location',
+    label: 'Live Weather',
+    description: 'Temperature, conditions, high and low',
     icon: 'fas fa-cloud-sun',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:4,  binding:{source:'config',key:'temperature',format:null}, font:'press_start', r:255,g:140,b:40, xAnchor:null,yAnchor:null,minWidth:0, label:'temp', conditions:[] },
-      { id:2, type:'divider', x:0, y:16, orientation:'horizontal', r:50,g:50,b:80, xAnchor:null,yAnchor:null,minWidth:0, label:'', conditions:[] },
-      { id:3, type:'dynamic_text', x:2, y:20,  binding:{source:'config',key:'condition',format:null}, font:'four_by_six', r:180,g:200,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'condition', conditions:[] },
-      { id:4, type:'dynamic_text', x:80, y:20, binding:{source:'config',key:'location',format:null}, font:'four_by_six', r:120,g:120,b:120, xAnchor:null,yAnchor:null,minWidth:0, label:'location', conditions:[] },
+      { id:1, type:'dynamic_text', x:2, y:4, binding:{source:'config',key:'weather_temperature',format:null}, font:'press_start', r:255,g:140,b:40, label:'temp', conditions:[] },
+      { id:2, type:'dynamic_text', x:48, y:5, binding:{source:'config',key:'weather_condition',format:null}, font:'four_by_six', r:180,g:200,b:255, label:'condition', conditions:[] },
+      { id:3, type:'divider', x:0, y:16, orientation:'horizontal', r:60,g:60,b:60, label:'', conditions:[] },
+      { id:4, type:'text', x:2, y:21, text:'H {weather_high}  L {weather_low}', font:'four_by_six', r:200,g:200,b:200, label:'high and low', conditions:[] },
+      { id:5, type:'dynamic_text', x:72, y:21, binding:{source:'config',key:'weather_location',format:null}, font:'four_by_six', r:120,g:120,b:120, label:'location', conditions:[] },
     ],
     dataModel: {
-      configVars:[
-        {key:'temperature', label:'Temperature', type:'string', default:'72°F',   description:'Current temperature'},
-        {key:'condition',   label:'Condition',   type:'string', default:'Sunny',  description:'Weather condition'},
-        {key:'location',    label:'Location',    type:'string', default:'My City', description:'City name'},
-      ],
-      dataSources:[], computedVars:[],
+      configVars:[], computedVars:[],
+      dataSources:[{
+        id:'weather', type:'weather', settings:{ location:'', units:'fahrenheit' }, refresh:900,
+        fields:[
+          { key:'weather_temperature', path:['temperature'], label:'Temperature' },
+          { key:'weather_condition', path:['condition'], label:'Condition' },
+          { key:'weather_high', path:['high'], label:'Today\'s high' },
+          { key:'weather_low', path:['low'], label:'Today\'s low' },
+          { key:'weather_location', path:['location'], label:'Location' },
+        ],
+        samples:{ weather_temperature:'72°', weather_condition:'Sunny', weather_high:'81°', weather_low:'66°', weather_location:'Tampa' },
+      }],
     },
   },
   {
     id: 'crypto',
-    label: 'Crypto Ticker',
-    description: 'Asset price + 24h change percentage',
+    label: 'Live Crypto',
+    description: 'Price and 24-hour change',
     icon: 'fas fa-chart-line',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:2,  binding:{source:'config',key:'ticker',format:null}, font:'press_start', r:255,g:165,b:0, xAnchor:null,yAnchor:null,minWidth:0, label:'ticker', conditions:[] },
-      { id:2, type:'dynamic_text', x:2, y:16, binding:{source:'config',key:'price',format:null}, font:'press_start', r:255,g:255,b:255, xAnchor:null,yAnchor:null,minWidth:0, label:'price', conditions:[] },
-      { id:3, type:'dynamic_text', x:88, y:16, binding:{source:'config',key:'change_pct',format:null}, font:'four_by_six', r:100,g:255,b:100, xAnchor:null,yAnchor:null,minWidth:0, label:'change', conditions:[] },
+      { id:1, type:'dynamic_text', x:2, y:3, binding:{source:'config',key:'coin_symbol',format:null}, font:'press_start', r:255,g:165,b:0, label:'coin', conditions:[] },
+      { id:2, type:'dynamic_text', x:2, y:17, binding:{source:'config',key:'coin_price',format:null}, font:'press_start', r:255,g:255,b:255, label:'price', conditions:[] },
+      { id:3, type:'dynamic_text', x:88, y:18, binding:{source:'config',key:'coin_change',format:null}, font:'four_by_six', r:100,g:255,b:100, label:'change', conditions:[] },
     ],
     dataModel: {
-      configVars:[
-        {key:'ticker',     label:'Ticker',    type:'string', default:'BTC',      description:'Asset symbol'},
-        {key:'price',      label:'Price',     type:'string', default:'$0.00',    description:'Asset price'},
-        {key:'change_pct', label:'Change %',  type:'string', default:'+0.00%',   description:'24h change'},
-      ],
-      dataSources:[], computedVars:[],
+      configVars:[], computedVars:[],
+      dataSources:[{
+        id:'coin', type:'crypto', settings:{ symbol:'BTC', currency:'USD' }, refresh:120,
+        fields:[
+          { key:'coin_symbol', path:['symbol'], label:'Coin' },
+          { key:'coin_price', path:['price'], label:'Price' },
+          { key:'coin_change', path:['change'], label:'24-hour change' },
+        ],
+        samples:{ coin_symbol:'BTC', coin_price:'$46,863', coin_change:'+1.7%' },
+      }],
     },
   },
   {
@@ -187,6 +202,28 @@ const LED_PALETTE = [
   { label: 'Off/Black',  hex: '#000000', r: 0,   g: 0,   b: 0   },
 ];
 
+/**
+ * A 128×32 starter template laid out for this display: enlarged by whole
+ * steps and centred. A display too small for it keeps the template's size.
+ */
+function fitTemplate(elements, panel) {
+  const [w, h] = panel;
+  const k = Math.floor(Math.min(w / 128, h / 32));
+  if (k < 1 || (w === 128 && h === 32)) return { elements, preset: '128×32' };
+  const left = Math.floor((w - 128 * k) / 2), top = Math.floor((h - 32 * k) / 2);
+  const sizes = ['width', 'height', 'barWidth', 'barHeight', 'pipSize', 'pipSpacing', 'lineSpacing', 'gap'];
+  const placed = elements.map(el => {
+    const out = { ...el };
+    for (const name of ['x', 'x0', 'x1']) if (typeof el[name] === 'number') out[name] = left + el[name] * k;
+    for (const name of ['y', 'y0', 'y1']) if (typeof el[name] === 'number') out[name] = top + el[name] * k;
+    for (const name of sizes) if (typeof el[name] === 'number') out[name] = el[name] * k;
+    // 8 px is the largest font there is: exactly twice the width of 4x6.
+    if (k > 1 && el.font === 'four_by_six') out.font = 'press_start';
+    return out;
+  });
+  return { elements: placed, preset: `${w}×${h}` };
+}
+
 // ── Autosave helpers ─────────────────────────────────────────────────────────
 const LS_KEY = 'ledmatrix_composer_draft';
 
@@ -210,6 +247,11 @@ function _debouncedAutosave(payload) {
 // biome-ignore lint/correctness/noUnusedVariables: called from the template as x-data="composerApp()" (composer.html), which the linter cannot see.
 function composerApp() {
   return {
+    ...window.ComposerData.state(),
+    ...window.ComposerDrafts.state(),
+    ...window.ComposerData.methods,
+    ...window.ComposerDrafts.methods,
+
     // ── Plugin metadata ───────────────────────────────────────────────
     metadata: {
       id: '',
@@ -372,14 +414,21 @@ function composerApp() {
         if (canvas) {
           window.ComposerCanvas.init(canvas);
           window.ComposerCanvas.updateCanvasSize(this.MATRIX_W, this.MATRIX_H, this.SCALE);
-          this._loadFonts().then(() => {
-            this._tryRestoreDraft();
+          // A new design starts at the size of this display.
+          if (window.COMPOSER_PANEL) this.applyPresetLabel(window.COMPOSER_PANEL.join('×'), { silent: true });
+          this._loadFonts().then(async () => {
             this._loadRecentColors();
+            // "Edit in Composer" on a plugin's card asks for that plugin, so
+            // it is not a moment to offer some other unsaved design.
+            const wanted = new URLSearchParams(window.location.search).get('plugin');
+            if (wanted) await this.loadPlugin(wanted);
+            else this._tryRestoreDraft();
             this._snapshot();
             this.render();
           });
         }
         document.addEventListener('keydown', (e) => this._onKeyDown(e));
+        this._loadDataTypes();
       });
     },
 
@@ -411,7 +460,7 @@ function composerApp() {
     // they typed one, else the var's default, so a fresh template reads as a
     // real display (HOME 0 AWAY 0) rather than a row of {placeholders}.
     _effectivePreviewValues() {
-      const vals = {};
+      const vals = this.dataSamples();
       for (const cv of this.dataModel?.configVars || []) {
         if (cv?.key && cv.default !== undefined && cv.default !== '') vals[cv.key] = cv.default;
       }
@@ -461,6 +510,12 @@ function composerApp() {
       _debouncedAutosave(this._buildPayload());
     },
 
+    // A pending autosave must not bring back what was just saved elsewhere.
+    _forgetAutosave() {
+      clearTimeout(_autosaveTimer);
+      localStorage.removeItem(LS_KEY);
+    },
+
     undo() {
       if (!this.canUndo) return;
       this._historyIndex--;
@@ -486,7 +541,12 @@ function composerApp() {
         ...el,
         id: el.id ?? (this._nextId++),
       }));
-      if (state.dataModel)  this.dataModel  = state.dataModel;
+      if (state.dataModel) {
+        const before = this.dataModel.dataSources || [];
+        this.dataModel = { configVars: [], dataSources: [], computedVars: [], ...state.dataModel };
+        for (const s of this.dataModel.dataSources) { s.fields ??= []; s.samples ??= {}; s.settings ??= {}; }
+        this._dropKeysForOtherSites(before);
+      }
       // _buildPayload writes this as `preset`; older drafts and hand-edited
       // files may carry `currentPreset`. Reading only the latter meant every
       // saved design restored onto the default 128x32 canvas, with every
@@ -612,34 +672,11 @@ function composerApp() {
     importDesign() {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = '.json,.composer.json';
+      input.accept = '.zip,.json,.composer.json';
       input.onchange = (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        const reader = new FileReader();
-        reader.onerror = () => {
-          this._setStatus('Failed to read file', 'error');
-        };
-        reader.onload = (ev) => {
-          try {
-            const data = JSON.parse(ev.target.result);
-            if (!data.composer_version) throw new Error('Not a composer file');
-            if (this.isDirty && !confirm('Replace current design?')) return;
-            // Carry the canvas size through too -- an imported 256x64 design
-            // laid out on a 128x32 canvas puts every element in the wrong place.
-            this._applyState({
-              metadata: data.metadata, elements: data.elements,
-              dataModel: data.dataModel,
-              preset: data.preset ?? data.currentPreset,
-            });
-            this.isDirty = false;
-            this._setStatus('Design loaded', 'success');
-            this.render();
-          } catch (err) {
-            this._setStatus('Failed to load: ' + err.message, 'error');
-          }
-        };
-        reader.readAsText(file);
+        this.openSharedFile(file);
       };
       input.click();
     },
@@ -939,6 +976,13 @@ function composerApp() {
 
     // ── Keyboard shortcuts ────────────────────────────────────────────
     _onKeyDown(e) {
+      // Before the text-field guard below: the browser's own Save page dialog
+      // is no use here, wherever the cursor is.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        this.saveDraft();
+        return;
+      }
       const tag = document.activeElement?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
         || document.activeElement?.isContentEditable === true;
@@ -1161,23 +1205,25 @@ function composerApp() {
     // ── Alignment ─────────────────────────────────────────────────────
     // ── Templates ─────────────────────────────────────────────────────
     loadTemplate(tmpl) {
-      if (this.isDirty && this.elements.length > 0) {
-        if (!confirm('Load template? Your current canvas will be replaced.')) return;
-      }
-      this.elements = tmpl.elements.map((el, i) => ({
+      if (!this._mayReplaceDesign()) return;
+      const fitted = tmpl.preset === '128×32'
+        ? fitTemplate(tmpl.elements, window.COMPOSER_PANEL || [128, 32]) : tmpl;
+      this.elements = fitted.elements.map((el, i) => ({
         xAnchor: null, yAnchor: null, minWidth: 0, conditions: [],
         ...composerClone(el),
         id: i + 1,
       }));
       this._nextId = this.elements.length + 1;
+      this._startDesign();
       this.dataModel = composerClone(tmpl.dataModel);
-      if (tmpl.preset) this.changePreset(tmpl.preset, { silent: true });
+      if (fitted.preset) this.applyPresetLabel(fitted.preset, { silent: true });
       this.selectedId = null;
       this.showTemplateModal = false;
       this.isDirty = true;
       this._snapshot();
       this.render();
       this._setStatus(`Loaded template: ${tmpl.label}`, 'success');
+      this._firstUnfinishedSource();
     },
 
     // ── Metadata helpers ──────────────────────────────────────────────
@@ -1199,7 +1245,7 @@ function composerApp() {
       if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
         this._setStatus('Key must be a valid Python identifier', 'error'); return;
       }
-      if (this.dataModel.configVars.find(v => v.key === key)) {
+      if (this.nameTaken(key)) {
         this._setStatus(`"${key}" already exists`, 'error'); return;
       }
       this.dataModel.configVars.push({ ...this.newConfigVar, key });
@@ -1226,8 +1272,8 @@ function composerApp() {
     },
 
     addPreMadeVar(varDef) {
-      if (this.dataModel.configVars.find(v => v.key === varDef.key)) {
-        this._setStatus(`"${varDef.key}" already added`, 'warning'); return;
+      if (this.nameTaken(varDef.key)) {
+        this._setStatus(`"${varDef.key}" already exists`, 'warning'); return;
       }
       this.dataModel.configVars.push({ ...varDef });
       this.isDirty = true;
@@ -1239,6 +1285,7 @@ function composerApp() {
     async openPluginModal() {
       this.showOpenModal = true;
       this.installedPlugins = [];
+      this.loadDrafts();
       this.loadPluginsStatus = 'loading';
       try {
         const resp = await fetch('/composer/api/plugins');
@@ -1252,6 +1299,7 @@ function composerApp() {
     },
 
     async loadPlugin(pluginId) {
+      if (!this._mayReplaceDesign()) return;
       this.showOpenModal = false;
       try {
         // encodeURIComponent: this id comes back from /composer/api/plugins,
@@ -1267,6 +1315,7 @@ function composerApp() {
         this._applyState(state);
         this._idAutoGenerated = false;
         this.isDirty = false;
+        this._startDesign();
         this._snapshot();
         this._setStatus(`Loaded: ${pluginId}` + (data.source === 'schema_import' ? ' (config vars only)' : ''), 'success');
         this.render();
@@ -1358,6 +1407,7 @@ function composerApp() {
         e => BOUND_TYPES.includes(e.type) && !e.binding?.key
       );
       if (unbound.length) { this._setStatus(`${unbound.length} element(s) have no variable bound`, 'error'); return false; }
+      if (this._firstUnfinishedSource()) return false;
       return true;
     },
 
@@ -1389,31 +1439,59 @@ function composerApp() {
       }
     },
 
+    // To tell whether anything changed while a request was out. Holds keys, so
+    // it is only ever compared.
+    _editorState() {
+      return JSON.stringify([this._designNumber, this._buildPayload(), this._dataSecrets]);
+    },
+
     async installLocally(force = false) {
       if (!this._validateBeforeExport()) return;
       this.installStatus = 'working';
+      // What is being installed. The editor may move on before the answer.
+      const payload = JSON.stringify(this._buildPayload());
+      const { metadata: { id }, dataModel: { dataSources } } = JSON.parse(payload);
+      const secrets = window.ComposerData.clone(this._dataSecrets);
+      const { draftSlug, draftSavedAt, _designNumber: number } = this;
+      const sent = this._editorState();
       try {
         const resp = await fetch('/composer/api/install', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...this._buildPayload(), _force: force }),
+          body: JSON.stringify({ ...JSON.parse(payload), _force: force }),
         });
         const data = await resp.json().catch(() => ({ message: 'Server error' }));
 
         if (resp.status === 409 && !force) {
           this.installStatus = 'idle';
-          if (confirm(`Plugin "${this.metadata.id}" is already installed.\n\nOverwrite it with the current design?`)) {
+          if (this._editorState() !== sent) {
+            this._setStatus(`"${id}" was not installed: there is already a plugin with that id`, 'warning');
+            return;
+          }
+          if (confirm(`Plugin "${id}" is already installed.\n\nOverwrite it with the current design?`)) {
             return this.installLocally(true);
           }
           return;
         }
 
         if (!resp.ok) throw new Error(data.message || `HTTP ${resp.status}`);
+        const saved = await this._saveDataSettings(id, dataSources, secrets, !force);
+        const needsKey = data.key_removed && !Object.values(secrets).some(s => s.api_key);
 
         this.installStatus = 'done';
-        this.isDirty = false;
-        localStorage.removeItem(LS_KEY);
-        this._setStatus(`"${this.metadata.id}" installed — enable it in the Plugin Manager`, 'success');
+        if (this._editorState() === sent) {
+          this.isDirty = false;
+          this._forgetAutosave();
+        }
+        if (number === this._designNumber && this.draftSavedAt === draftSavedAt) {
+          this.draftSlug = '';
+          this.draftSavedAt = null;
+        }
+        this._dropDraft({ slug: draftSlug, savedAt: draftSavedAt });
+        let note = '';
+        if (needsKey) note = '. Its address changed, so enter its API key again in its settings';
+        else if (!saved) note = ', and check its settings there';
+        this._setStatus(`"${id}" installed — enable it in the Plugin Manager${note}`, note ? 'warning' : 'success');
         setTimeout(() => { if (this.installStatus === 'done') this.installStatus = 'idle'; }, 6000);
       } catch (err) {
         this.installStatus = 'error';

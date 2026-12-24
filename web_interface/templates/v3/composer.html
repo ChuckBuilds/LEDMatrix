@@ -106,9 +106,16 @@
     </button>
 
     <!-- Open existing -->
-    <button class="btn-secondary text-xs" @click="openPluginModal()" title="Open installed plugin">
+    <button class="btn-secondary text-xs" @click="openPluginModal()" title="Open a draft or an installed plugin">
       <i class="fas fa-folder-open"></i>
       <span class="hidden md:inline">Open</span>
+    </button>
+
+    <!-- Save draft -->
+    <button class="btn-secondary text-xs" @click="saveDraft()" :disabled="savingDraft"
+            title="Save a draft on this LEDMatrix, to finish later or on another device (Ctrl+S)">
+      <i class="fas" :class="savingDraft ? 'fa-spinner fa-spin' : 'fa-save'"></i>
+      <span class="hidden md:inline">Save draft</span>
     </button>
 
     <!-- Preview code -->
@@ -127,14 +134,14 @@
     <button class="btn-icon text-xs" @click="exportDesign()" title="Export design as JSON">
       <i class="fas fa-file-export" style="font-size:0.65rem"></i>
     </button>
-    <button class="btn-icon text-xs" @click="importDesign()" title="Import design from JSON">
+    <button class="btn-icon text-xs" @click="importDesign()" title="Open a shared plugin (ZIP) or an exported design">
       <i class="fas fa-file-import" style="font-size:0.65rem"></i>
     </button>
 
     <!-- ZIP + Install -->
     <button class="btn-secondary text-xs"
             @click="generateZip()" :disabled="generateStatus === 'working'"
-            title="Download ZIP">
+            title="Download a ZIP to share this plugin">
       <i class="fas" :class="generateStatus === 'working' ? 'fa-spinner fa-spin' : 'fa-download'"></i>
       <span class="hidden md:inline">ZIP</span>
     </button>
@@ -222,6 +229,40 @@
                         x-model="metadata.description"
                         style="resize:vertical;min-height:40px;font-size:0.68rem"></textarea>
             </div>
+          </div>
+        </section>
+
+        <!-- Live data -->
+        <section>
+          <div class="flex items-center justify-between">
+            <span class="prop-label">Live Data</span>
+          </div>
+          <button class="btn-secondary text-xs w-full justify-center" @click="openDataModal()">
+            <i class="fas fa-plug"></i> Connect data
+          </button>
+          <div class="space-y-1 mt-1">
+            <template x-for="src in dataModel.dataSources" :key="src.id">
+              <div class="px-1.5 py-1 rounded bg-gray-50 border border-gray-100">
+                <div class="flex items-center gap-1">
+                  <button class="flex-1 min-w-0 text-left" @click="openDataModal(src)" title="Change">
+                    <span class="text-xs text-gray-700 block truncate" x-text="dataTypes[src.type]?.label || src.type"></span>
+                    <span class="text-xs block truncate"
+                          :class="dataMissing(src) ? 'text-yellow-600' : 'text-gray-400'" x-text="dataSummary(src)"></span>
+                  </button>
+                  <button class="btn-danger p-0" title="Remove" @click="removeDataSource(src)"><i class="fas fa-times text-xs"></i></button>
+                </div>
+                <div class="flex flex-wrap gap-0.5 mt-0.5">
+                  <template x-for="f in src.fields" :key="f.key">
+                    <!-- Not a <button>: Firefox does not let one be dragged. -->
+                    <span class="premade-pill" role="button" tabindex="0" draggable="true"
+                          title="Drag onto the display, or click to add"
+                          @dragstart="onDataDragStart($event, f.key)" @click="addDataElement(f.key)"
+                          @keydown.enter="addDataElement(f.key)"
+                          x-text="(f.label || f.key).split(' › ').slice(-1)[0]"></span>
+                  </template>
+                </div>
+              </div>
+            </template>
           </div>
         </section>
 
@@ -423,7 +464,8 @@
                 @mousedown="onCanvasMouseDown($event)"
                 @mousemove="onCanvasMouseMove($event)"
                 @mouseup="onCanvasMouseUp()"
-                @mouseleave="onCanvasMouseLeave()">
+                @mouseleave="onCanvasMouseLeave()"
+                @dragover.prevent @drop.prevent="onCanvasDrop($event)">
         </canvas>
       </div>
 
@@ -739,10 +781,10 @@
                   <input type="text" class="prop-input" id="text-content-input"
                          x-model="selectedElement.text" @input="isDirty=true; render()">
                   <!-- Config var insert buttons -->
-                  <template x-if="dataModel.configVars.length > 0">
+                  <template x-if="bindable().length > 0">
                     <div class="flex flex-wrap gap-0.5 mt-0.5">
                       <span class="text-gray-400 mr-0.5" style="font-size:0.55rem;line-height:18px">insert:</span>
-                      <template x-for="cv in dataModel.configVars" :key="cv.key">
+                      <template x-for="cv in bindable()" :key="cv.key">
                         <button class="px-1 py-0.5 rounded text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200"
                                 style="font-size:0.55rem;font-family:monospace"
                                 :title="'Insert {' + cv.key + '}'"
@@ -753,7 +795,7 @@
                     </div>
                   </template>
                   <p class="text-gray-400 mt-0.5" style="font-size:0.58rem">
-                    Use <code class="bg-gray-100 px-0.5 rounded">{variable_key}</code> to embed config var values
+                    Use <code class="bg-gray-100 px-0.5 rounded">{variable_key}</code> to show a live value or setting
                   </p>
                 </div>
                 <div>
@@ -815,13 +857,13 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in dataModel.configVars" :key="cv.key">
+                    <template x-for="cv in bindable()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
-                  <p x-show="dataModel.configVars.length === 0"
+                  <p x-show="bindable().length === 0"
                      class="text-xs text-yellow-600 mt-0.5">
-                    <i class="fas fa-exclamation-triangle"></i> Add a Config Variable first
+                    <i class="fas fa-exclamation-triangle"></i> Connect live data or add a setting first
                   </p>
                 </div>
                 <div>
@@ -1190,12 +1232,12 @@
                   <span class="prop-label">Bound variable (0–100%)</span>
                   <select class="prop-input" x-model="selectedElement.binding.key" @change="isDirty=true">
                     <option value="">— select —</option>
-                    <template x-for="cv in dataModel.configVars" :key="cv.key">
+                    <template x-for="cv in bindable()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
-                  <p x-show="dataModel.configVars.length === 0" class="text-xs text-yellow-600 mt-0.5">
-                    <i class="fas fa-exclamation-triangle"></i> Add a Config Variable first
+                  <p x-show="bindable().length === 0" class="text-xs text-yellow-600 mt-0.5">
+                    <i class="fas fa-exclamation-triangle"></i> Connect live data or add a setting first
                   </p>
                 </div>
                 <div class="grid grid-cols-2 gap-1">
@@ -1257,7 +1299,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in dataModel.configVars" :key="cv.key">
+                    <template x-for="cv in bindable()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1385,7 +1427,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in dataModel.configVars" :key="cv.key">
+                    <template x-for="cv in bindable()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1479,7 +1521,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in dataModel.configVars" :key="cv.key">
+                    <template x-for="cv in bindable()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1546,7 +1588,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in dataModel.configVars" :key="cv.key">
+                    <template x-for="cv in bindable()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1682,6 +1724,123 @@
     </div>
   </div>
 
+  <!-- Live data modal -->
+  <div x-show="showDataModal" class="modal-overlay"
+       @keydown.escape.window="showDataModal && finishData()" @click.self="finishData()">
+    <div class="modal-box w-[680px] max-h-[85vh] flex flex-col" role="dialog" aria-label="Connect live data">
+      <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-800"
+            x-text="dataDraft ? dataTypes[dataDraft.type].label : 'What should your plugin show?'"></h3>
+        <button class="text-gray-400 hover:text-gray-600" aria-label="Close" @click="finishData()"><i class="fas fa-times"></i></button>
+      </div>
+
+      <!-- 1. Which kind -->
+      <div class="p-5 overflow-y-auto" x-show="!dataDraft">
+        <div class="grid grid-cols-3 gap-3">
+          <template x-for="[type, spec] in dataTypeOrder.map(t => [t, dataTypes[t]])" :key="type">
+            <button class="tmpl-card" @click="chooseDataType(type)">
+              <div class="flex items-center gap-2 mb-1.5">
+                <i :class="spec.icon + ' text-blue-400 text-sm w-5'"></i>
+                <span class="text-sm font-semibold text-gray-700" x-text="spec.label"></span>
+              </div>
+              <p class="text-xs text-gray-500 leading-tight" x-text="spec.description"></p>
+            </button>
+          </template>
+        </div>
+      </div>
+
+      <!-- 2. Its settings, 3. its values -->
+      <template x-if="dataDraft">
+        <div class="p-5 overflow-y-auto space-y-3">
+          <form class="space-y-2.5" @submit.prevent="testData()">
+            <template x-for="s in dataTypes[dataDraft.type].settings" :key="s.key">
+              <div x-show="!s.advanced || dataDraft.settings.api_key">
+                <label class="prop-label" :for="'data-' + s.key" x-text="s.label"></label>
+                <template x-if="s.type === 'select'">
+                  <select class="prop-input" :id="'data-' + s.key" x-model="dataDraft.settings[s.key]" @change="onDataSetting(s)">
+                    <template x-for="o in s.options" :key="o[0]">
+                      <option :value="o[0]" x-text="o[1]" :selected="o[0] === dataDraft.settings[s.key]"></option>
+                    </template>
+                  </select>
+                </template>
+                <template x-if="s.type === 'team' && dataTeams.length">
+                  <select class="prop-input" :id="'data-' + s.key" x-model="dataDraft.settings[s.key]" @change="onDataSetting(s)">
+                    <option value="">— choose your team —</option>
+                    <template x-for="t in dataTeams" :key="t.id">
+                      <option :value="t.abbr" x-text="t.name" :selected="t.abbr === dataDraft.settings[s.key]"></option>
+                    </template>
+                  </select>
+                </template>
+                <template x-if="s.type === 'text' || s.type === 'secret' || (s.type === 'team' && !dataTeams.length)">
+                  <input class="prop-input" :id="'data-' + s.key" :type="s.type === 'secret' ? 'password' : 'text'"
+                         autocomplete="off" x-model="dataDraft.settings[s.key]" @input="onDataEdited()">
+                </template>
+                <p class="text-xs text-gray-400 mt-0.5" x-show="s.help && !(s.type === 'team' && dataTeams.length)" x-text="s.help"></p>
+              </div>
+            </template>
+            <div class="flex items-center gap-2">
+              <button type="submit" class="btn-primary" :disabled="dataStatus === 'working'">
+                <i class="fas" :class="dataStatus === 'working' ? 'fa-spinner fa-spin' : 'fa-play'"></i>
+                <span x-text="dataStatus === 'working' ? 'Getting data…' : 'Get data'"></span>
+              </button>
+              <span class="text-xs" role="status"
+                    :class="dataStatus === 'error' ? 'text-red-600' : 'text-gray-500'" x-text="dataMessage"></span>
+            </div>
+          </form>
+
+          <div x-show="dataRows.length">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="prop-label mb-0">Click a value to put it on the display</span>
+              <span class="text-xs text-gray-400" x-show="dataStatus !== 'ok'">examples until you get data</span>
+            </div>
+            <input type="text" class="prop-input mb-1" placeholder="Search values…" aria-label="Search values"
+                   x-show="dataRows.length > 15" x-model="dataFilter">
+            <div class="border border-gray-200 rounded overflow-y-auto" style="max-height: 260px">
+              <template x-for="row in visibleDataRows()" :key="JSON.stringify(row.path)">
+                <button class="layer-row w-full text-left text-xs" :class="{ selected: isDataRowUsed(row) }"
+                        :aria-pressed="isDataRowUsed(row)" @click="toggleDataRow(row)">
+                  <i class="fas w-4" :class="isDataRowUsed(row) ? 'fa-check text-green-600' : 'fa-plus text-gray-300'"></i>
+                  <span class="flex-1 min-w-0 truncate text-gray-600" x-text="row.label" :title="row.label"></span>
+                  <span class="font-mono text-gray-800 truncate" style="max-width: 45%" x-text="row.value"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <!-- Raw values from an address usually need a unit or rounding -->
+          <div x-show="dataDraft.type === 'url' && dataDraft.fields.length">
+            <span class="prop-label">How they look</span>
+            <template x-for="f in dataDraft.fields" :key="f.key">
+              <div class="flex items-center gap-1 mt-1">
+                <span class="text-xs text-gray-600 flex-1 min-w-0 truncate" x-text="f.label" :title="f.label"></span>
+                <input type="text" class="prop-input-sm" style="width: 70px" placeholder="before" aria-label="Text before"
+                       maxlength="20" x-model="f.prefix" @change="_saveDataDraft()">
+                <input type="text" class="prop-input-sm" style="width: 70px" placeholder="after" aria-label="Text after"
+                       maxlength="20" x-model="f.suffix" @change="_saveDataDraft()">
+                <select class="prop-input-sm" style="width: 90px" aria-label="Decimals" x-model="f.decimals" @change="_saveDataDraft()">
+                  <option value="">as is</option><option value="0">1,234</option>
+                  <option value="1">1,234.5</option><option value="2">1,234.50</option>
+                </select>
+              </div>
+            </template>
+          </div>
+          <div x-show="dataDraft.type === 'url' || dataDraft.type === 'homeassistant'">
+            <label class="prop-label" for="data-refresh">Refresh</label>
+            <select class="prop-input" id="data-refresh" x-model.number="dataDraft.refresh" @change="_saveDataDraft()">
+              <option value="30">Every 30 seconds</option><option value="60">Every minute</option>
+              <option value="300">Every 5 minutes</option><option value="900">Every 15 minutes</option>
+              <option value="3600">Every hour</option>
+            </select>
+          </div>
+        </div>
+      </template>
+      <div class="px-5 py-3 border-t border-gray-100 flex justify-between" x-show="dataDraft">
+        <button class="btn-secondary" @click="dataDraft = null; _resetDataTest()">Another source</button>
+        <button class="btn-primary" @click="finishData()">Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Template gallery modal -->
   <div x-show="showTemplateModal" class="modal-overlay"
        @keydown.escape.window="showTemplateModal=false" @click.self="showTemplateModal=false">
@@ -1701,6 +1860,8 @@
               <p class="text-xs text-gray-500 leading-tight" x-text="tmpl.description"></p>
               <div class="flex items-center gap-2 mt-2">
                 <span class="text-xs text-gray-300 font-mono" x-text="tmpl.preset"></span>
+                <span x-show="tmpl.dataModel.dataSources.length > 0" class="text-xs text-green-600">
+                  <i class="fas fa-bolt"></i> live</span>
                 <span x-show="tmpl.dataModel.configVars.length > 0"
                       class="text-xs text-blue-400"
                       x-text="tmpl.dataModel.configVars.length + ' vars'"></span>
@@ -1717,10 +1878,24 @@
        @keydown.escape.window="showOpenModal=false" @click.self="showOpenModal=false">
     <div class="modal-box w-96 max-h-[80vh] flex flex-col">
       <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-gray-800">Open Installed Plugin</h3>
+        <h3 class="text-sm font-semibold text-gray-800">Open</h3>
         <button class="text-gray-400 hover:text-gray-600" @click="showOpenModal=false"><i class="fas fa-times"></i></button>
       </div>
       <div class="p-4 overflow-y-auto flex-1">
+        <div x-show="drafts.length > 0" class="space-y-1 mb-4">
+          <p class="text-xs text-gray-400 mb-2">Drafts:</p>
+          <template x-for="d in drafts" :key="d.slug">
+            <div class="flex items-center gap-1">
+              <button class="flex-1 min-w-0 text-left px-3 py-2 rounded border border-gray-100 hover:bg-blue-50 hover:border-blue-200 transition-colors"
+                      @click="openDraft(d.slug)">
+                <div class="text-sm font-medium text-gray-700 truncate" x-text="d.name"></div>
+                <div class="text-xs text-gray-400" x-text="'Saved ' + new Date(d.saved_at * 1000).toLocaleString()"></div>
+              </button>
+              <button class="btn-icon" @click="deleteDraft(d)" title="Delete this draft"
+                      :aria-label="'Delete draft ' + d.name"><i class="fas fa-trash"></i></button>
+            </div>
+          </template>
+        </div>
         <div x-show="loadPluginsStatus === 'loading'" class="text-center py-6 text-gray-400 text-sm">
           <i class="fas fa-spinner fa-spin mr-2"></i>Loading…
         </div>
@@ -1732,7 +1907,7 @@
           No installed plugins found
         </div>
         <div x-show="loadPluginsStatus === 'done' && installedPlugins.length > 0" class="space-y-1">
-          <p class="text-xs text-gray-400 mb-2">Click a plugin to load it:</p>
+          <p class="text-xs text-gray-400 mb-2">Installed plugins:</p>
           <template x-for="p in installedPlugins" :key="p.id">
             <button class="w-full text-left flex items-center gap-3 px-3 py-2 rounded border border-gray-100 hover:bg-blue-50 hover:border-blue-200 transition-colors"
                     @click="loadPlugin(p.id)">
@@ -1818,6 +1993,7 @@
         <span class="text-gray-400">Nudge (snap-aware)</span><span class="font-mono text-gray-700">↑ ↓ ← →</span>
         <span class="text-gray-400">Nudge 5px (override)</span><span class="font-mono text-gray-700">Shift + arrow</span>
         <span class="text-gray-400">Delete selected</span><span class="font-mono text-gray-700">Del / Backspace</span>
+        <span class="text-gray-400">Save draft</span><span class="font-mono text-gray-700">Ctrl+S</span>
         <span class="text-gray-400">Undo / Redo</span><span class="font-mono text-gray-700">Ctrl+Z / Ctrl+Y</span>
         <span class="text-gray-400">Copy / Paste element</span><span class="font-mono text-gray-700">Ctrl+C / Ctrl+V</span>
         <span class="text-gray-400">Copy / Paste style</span><span class="font-mono text-gray-700">Ctrl+Shift+C / V</span>
@@ -1832,8 +2008,11 @@
 
 </div><!-- /#app -->
 
-<script src="/static/v3/js/composer/composer-canvas.js?v=15"></script>
-<script src="/static/v3/js/composer/composer-app.js?v=15"></script>
+<script>window.COMPOSER_PANEL = {{ (panel or (128, 32)) | tojson }};</script>
+<script src="/static/v3/js/composer/composer-canvas.js?v=27"></script>
+<script src="/static/v3/js/composer/composer-data.js?v=27"></script>
+<script src="/static/v3/js/composer/composer-drafts.js?v=27"></script>
+<script src="/static/v3/js/composer/composer-app.js?v=27"></script>
 <script defer src="/static/v3/js/alpinejs.min.js"></script>
 <script>
 // Alpine CDN fallback

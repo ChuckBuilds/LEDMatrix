@@ -116,7 +116,10 @@ export function loadPreview(ctx) {
         item('User fonts', fonts.length, fonts.length ? '(' + list(fonts) + ')' : '');
         item('Plugin image uploads', d.plugin_uploads || 0, 'file(s)');
         item('Saved layouts', d.layouts || 0, 'layout(s)');
+        const made = Array.isArray(d.made_plugins) ? d.made_plugins : [];
         item('Installed plugins', (d.plugins || []).length);
+        item('Plugins you made', made.length, made.length ? '(' + list(made) + ')' : '');
+        item('Plugin Composer drafts', d.composer_drafts || 0);
         box.replaceChildren(ul);
     }).catch(function(err) {
         if (isQuiet(err)) return;
@@ -288,7 +291,8 @@ export function restore(ctx) {
     const button = ctx.state.els.restoreButton;
     if (button.disabled) return Promise.resolve(false); // one already running
     const win = ctx.root.ownerDocument.defaultView;
-    if (!win.confirm('Restore from this backup? Current configuration will be overwritten.')) {
+    if (!win.confirm('Restore from this backup? Current configuration will be overwritten.\n\n'
+        + 'Only restore a backup you trust: it can add plugins, which run as programs on this device.')) {
         return Promise.resolve(false);
     }
     const options = {};

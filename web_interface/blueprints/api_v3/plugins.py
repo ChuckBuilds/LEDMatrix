@@ -175,6 +175,10 @@ def get_installed_plugins():
             'display_modes': display_modes,
             'enabled': enabled,
             'verified': verified,
+            # Made in the Plugin Composer and not (yet) in a store: edited
+            # there instead of updated.
+            'composer': bool(plugin_info.get('local_only') and plugin_path
+                             and (plugin_path / '_composer_state.json').is_file()),
             # loaded, state, error_info, loaded_version, loaded_at: the
             # display's snapshot, null unless it is live (see the docstring).
             **runtime.plugin(plugin_id),

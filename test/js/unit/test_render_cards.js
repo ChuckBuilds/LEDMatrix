@@ -87,6 +87,13 @@ ok('per-plugin action hooks present',
    /data-action="uninstall"/.test(html) && /data-action="toggle"/.test(html));
 ok('no empty state alongside cards', !/empty-state/.test(html));
 
+console.log('\n4b. a plugin made in the Plugin Composer');
+renderInstalledCards([{ id: 'mine', name: 'Mine', enabled: false, composer: true }], 1);
+ok('is labelled', /Made in Composer/.test(container.innerHTML));
+ok('opens in the Composer', /href="\/composer\/\?plugin=mine"/.test(container.innerHTML));
+ok('has no Update button', !/data-action="update"/.test(container.innerHTML));
+ok('can still be uninstalled', /data-action="uninstall"/.test(container.innerHTML));
+
 console.log('\n5. it must not publish state');
 ok('window.installedPlugins untouched', window.installedPlugins === SENTINEL, window.installedPlugins);
 

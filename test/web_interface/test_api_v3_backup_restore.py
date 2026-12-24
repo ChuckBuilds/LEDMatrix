@@ -48,6 +48,8 @@ class FakeResult:
         self.restored = restored if restored is not None else ["config"]
         self.errors = errors or []
         self.plugins_to_install = plugins_to_install or []
+        self.made_plugins = []
+        self.made_plugins_kept = []
         self.plugins_installed = []
         self.plugins_failed = []
         self.skipped = []
@@ -236,6 +238,23 @@ class TestPluginReinstall:
         response = post(client)
         assert response.status_code == 200
         assert response.get_json()["data"]["plugins_installed"] == ["clock", "weather"]
+
+    def test_a_plugin_put_back_from_the_backup_survives_the_next_start(self, client, restore):
+        # Each start of the web app deletes the plugins on the uninstalled list.
+        result = FakeResult()
+        result.made_plugins = ["my-clock"]
+        restore.return_value = result
+        assert post(client).status_code == 200
+        api_v3.plugin_store_manager.forget_uninstalled_plugin.assert_called_once_with("my-clock")
+        api_v3.plugin_store_manager.install_plugin.assert_not_called()
+
+    def test_a_restore_that_the_next_start_would_undo_is_not_a_success(self, client, restore):
+        result = FakeResult()
+        result.made_plugins_kept = ["my-clock"]  # an earlier restore put it back
+        restore.return_value = result
+        api_v3.plugin_store_manager.forget_uninstalled_plugin.return_value = False
+        response = post(client)
+        assert response.status_code == 500 and "my-clock" in response.get_json()["message"]
 
     def test_reinstall_skipped_when_not_requested(self, client, restore):
         restore.return_value = FakeResult(plugins_to_install=[{"plugin_id": "clock"}])

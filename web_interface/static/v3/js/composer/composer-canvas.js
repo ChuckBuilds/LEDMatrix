@@ -161,6 +161,29 @@ window.ComposerCanvas = (() => {
     },
   };
 
+  // As to_number() in src/common/plugin_data.py: "72°" is 72, "$1,204" 1204.
+  function _number(value) {
+    const text = String(value ?? '');
+    const match = /[-+]?(?:\d|\.\d)[\d,.]*/.exec(text);
+    if (!match) return 0;
+    // Commas group the whole part only: "1.2,3.4" is 1.2 and something else.
+    const [whole, fraction = '', ...more] = match[0].split('.');
+    const complete = !more.length && (match[0].includes('.') ? /^\d+$/.test(fraction) : true);
+    const exponent = complete && /^e[-+]?\d+/i.exec(text.slice(match.index + match[0].length));
+    const number = parseFloat(`${whole.replace(/,/g, '')}.${fraction}${exponent ? exponent[0] : ''}`);
+    return Number.isFinite(number) ? number : 0;
+  }
+
+  // As small_text() in src/common/plugin_data.py: the 4x6 font has only ASCII.
+  const SMALL_FONT = {
+    '°': '', '–': '-', '—': '-', '−': '-', '’': "'", '‘': "'", '“': '"', '”': '"',
+    '…': '...', '€': 'EUR ', '£': 'GBP ', '·': '-', '•': '-', 'ß': 'ss', 'ø': 'o', 'Ø': 'O',
+  };
+  function smallText(text) {
+    return [...[...String(text)].map(c => SMALL_FONT[c] ?? c).join('').normalize('NFKD').replace(/\p{M}/gu, '')]
+      .map(c => (c >= ' ' && c <= '~' ? c : '?')).join('');
+  }
+
   // ── Anchor resolution ────────────────────────────────────────────────
   function resolveAnchor(val, anchor, dim) {
     if (!anchor || anchor === 'left' || anchor === 'top') return val;
@@ -358,16 +381,17 @@ window.ComposerCanvas = (() => {
             const v = opts.previewValues?.[k];
             return v !== undefined && v !== '' ? String(v) : `{${k}}`;
           });
-          const displayText =
+          const fit = el.font === 'four_by_six' ? smallText : String;
+          const displayText = fit(
             el.type === 'text'    ? _subVars(el.text || '')
             : el.type === 'clock' ? (el.format || '%H:%M')
-            : (pv !== undefined && pv !== '' ? String(pv) : `{${key}}`);
+            : (pv !== undefined && pv !== '' ? String(pv) : `{${key}}`));
           ctx.font = `${finfo.sizePx * s}px ${finfo.family}`;
           ctx.fillStyle = `rgb(${el.r},${el.g},${el.b})`;
           ctx.fillText(displayText, _textX(displayText, finfo), (ay + finfo.sizePx) * s);
           // Second line (text and clock)
           if (el.type === 'text' && el.text2) {
-            const t2 = _subVars(el.text2);
+            const t2 = fit(_subVars(el.text2));
             const y2 = ay + finfo.sizePx + (el.lineSpacing ?? 2);
             ctx.fillText(t2, _textX(t2, finfo), (y2 + finfo.sizePx) * s);
           }
@@ -500,7 +524,7 @@ window.ComposerCanvas = (() => {
           const pipCount = Math.max(1, el.count ?? 5);
           const pvPips = opts.previewValues?.[el.binding?.key];
           const filledN = pvPips !== undefined
-            ? Math.max(0, Math.min(pipCount, Math.round(parseFloat(pvPips) || 0)))
+            ? Math.max(0, Math.min(pipCount, Math.round(_number(pvPips))))
             : Math.max(0, Math.min(pipCount, el.filled ?? 3));
           const ps = Math.max(1, el.pipSize ?? 4);
           const pg = Math.max(0, el.pipSpacing ?? 2);
@@ -557,7 +581,7 @@ window.ComposerCanvas = (() => {
           const totalSweep = ((endDeg - startDeg) + 360) % 360 || 360;
           const pvGauge = opts.previewValues?.[el.binding?.key];
           const pct = pvGauge !== undefined
-            ? Math.max(0, Math.min(100, parseFloat(pvGauge) || 0)) / 100
+            ? Math.max(0, Math.min(100, _number(pvGauge))) / 100
             : Math.max(0, Math.min(100, el.previewPct ?? 65)) / 100;
           const fillSweep = totalSweep * pct;
           // A small imported gauge with a wide lineWidth would otherwise send
@@ -597,7 +621,7 @@ window.ComposerCanvas = (() => {
 
         case 'marquee': {
           const finfo = FONT_MAP[el.font] || FONT_MAP.press_start;
-          const text = el.text || 'Scrolling text';
+          const text = (el.font === 'four_by_six' ? smallText : String)(el.text || 'Scrolling text');
           const tw = text.length * finfo.charW * s;
           const gap = (el.gap ?? 16) * s;
           const totalW = tw + gap;
@@ -626,7 +650,7 @@ window.ComposerCanvas = (() => {
           const bw = el.barWidth ?? 60, bh = el.barHeight ?? 6;
           const pvPb = opts.previewValues?.[el.binding?.key];
           const pct = pvPb !== undefined
-            ? Math.max(0, Math.min(100, parseFloat(pvPb) || 0)) / 100
+            ? Math.max(0, Math.min(100, _number(pvPb))) / 100
             : Math.max(0, Math.min(100, el.previewPct ?? 65)) / 100;
           const rx = ax * s, ry = ay * s;
           if (el.hasBg) {
@@ -812,6 +836,6 @@ window.ComposerCanvas = (() => {
     init, render, setGrid, updateCanvasSize,
     hitTest, getBoundingBox, computeActualPos, resolveAnchor,
     getResizeHandle, getCursorForHandle,
-    ELEMENT_DEFAULTS, FONT_MAP, DISPLAY_PRESETS, RESIZABLE_TYPES,
+    smallText, toNumber: _number, ELEMENT_DEFAULTS, FONT_MAP, DISPLAY_PRESETS, RESIZABLE_TYPES,
   };
 })();

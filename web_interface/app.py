@@ -220,6 +220,7 @@ composer_bp.project_root = project_root
 # Initialize cache manager for API endpoints
 from src.cache_manager import CacheManager
 api_v3.cache_manager = CacheManager()
+composer_bp.cache_manager = api_v3.cache_manager
 
 # Plugin health and metrics as the display publishes them. The display service
 # records health and execution-time metrics to the shared on-disk cache; a

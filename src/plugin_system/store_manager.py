@@ -248,8 +248,9 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
             )
             return set()
 
-    def _write_uninstalled_registry(self, plugin_ids: Set[str]) -> None:
-        """Persist the set of uninstalled plugin IDs (sorted, atomically)."""
+    def _write_uninstalled_registry(self, plugin_ids: Set[str]) -> bool:
+        """Persist the set of uninstalled plugin IDs (sorted, atomically).
+        Returns whether it was written."""
         path = self._uninstalled_registry_path
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -257,10 +258,12 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(sorted(plugin_ids), f, indent=2)
             os.replace(tmp_path, path)
+            return True
         except OSError as e:
             self.logger.error(
                 "Failed to write uninstalled-plugin registry at %s: %s", path, e
             )
+            return False
 
     def record_uninstalled_plugin(self, plugin_id: str) -> None:
         """Persistently record that the user uninstalled ``plugin_id``.
@@ -277,20 +280,31 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
                 self._write_uninstalled_registry(recorded)
                 self.logger.info("Recorded %s as uninstalled (persistent)", plugin_id)
 
-    def forget_uninstalled_plugin(self, *plugin_ids: str) -> None:
+    def forget_uninstalled_plugin(self, *plugin_ids: str) -> bool:
         """Drop ``plugin_ids`` from the persistent uninstall registry.
 
         Called when a plugin is deliberately (re)installed so future updates
-        keep it.
+        keep it. Returns False if a record could not be removed: the next
+        start of the web app will then delete that plugin.
         """
         with self._uninstalled_registry_lock:
+            try:
+                self._uninstalled_registry_path.read_bytes()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                # Reads as empty below, but may be readable at the next start.
+                self.logger.error("Could not read %s", self._uninstalled_registry_path, exc_info=True)
+                return False
             recorded = self._read_uninstalled_registry()
             to_remove = {pid for pid in plugin_ids if pid in recorded}
             if to_remove:
-                self._write_uninstalled_registry(recorded - to_remove)
+                if not self._write_uninstalled_registry(recorded - to_remove):
+                    return False
                 self.logger.info(
                     "Cleared uninstall record for %s", ", ".join(sorted(to_remove))
                 )
+        return True
 
     def get_uninstalled_plugins(self) -> Set[str]:
         """Return the persistent set of user-uninstalled plugin IDs."""
