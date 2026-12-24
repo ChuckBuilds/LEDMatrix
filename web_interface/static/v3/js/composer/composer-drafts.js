@@ -87,7 +87,7 @@
         } else if (other) {
           this.savingDraft = false;
           if (confirm(`There is already a draft called "${other}".\n\nReplace it with this design?`)) {
-            return this.saveDraft(other);
+            return await this.saveDraft(other);
           }
           this._setStatus('Not saved. Give this design another name first.', 'warning');
         } else {
@@ -129,10 +129,8 @@
     async _dropDraft(slug, savedAt) {
       if (!slug || savedAt === null) return;
       try {
-        const resp = await fetch(
-          `/composer/api/drafts/${encodeURIComponent(slug)}?saved_at=${encodeURIComponent(savedAt)}`,
-          { method: 'DELETE' });
-        if (resp.status !== 404) await answer(resp);
+        const query = new URLSearchParams({ saved_at: savedAt });
+        await answer(fetch(`/composer/api/drafts/${encodeURIComponent(slug)}?${query}`, { method: 'DELETE' }));
       } catch (e) {
         console.warn('The draft was not removed:', e);
       }

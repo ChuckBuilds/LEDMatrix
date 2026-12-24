@@ -23,6 +23,7 @@ Live data (what a design can connect to; src/common/plugin_data.py):
 Saving goes through the regular POST /api/v3/plugins/config.
 """
 import ast
+import copy
 import io
 import json
 import math
@@ -34,7 +35,7 @@ import shutil
 import subprocess  # nosec B404 - fixed argv, no shell
 import sys
 import threading
-from typing import Optional
+from typing import Optional, Tuple
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -962,24 +963,37 @@ def install_locally():
     return _install_design(data, force=bool(data.get('_force', False)))
 
 
-def _drop_settings_for_another_site(plugin_id: str, data: dict) -> bool:
+def _restore_settings(plugin_id: str, before: dict) -> None:
+    """Put back what _drop_settings_for_another_site removed."""
+    for name, section in before.items():
+        try:
+            content = composer_bp.config_manager.get_raw_file_content(name)
+            content[plugin_id] = section
+            composer_bp.config_manager.save_raw_file_content(name, content)
+        except (ConfigError, OSError) as exc:
+            logger.error('Could not put back the %s settings of %s: %s', name, plugin_id, exc)
+
+
+def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, dict]:
     """Forget a source's saved settings unless they are for the same site.
 
     Settings outlive the plugin they were entered for, and are found by name.
     A design from someone else can use the same names with its own address,
-    and would then be sent the key saved here. Returns whether a key was removed.
+    and would then be sent the key saved here. Returns whether a key was
+    removed, and the changed settings as they were, for _restore_settings.
     """
     manager = getattr(composer_bp, 'config_manager', None)
     sources = [s for s in plugin_data.clean_sources((data.get('dataModel') or {}).get('dataSources'))
                if s['settings'].keys() & {'url', 'address'}]  # the rest go to sites of ours, without a key
     if manager is None or not sources:
-        return False
+        return False, {}
     keys_file = manager.get_secrets_path()
     if os.path.exists(keys_file) and not os.access(keys_file, os.R_OK):
         raise OSError('the saved keys cannot be read')  # reads as empty, but the display can read it
     main, private = manager.get_raw_file_content('main'), manager.get_raw_file_content('secrets')
     saved = {name: content[plugin_id] for name, content in (('main', main), ('secrets', private))
              if isinstance(content.get(plugin_id), dict)}
+    originals = copy.deepcopy(saved)
     changed, key_removed = set(), False
     for source in sources:
         spec = plugin_data.CATALOG[source['type']]['settings']
@@ -993,11 +1007,16 @@ def _drop_settings_for_another_site(plugin_id: str, data: dict) -> bool:
                     changed.add(name)
                     key_removed = key_removed or setting['type'] == 'secret'
     # The keys first: without its address a key is harmless, not the reverse.
-    if 'secrets' in changed:
-        manager.save_raw_file_content('secrets', private)
-    if 'main' in changed:
-        manager.save_raw_file_content('main', main)
-    return key_removed
+    before = {name: originals[name] for name in changed}
+    try:
+        if 'secrets' in changed:
+            manager.save_raw_file_content('secrets', private)
+        if 'main' in changed:
+            manager.save_raw_file_content('main', main)
+    except (ConfigError, OSError):
+        _restore_settings(plugin_id, before)
+        raise
+    return key_removed, before
 
 
 def _install_design(data: dict, force: bool):
@@ -1039,7 +1058,7 @@ def _install_design(data: dict, force: bool):
         return jsonify({'status': 'error', 'message': 'Could not update the list of uninstalled plugins, '
                                                       'so nothing was installed. Is the disk full?'}), 500
     try:
-        key_removed = _drop_settings_for_another_site(plugin_id, data)
+        key_removed, settings_before = _drop_settings_for_another_site(plugin_id, data)
     except (ConfigError, OSError) as exc:
         logger.error('Could not check the saved settings of %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Could not update the saved settings, '
@@ -1049,6 +1068,7 @@ def _install_design(data: dict, force: bool):
         _write_plugin(target, files)
     except OSError as exc:
         logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
+        _restore_settings(plugin_id, settings_before)  # the old plugin is still there
         return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
 
     # Trigger plugin discovery so it shows up in the Plugin Manager immediately

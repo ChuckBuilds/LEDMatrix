@@ -288,6 +288,14 @@ class PluginStoreManager(_RegistryMixin, _InstallMixin, _UpdateMixin):
         start of the web app will then delete that plugin.
         """
         with self._uninstalled_registry_lock:
+            try:
+                self._uninstalled_registry_path.read_bytes()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                # Reads as empty below, but may be readable at the next start.
+                self.logger.error("Could not read %s", self._uninstalled_registry_path, exc_info=True)
+                return False
             recorded = self._read_uninstalled_registry()
             to_remove = {pid for pid in plugin_ids if pid in recorded}
             if to_remove:

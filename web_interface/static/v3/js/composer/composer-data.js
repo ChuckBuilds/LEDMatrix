@@ -17,7 +17,7 @@ window.ComposerData = (() => {
 
   const MISSING = '--';
   // As _KEY_PARAM_RE in plugin_data.py.
-  const KEY_PARAM = /([?&](?:[^=&#]*[_-])?(?:api_?key|app_?id|key|token|secret|password|auth)=)(?!\{key\})([^&#]+)/i;
+  const KEY_NAME = /(^|[_-])(api_?key|app_?id|key|token|secret|password|auth)$/i;
 
   // Alpine's proxies cannot go through structuredClone; this is plain JSON data.
   function clone(value) {
@@ -40,14 +40,34 @@ window.ComposerData = (() => {
     return `${field.prefix || ''}${text}${field.suffix || ''}`;
   }
 
+  // The address with each value that looks like a key replaced by change(value).
+  function replaceKeys(address, change) {
+    const start = address.indexOf('?') + 1;
+    if (!start) return address;
+    const hash = address.indexOf('#', start);
+    const end = hash < 0 ? address.length : hash;
+    const query = address.slice(start, end).split('&').map(part => {
+      const at = part.indexOf('=');
+      const value = part.slice(at + 1);
+      if (at < 0 || !value || value.includes('{key}') || !KEY_NAME.test(part.slice(0, at))) return part;
+      return `${part.slice(0, at)}=${change(value)}`;
+    });
+    return address.slice(0, start) + query.join('&') + address.slice(end);
+  }
+
   // "…?appid=abc" -> the key goes to its own box, so it is not shared.
   function moveKeyOut(settings) {
-    const match = KEY_PARAM.exec(settings.url || '');
-    if (!match) return false;
-    let key = match[2];
+    const address = settings.url || '';
+    if (address.includes('{key}')) return false;
+    let key = null;
+    settings.url = replaceKeys(address, value => {
+      if (key !== null) return value;
+      key = value;
+      return '{key}';
+    });
+    if (key === null) return false;
     try { key = decodeURIComponent(key); } catch { /* not encoded */ }
     settings.api_key = key;
-    settings.url = settings.url.replace(match[0], () => `${match[1]}{key}`);
     return true;
   }
 
@@ -55,10 +75,8 @@ window.ComposerData = (() => {
   // key, or user:password@) is cut, so that it is never stored or shared.
   function cutOtherKeys(settings) {
     const before = settings.url || '';
-    let url = before.replace(/^([a-z]+:\/\/)[^/?#]*@/i, '$1');
-    while (KEY_PARAM.test(url)) url = url.replace(KEY_PARAM, '$1');
-    settings.url = url;
-    return url !== before;
+    settings.url = replaceKeys(before.replace(/^([a-z]+:\/\/)[^/?#]*@/i, '$1'), () => '');
+    return settings.url !== before;
   }
 
   // What a key belongs to. Null for a source that has no address yet.
@@ -182,8 +200,7 @@ window.ComposerData = (() => {
       const ids = this.dataModel.dataSources.map(s => s.id);
       let id = spec.id;
       const vars = this.dataModel.configVars.map(v => v.key);
-      const clash = () => ids.includes(id) || this._sourceSettingNames({ id, type }).some(k => vars.includes(k));
-      for (let n = 2; clash(); n++) id = `${spec.id}${n}`;
+      for (let n = 2; ids.includes(id) || this._sourceSettingNames({ id, type }).some(k => vars.includes(k)); n++) id = `${spec.id}${n}`;
       const settings = {};
       for (const s of spec.settings) if (s.type !== 'secret') settings[s.key] = s.default ?? '';
       this._editData({ id, type, settings, refresh: spec.refresh, fields: [], samples: {} });
@@ -211,7 +228,14 @@ window.ComposerData = (() => {
         if (resp.ok && this.dataDraft?.settings.league === league) this.dataTeams = data.teams;
       } catch { /* the box still takes a typed abbreviation */ }
     },
+    // What was fetched is about the settings as they were.
+    onDataEdited() {
+      this.dataDraft.samples = {};
+      this._resetDataTest();
+      this.dataRows = this._dataOffer(this.dataDraft);
+    },
     onDataSetting(setting) {
+      this.onDataEdited();
       if (setting.key === 'league') { this.dataDraft.settings.team = ''; this.loadDataTeams(); }
       if (setting.key === 'team' && this.dataDraft.settings.team) this.testData();
     },

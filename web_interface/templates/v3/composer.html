@@ -1773,7 +1773,7 @@
                 </template>
                 <template x-if="s.type === 'text' || s.type === 'secret' || (s.type === 'team' && !dataTeams.length)">
                   <input class="prop-input" :id="'data-' + s.key" :type="s.type === 'secret' ? 'password' : 'text'"
-                         autocomplete="off" x-model="dataDraft.settings[s.key]">
+                         autocomplete="off" x-model="dataDraft.settings[s.key]" @input="onDataEdited()">
                 </template>
                 <p class="text-xs text-gray-400 mt-0.5" x-show="s.help && !(s.type === 'team' && dataTeams.length)" x-text="s.help"></p>
               </div>
@@ -2009,10 +2009,10 @@
 </div><!-- /#app -->
 
 <script>window.COMPOSER_PANEL = {{ (panel or (128, 32)) | tojson }};</script>
-<script src="/static/v3/js/composer/composer-canvas.js?v=23"></script>
-<script src="/static/v3/js/composer/composer-data.js?v=23"></script>
-<script src="/static/v3/js/composer/composer-drafts.js?v=23"></script>
-<script src="/static/v3/js/composer/composer-app.js?v=23"></script>
+<script src="/static/v3/js/composer/composer-canvas.js?v=24"></script>
+<script src="/static/v3/js/composer/composer-data.js?v=24"></script>
+<script src="/static/v3/js/composer/composer-drafts.js?v=24"></script>
+<script src="/static/v3/js/composer/composer-app.js?v=24"></script>
 <script defer src="/static/v3/js/alpinejs.min.js"></script>
 <script>
 // Alpine CDN fallback

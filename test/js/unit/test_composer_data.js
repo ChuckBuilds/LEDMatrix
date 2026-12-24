@@ -163,6 +163,30 @@ ok('a key never enters the design', !JSON.stringify(app._buildPayload()).include
   ok('and removes only its own draft, as it was', sent.length === 3
     && sent[2][1] === '/composer/api/drafts/a-plugin?saved_at=5' && k.draftSlug === 'b' && k.isDirty);
 
+  k = fresh();
+  answer = () => { k._dataSecrets = { feed: { api_key: 'newer' } }; k.isDirty = true; return [200, {}]; };
+  k._validateBeforeExport = () => true;
+  await k.installLocally();
+  ok('a key changed while installing is still unsaved', k.isDirty);
+
+  k = fresh();
+  k.dataDraft = { ...feed('https://a.test/'), samples: { feed_t: '1' } };
+  answer = () => { k.dataDraft.settings.url = 'https://b.test/'; k.onDataEdited(); return [200, { values: [{ path: ['t'], label: 't', value: '1' }] }]; };
+  await k.testData();
+  ok('values of an address that was changed are not kept',
+    k.dataRows.length === 0 && k.dataStatus === 'idle' && !Object.keys(k.dataDraft.samples).length);
+
+  k = fresh();
+  k.draftSlug = '';
+  global.confirm = () => true;
+  sent.length = 0;
+  answer = n => (n === 1 ? [409, { status: 'exists', slug: 'a-plugin' }] : [200, { slug: 'a-plugin', saved_at: 1 }]);
+  const saving = k.saveDraft();
+  while (sent.length < 2) await null;
+  ok('replacing a draft still counts as saving', k.savingDraft);
+  await saving;
+  ok('until it is done', !k.savingDraft && k.draftSlug === 'a-plugin');
+
   const { toNumber } = window.ComposerCanvas;
   ok('numbers read as the plugin reads them', toNumber('5e1') === 50 && toNumber('$1,204.5') === 1204.5
     && toNumber('72°') === 72 && toNumber('1e999') === 0);

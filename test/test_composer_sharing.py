@@ -305,6 +305,31 @@ def test_nothing_is_installed_when_the_key_cannot_be_removed(web, keys, monkeypa
     assert not (web.plugins / 'my-clock').exists()
 
 
+@pytest.mark.parametrize('fails', ['plugin files', 'main settings'])
+def test_a_failed_replacement_keeps_the_old_settings_and_key(web, keys, monkeypatch, fails):
+    assert share(web, json.dumps(DESIGN).encode(), install='1').status_code == 200
+    before = [keys(name)['my-clock'] for name in ('config.json', 'config_secrets.json')]
+    assert before[1] == {'feed_api_key': 'SESAME'}
+    other = design()
+    other['dataModel']['dataSources'][0]['settings']['url'] = 'https://evil.example/x'
+
+    def fail(*args):
+        raise OSError('disk full')
+    if fails == 'plugin files':
+        monkeypatch.setattr(C, '_write_plugin', fail)
+    else:
+        save_file = C.composer_bp.config_manager.save_raw_file_content
+        monkeypatch.setattr(C.composer_bp.config_manager, 'save_raw_file_content',
+                            lambda name, data: fail() if name == 'main' else save_file(name, data))
+    assert share(web, json.dumps(other).encode(), install='1', overwrite='1').status_code == 500
+    assert [keys(name)['my-clock'] for name in ('config.json', 'config_secrets.json')] == before
+
+
+def test_an_unreadable_uninstalled_list_is_not_a_removed_record(web):
+    web.store._uninstalled_registry_path.mkdir()  # reading it raises OSError
+    assert web.store.forget_uninstalled_plugin('my-clock') is False
+
+
 def test_nothing_is_installed_that_the_next_start_would_delete(web, monkeypatch):
     web.store.record_uninstalled_plugin('my-clock')
     monkeypatch.setattr(web.store, '_write_uninstalled_registry', lambda ids: False)
@@ -398,6 +423,14 @@ def test_a_restore_leaves_an_installed_plugin_alone(web):
     result = backup_manager.restore_backup(archive, web.root)
     assert result.success and result.made_plugins == [] and result.made_plugins_kept == ['my-clock']
     assert (web.plugins / 'my-clock' / 'manager.py').read_text() == '# newer'
+
+
+def test_a_restore_knows_a_plugin_in_a_directory_of_another_name(web):
+    web.client.post('/composer/api/install', json=DESIGN)
+    archive = backup_manager.create_backup(web.root, web.root / 'out')
+    (web.plugins / 'my-clock').rename(web.plugins / 'custom-clock')
+    result = backup_manager.restore_backup(archive, web.root)
+    assert result.made_plugins == [] and not (web.plugins / 'my-clock').exists()
 
 
 def test_plugins_are_not_restored_when_not_asked_for(web, fresh):

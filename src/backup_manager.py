@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.plugin_system.plugin_dirs import resolve_plugin_dir
+
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -701,7 +703,8 @@ def _restore_made_plugins(tmp_dir: Path, plugins_root: Path, result: RestoreResu
             result.errors.append(f"Rejected unexpected plugin files: {plugin_id}")
             continue
         target = plugins_root / plugin_id
-        if target.exists():
+        # Its directory may have another name; the manifest says which plugin it is.
+        if target.exists() or resolve_plugin_dir(plugin_id, [plugins_root], prefix=False):
             result.made_plugins_kept.append(plugin_id)
             continue  # the caller reports it as installed
         workspace = None

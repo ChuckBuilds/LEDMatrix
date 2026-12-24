@@ -1439,6 +1439,12 @@ function composerApp() {
       }
     },
 
+    // To tell whether anything changed while a request was out. Holds keys, so
+    // it is only ever compared.
+    _editorState() {
+      return JSON.stringify([this._designNumber, this._buildPayload(), this._dataSecrets]);
+    },
+
     async installLocally(force = false) {
       if (!this._validateBeforeExport()) return;
       this.installStatus = 'working';
@@ -1447,7 +1453,7 @@ function composerApp() {
       const { metadata: { id }, dataModel: { dataSources } } = JSON.parse(payload);
       const secrets = window.ComposerData.clone(this._dataSecrets);
       const { draftSlug, draftSavedAt, _designNumber: number } = this;
-      const same = () => number === this._designNumber && JSON.stringify(this._buildPayload()) === payload;
+      const sent = this._editorState();
       try {
         const resp = await fetch('/composer/api/install', {
           method: 'POST',
@@ -1458,7 +1464,7 @@ function composerApp() {
 
         if (resp.status === 409 && !force) {
           this.installStatus = 'idle';
-          if (!same()) {
+          if (this._editorState() !== sent) {
             this._setStatus(`"${id}" was not installed: there is already a plugin with that id`, 'warning');
             return;
           }
@@ -1473,7 +1479,7 @@ function composerApp() {
         const needsKey = data.key_removed && !Object.values(secrets).some(s => s.api_key);
 
         this.installStatus = 'done';
-        if (same()) {
+        if (this._editorState() === sent) {
           this.isDirty = false;
           this._forgetAutosave();
         }
