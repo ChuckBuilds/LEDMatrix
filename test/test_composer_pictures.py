@@ -131,9 +131,10 @@ def test_a_damaged_file_does_not_stop_the_plugin(root, plugin):
 @pytest.fixture
 def espn(monkeypatch):
     asked = []
-    logos = {'27': 'https://a.espncdn.com/i/teamlogos/nfl/500/tb.png', '1': 'https://evil.example/atl.png',
-             '2': 'http://a.espncdn.com/x.png', '3': 'https://notespncdn.com/x.png'}
-    monkeypatch.setattr(plugin_data, 'teams', lambda league, ctx: [{'id': k, 'logo': v} for k, v in logos.items()])
+    rows = [('27', 'TB', 'https://a.espncdn.com/i/teamlogos/nfl/500/tb.png'), ('1', 'ATL', 'https://evil.example/atl.png'),
+            ('2', 'X', 'http://a.espncdn.com/x.png'), ('3', 'Y', 'https://notespncdn.com/x.png')]
+    monkeypatch.setattr(plugin_data, 'teams', lambda league, ctx: [
+        {'id': i, 'abbr': a, 'logo': u} for i, a, u in rows])
 
     def download(league, team_id, abbr, path, url, create_placeholder=True):
         asked.append(url)
@@ -159,6 +160,11 @@ def test_a_missing_logo_is_downloaded_once(root, plugin, espn):
 def test_logos_come_from_espn_only(root, espn, ref):
     assert P.ensure(ref, plugin_data.Context()) is False
     assert espn == []
+
+
+def test_one_teams_logo_is_never_saved_as_anothers(root, espn):
+    assert P.ensure('team/nfl/27/ATL', plugin_data.Context()) is False
+    assert espn == [] and P.ensure(BUCS, plugin_data.Context()) is True
 
 
 def test_a_failing_download_waits_before_the_next(root, plugin, monkeypatch):
@@ -271,6 +277,13 @@ def test_a_submission_is_checked_at_the_size_it_was_made_for(client):
 @pytest.mark.parametrize('preset', [None, '', '0×32', 'big', '../../x', 7])
 def test_a_design_without_a_size_counts_as_the_usual_one(preset):
     assert designs.design_size({'preset': preset}) == (128, 32)
+
+
+def test_what_an_address_answered_is_not_submitted(client):
+    feed = {'id': 'feed', 'type': 'url', 'settings': {'url': 'https://api.example.com/me'},
+            'fields': [{'key': 'feed_balance', 'path': ['balance']}], 'samples': {'feed_balance': '1234.56', 'old': 'SECRET'}}
+    files = submitted(client, design([picture(picture=BUCS)], [feed]))
+    assert '1234.56' not in ''.join(files.values()) and 'SECRET' not in ''.join(files.values())
 
 
 def test_a_plugin_without_data_runs_on_older_versions(client):

@@ -79,7 +79,10 @@ def ensure(ref: Any, context: plugin_data.Context) -> bool:
     if team is None or (path.is_file() and not logo_downloader.is_placeholder_logo(path)):
         return path.is_file()
     league, team_id, abbr = team
-    found = next((t for t in plugin_data.teams(league, context) if t['id'] == team_id), None)
+    # Both parts must be the same team: the file is found by abbreviation and
+    # shared with the scoreboards, so one team's logo must not land in another's.
+    found = next((t for t in plugin_data.teams(league, context)
+                  if plugin_data.team_picture(league, t['id'], t['abbr']) == ref), None)
     address = str((found or {}).get('logo') or '')
     host = urlsplit(address).hostname or ''
     if not address.startswith('https://') or not host.endswith('.espncdn.com'):

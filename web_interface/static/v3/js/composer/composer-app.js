@@ -315,6 +315,7 @@ function composerApp() {
     submitStatus: 'idle',
     submitMessage: '',
     submitUpdate: false,
+    _submission: null,
     showSubmitModal: false,
     showGridOverlay: true,
     showGuides: false,
@@ -1006,6 +1007,9 @@ function composerApp() {
       // contents, and Tab always moved the element selection rather than
       // focus -- leaving no way to reach the next input from the keyboard.
       if (inInput) return;
+      // In a dialog, Tab moves between its buttons and nothing edits the canvas.
+      if (this.showSubmitModal || this.showDataModal || this.showOpenModal || this.showTemplateModal
+          || this.showCodeModal || this.showConfigVarModal) return;
 
       if (e.ctrlKey || e.metaKey) {
         if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); this.undo(); return; }
@@ -1467,14 +1471,26 @@ function composerApp() {
       }
       this.submitStatus = 'idle';
       this.submitMessage = '';
+      // What is submitted: the ZIP and the form must be about the same design.
+      this._submission = {
+        payload: composerClone(this._buildPayload()),
+        size: `${this.MATRIX_W}×${this.MATRIX_H}`,
+      };
       this.showSubmitModal = true;
+      this.$nextTick(() => document.getElementById('submit-download')?.focus());
+    },
+    closeSubmit() {
+      this.showSubmitModal = false;
+      this._submission = null;  // an answer still on its way is no longer wanted
+      document.getElementById('submit-open')?.focus();
     },
     submissionUrl() {
-      const { id, name, author, version, description } = this.metadata;
-      const sources = (this.dataModel.dataSources || []).map(s => this.dataTypes[s.type]?.label || s.type);
+      const { payload, size } = this._submission;
+      const { id, name, author, version, description } = payload.metadata;
+      const sources = (payload.dataModel.dataSources || []).map(s => this.dataTypes[s.type]?.label || s.type);
       const body = [
         `**Plugin id:** ${id}`, `**Version:** ${version}`, `**Author:** ${author}`,
-        `**Designed for:** ${this.MATRIX_W}×${this.MATRIX_H}`,
+        `**Designed for:** ${size}`,
         `**Data:** ${[...new Set(sources)].join(', ') || 'none'}`, '',
         description.trim().slice(0, 1500), '',
         `Made with the Plugin Composer. The plugin is in ${id}.zip, attached here:`, '',
@@ -1485,26 +1501,30 @@ function composerApp() {
       return `https://github.com/ChuckBuilds/ledmatrix-plugins/issues/new?${query}`;
     },
     async downloadSubmission(update = false) {
+      const submission = this._submission;
       this.submitStatus = 'working';
       this.submitMessage = '';
       try {
         const resp = await fetch(`/composer/api/submission${update ? '?update=1' : ''}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(this._buildPayload()),
+          body: JSON.stringify(submission.payload),
         });
-        if (!resp.ok) {
-          const err = await resp.json().catch(() => ({}));
+        const err = resp.ok ? null : await resp.json().catch(() => ({}));
+        const blob = resp.ok ? await resp.blob() : null;
+        if (submission !== this._submission) return;
+        if (err) {
           if (resp.status === 409 && !update) {
             if (confirm(`${err.message}\n\nIs this a new version of that plugin?`)) return this.downloadSubmission(true);
             throw new Error(`${err.message} Choose another id.`);
           }
           throw new Error(err.message || `HTTP ${resp.status}`);
         }
-        this._saveBlob(await resp.blob(), `${this.metadata.id}.zip`);
+        this._saveBlob(blob, `${submission.payload.metadata.id}.zip`);
         this.submitUpdate = update;
         this.submitStatus = 'done';
       } catch (err) {
+        if (submission !== this._submission) return;
         this.submitStatus = 'error';
         this.submitMessage = err.message;
       }

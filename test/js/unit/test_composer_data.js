@@ -70,6 +70,8 @@ for (const t of TEMPLATES) {
   ok('a new picture fits a small panel', board.selectedElement.y >= 0 && board.selectedElement.y + board.selectedElement.height <= 16);
   Object.assign(board.metadata, { id: 'my-card', name: 'A & B #1', author: 'me', description: 'x'.repeat(9000) });
   board.dataTypes = { sports: { label: 'Sports scores', settings: [], fields: [] } };
+  board._submission = { payload: JSON.parse(JSON.stringify(board._buildPayload())), size: '128×32' };
+  board.metadata.name = 'Renamed since';
   const form = new URL(board.submissionUrl());
   ok('the store form is filled in', form.host === 'github.com' && form.searchParams.get('title') === '[Plugin submission] A & B #1'
     && form.searchParams.get('body').includes('Sports scores') && form.href.length < 8000);
@@ -85,6 +87,24 @@ ok('a key never enters the design', !JSON.stringify(app._buildPayload()).include
 
 // ── Drafts (composer-drafts.js) ──
 (async () => {
+  {
+    const late = App();
+    const files = [];
+    late._saveBlob = (blob, name) => files.push(name);
+    const open = id => { late._submission = { payload: { metadata: { id } }, size: '128×32' }; late.submitStatus = 'idle'; };
+    let answer;
+    global.fetch = () => new Promise(resolve => { answer = resolve; });
+    open('first');
+    const first = late.downloadSubmission();
+    open('second');
+    answer({ ok: true, blob: async () => 'zip' });
+    await first;
+    ok('a late ZIP does not become another design\'s submission', files.length === 0 && late.submitStatus === 'idle');
+    const second = late.downloadSubmission();
+    answer({ ok: true, blob: async () => 'zip' });
+    await second;
+    ok('and the current one is saved under its own id', files.join() === 'second.zip' && late.submitStatus === 'done');
+  }
   const sent = [];
   let answer = () => [200, { slug: 'my-clock' }];
   global.fetch = async (url, options = {}) => {

@@ -104,9 +104,8 @@ def for_store(design: Dict[str, Any]) -> Dict[str, Any]:
         if 'location' in settings:
             settings['location'] = ''
         examples = {json.dumps(f['path']): f['sample'] for f in plugin_data.CATALOG[kind]['fields']}
-        if examples:
-            source['samples'] = {f['key']: examples.get(json.dumps(f.get('path')), plugin_data.MISSING)
-                                 for f in source.get('fields') or [] if f.get('key')}
+        source['samples'] = {f['key']: examples.get(json.dumps(f.get('path')), plugin_data.MISSING)
+                             for f in source.get('fields') or [] if f.get('key')}
     return state
 
 

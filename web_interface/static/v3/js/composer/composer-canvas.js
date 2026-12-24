@@ -340,7 +340,7 @@ window.ComposerCanvas = (() => {
   // name -> {image, ready}. A name is checked by the server; see
   // src/common/plugin_pictures.py.
   const _pictures = new Map();
-  let _onPicture = () => {};
+  let _onPicture = null;
 
   function pictureUrl(name) {
     return `/composer/api/pictures/${String(name).split('/').map(encodeURIComponent).join('/')}`;
@@ -352,7 +352,7 @@ window.ComposerCanvas = (() => {
     if (!entry) {
       entry = { image: new Image(), ready: false };
       _pictures.set(name, entry);
-      entry.image.onload = () => { entry.ready = true; _onPicture(); };
+      entry.image.onload = () => { entry.ready = true; _onPicture?.(); };
       entry.image.onerror = () => { setTimeout(() => _pictures.delete(name), 30000); };
       entry.image.src = pictureUrl(name);
     }
