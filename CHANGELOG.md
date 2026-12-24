@@ -18,13 +18,30 @@ accepts both, but the store flags the old spelling as deprecated
 (`store_manager.py`) and only the new one is in `schema/manifest_schema.json`.
 
 ## Unreleased
-### Added: logos, icons and store submissions in the Plugin Composer
-- Team logos and weather icons, live or fixed (`src.common.plugin_pictures`,
-  new module). See [docs/PLUGIN_COMPOSER.md](docs/PLUGIN_COMPOSER.md).
-- **Submit** prepares a plugin for the store and opens the GitHub form.
-- Installing over a Composer plugin that is running makes the display load the
-  new version; it used to run the old one until a restart. A plugin's own
-  settings now apply without a restart too, once it is installed again.
+
+## 3.10.0
+
+Visual editing. The Layout Editor moves, recolours and hides what existing
+plugins draw, and the Plugin Composer makes new plugins without code (#413,
+#814, #815). Plus Pillow 13 (#807), updates for plugins from saved registries
+(#810), and fixes for the setup AP (#805) and multi-panel sync over Wi-Fi (#812).
+
+### Added: the Layout Editor and the Plugin Composer
+- **Layout Editor**: change where a plugin's elements sit, and their fonts and
+  colours, on a preview of your panel. A layout can be saved, switched, shared
+  as a file, or dropped to go back to the plugin's own (`config/layouts/`).
+  Nothing changes for a plugin until you edit it.
+- **Plugin Composer** (`/composer/`): drag text, shapes, clocks, bars and
+  pictures onto the panel, connect live data (sports scores, weather, Home
+  Assistant or a web address), then install the result as a normal plugin,
+  download it, or **Submit** it to the plugin store.
+  See [docs/PLUGIN_COMPOSER.md](docs/PLUGIN_COMPOSER.md).
+- New modules: `src.common.plugin_data` and `src.common.plugin_pictures`, used
+  by plugins made in the Composer; those need `ledmatrix_min_version` 3.10.0.
+
+### Changed: deprecated APIs are removed in 3.11.0, not 3.10.0
+The 45 methods and the Vegas settings marked for removal in 3.10.0 still work
+and still warn. The warnings, docs and `VEGAS_LEGACY_REMOVAL` now say 3.11.0.
 
 ### Changed: Pillow 13 is now the minimum (`Pillow>=13.0.0,<14.0.0`)
 Pillow 13.0.0 fixes several critical and high CVEs in 12.x (JPEG, TIFF, FlashPix
@@ -43,12 +60,6 @@ and 32-bit (piwheels), so nothing compiles on the Pi.
 Before, its pip fallback used the bare name, so pip could install a version
 below the floor or above the cap and still report success.
 
-### Changed: the legacy Vegas hooks are removed in 3.10.0, not 3.9.0
-`BasePlugin.get_supported_vegas_modes()`, `get_vegas_segment_width()`, the
-`vegas_panel_count` setting and the SCROLL / FIXED_SEGMENT distinction were
-due out in 3.9.0, but 3.9.0 shipped them. They still work and still warn; the
-warnings, docs and `VEGAS_LEGACY_REMOVAL` now say 3.10.0.
-
 ### Fixed: the setup AP came back at boot and kept the device offline
 
 The setup AP profile (`LEDMatrix-Setup-AP`) was created with NetworkManager's
@@ -60,6 +71,13 @@ is now created with `connection.autoconnect no`, and the monitor adopts an AP
 it finds already running (starting its idle clock and clearing autoconnect on
 the profile, so profiles saved by older releases are fixed too). A
 force-enabled AP is left alone.
+
+### Fixes
+- Plugins installed from a saved registry or a URL can be updated; before, only
+  the official registry was searched (#810).
+- Multi-panel sync: the follower sends its heartbeat straight to the leader, so
+  a busy Wi-Fi link no longer drops it and pauses the follower (#812).
+- The Edmonton and Washington NHL logos have solid white areas (#813).
 
 ## 3.9.0
 

@@ -35,7 +35,7 @@ class PluginTestCase(unittest.TestCase):
     Provides common fixtures and helper methods.
     """
     
-    @deprecated("3.10.0", "use src.plugin_system.testing.harness and the mocks directly")
+    @deprecated("3.11.0", "use src.plugin_system.testing.harness and the mocks directly")
     def setUp(self):
         """Set up test fixtures."""
         # Create mock managers
