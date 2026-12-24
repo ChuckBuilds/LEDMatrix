@@ -24,13 +24,13 @@ REPO = Path(__file__).resolve().parents[1]
 #: removed in it: docs/DEPRECATIONS_3.8.md found them unused.) Removing one
 #: of these, or deprecating another, should be a deliberate edit here too.
 #:
-#: Deprecated for 3.10.0. The two BasePlugin Vegas hooks came with Vegas
-#: participation and were due out in 3.9.0, but 3.9.0 shipped them, so they
+#: Deprecated for 3.11.0. The two BasePlugin Vegas hooks came with Vegas
+#: participation and were due out in 3.9.0, then 3.10.0, but both shipped them, so they
 #: moved here (src.plugin_system.base_plugin.VEGAS_LEGACY_REMOVAL); core never
 #: read them. The rest followed the October 2026 over-engineering audit:
 #: nothing in core, the monorepo or the registry's third-party plugins calls
 #: them.
-DEPRECATED_3_10 = {
+DEPRECATED_3_11 = {
     "src.plugin_system.base_plugin.BasePlugin": [
         "get_supported_vegas_modes", "get_vegas_segment_width",
     ],
@@ -69,7 +69,7 @@ DEPRECATED_3_10 = {
 
 #: Every pinned marker: (class path, method) -> the release that removes it.
 PINNED = {(path, name): removal
-          for removal, table in (("3.10.0", DEPRECATED_3_10),)
+          for removal, table in (("3.11.0", DEPRECATED_3_11),)
           for path, names in table.items() for name in names}
 
 

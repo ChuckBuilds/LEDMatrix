@@ -401,7 +401,7 @@ class CacheManager:
         # caller gets as is.
         self._disk_cache_component.set(key, data)
 
-    @deprecated("3.10.0", "use get(key, max_age=3600)")
+    @deprecated("3.11.0", "use get(key, max_age=3600)")
     def load_cache(self, key: str) -> Optional[Dict[str, Any]]:
         """Load data from cache with memory caching."""
         # Check memory cache first (1 minute TTL)
@@ -793,7 +793,7 @@ class CacheManager:
         data_type = self.get_data_type_from_key(key)
         return self.get_cached_data_with_strategy(key, data_type)
 
-    @deprecated("3.10.0")
+    @deprecated("3.11.0")
     def generate_sport_cache_key(self, sport: str, date_str: Optional[str] = None) -> str:
         """
         Centralized cache key generation for sports data.
