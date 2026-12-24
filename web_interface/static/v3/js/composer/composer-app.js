@@ -1479,6 +1479,14 @@ function composerApp() {
       this.showSubmitModal = true;
       this.$nextTick(() => document.getElementById('submit-download')?.focus());
     },
+    // Tab goes round inside the dialog, not to the page behind it.
+    keepSubmitFocus(event) {
+      const items = [...event.currentTarget.querySelectorAll('button:not([disabled]), a[href]')];
+      const edge = event.shiftKey ? items[0] : items[items.length - 1];
+      if (document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? items[items.length - 1] : items[0]).focus();
+    },
     closeSubmit() {
       this.showSubmitModal = false;
       this._submission = null;  // an answer still on its way is no longer wanted

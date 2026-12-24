@@ -96,6 +96,8 @@ def open_picture(ref: Any) -> Optional[Image.Image]:
     path = picture_file(ref)
     if path is None or not path.is_file():
         return None
+    if _team_parts(ref) and logo_downloader.is_placeholder_logo(path):
+        return None  # a scoreboard's grey stand-in for a failed download
     with Image.open(path) as source:
         picture = source.convert('RGBA')
     box = picture.getchannel('A').getbbox()

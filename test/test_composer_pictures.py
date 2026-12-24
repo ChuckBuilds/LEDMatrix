@@ -112,6 +112,15 @@ def test_a_missing_logo_shows_the_team_name(root, plugin):
     assert plugin.display_manager.texts[0][0] == 'TB'
 
 
+def test_a_scoreboards_stand_in_is_not_a_logo(root, plugin):
+    path = P.picture_file(BUCS)
+    path.parent.mkdir(parents=True)
+    P.logo_downloader.LogoDownloader().create_placeholder_logo('TB', str(path.parent), filepath=path)
+    assert P.logo_downloader.is_placeholder_logo(path)
+    P.Pictures(plugin).draw(BUCS, 2, 3, 20, 10)
+    assert plugin.display_manager.texts[0][0] == 'TB' and plugin.display_manager.image.getbbox() is None
+
+
 @pytest.mark.parametrize('ref', [None, '', '--', 'weather/no-such-icon'])
 def test_nothing_to_show_draws_nothing(root, plugin, ref):
     P.Pictures(plugin).draw(ref, 0, 0, 10, 10)

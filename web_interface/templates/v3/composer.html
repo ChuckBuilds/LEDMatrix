@@ -1538,12 +1538,12 @@
                   <div>
                     <label class="prop-label" for="picture-width">Width (px)</label>
                     <input type="number" class="prop-input" id="picture-width" min="1" max="512"
-                           x-model.number="selectedElement.width" @input="isDirty=true; render()">
+                           x-model.number="selectedElement.width" @input="isDirty=true; render()" @change="_snapshot()">
                   </div>
                   <div>
                     <label class="prop-label" for="picture-height">Height (px)</label>
                     <input type="number" class="prop-input" id="picture-height" min="1" max="512"
-                           x-model.number="selectedElement.height" @input="isDirty=true; render()">
+                           x-model.number="selectedElement.height" @input="isDirty=true; render()" @change="_snapshot()">
                   </div>
                 </div>
                 <div>
@@ -2047,7 +2047,7 @@
   <!-- Keyboard shortcuts modal -->
   <div x-show="showSubmitModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="submit-title"
        @keydown.escape.window="showSubmitModal && closeSubmit()" @click.self="closeSubmit()">
-    <div class="modal-box w-96">
+    <div class="modal-box w-96" @keydown.tab="keepSubmitFocus($event)">
       <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
         <h3 class="text-sm font-semibold text-gray-800" id="submit-title">Submit to the store</h3>
         <button class="text-gray-400 hover:text-gray-600" aria-label="Close" @click="closeSubmit()"><i class="fas fa-times"></i></button>
@@ -2110,10 +2110,10 @@
 </div><!-- /#app -->
 
 <script>window.COMPOSER_PANEL = {{ (panel or (128, 32)) | tojson }};</script>
-<script src="/static/v3/js/composer/composer-canvas.js?v=29"></script>
-<script src="/static/v3/js/composer/composer-data.js?v=29"></script>
-<script src="/static/v3/js/composer/composer-drafts.js?v=29"></script>
-<script src="/static/v3/js/composer/composer-app.js?v=29"></script>
+<script src="/static/v3/js/composer/composer-canvas.js?v=30"></script>
+<script src="/static/v3/js/composer/composer-data.js?v=30"></script>
+<script src="/static/v3/js/composer/composer-drafts.js?v=30"></script>
+<script src="/static/v3/js/composer/composer-app.js?v=30"></script>
 <script defer src="/static/v3/js/alpinejs.min.js"></script>
 <script>
 // Alpine CDN fallback
