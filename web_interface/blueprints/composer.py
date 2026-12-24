@@ -1156,8 +1156,10 @@ def draft_get(slug):
 
 @composer_bp.route('/api/drafts/<slug>', methods=['DELETE'])
 def draft_delete(slug):
+    data = request.get_json(silent=True)
+    saved_at = data.get('saved_at') if isinstance(data, dict) else None  # delete only that save of it
     try:
-        found = designs.delete_draft(_drafts_root(), slug, request.args.get('saved_at', type=float))
+        found = designs.delete_draft(_drafts_root(), slug, saved_at)
     except OSError as exc:
         logger.error('composer: could not delete a draft: %s', exc)
         return jsonify({'status': 'error', 'message': 'Could not delete the draft'}), 500

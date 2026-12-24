@@ -259,8 +259,8 @@ def test_a_draft_saved_again_elsewhere_survives_installing_the_older_one(web):
     newer = save(web, DESIGN, 'my-clock').get_json()['saved_at']
     where = '/composer/api/drafts/my-clock'
     assert web.client.get(where).get_json()['saved_at'] == newer
-    assert web.client.delete(f'{where}?saved_at={first!r}').status_code == 404
-    assert web.client.delete(f'{where}?saved_at={newer!r}').status_code == 200
+    assert web.client.delete(where, json={'saved_at': first}).status_code == 404
+    assert web.client.delete(where, json={'saved_at': newer}).status_code == 200
 
 
 # ── Saved keys and someone else's design ─────────────────────────────────────

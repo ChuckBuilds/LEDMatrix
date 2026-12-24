@@ -161,7 +161,7 @@ ok('a key never enters the design', !JSON.stringify(app._buildPayload()).include
   ok('a late install answer saves the settings of what was installed', config.plugin_id === 'a-plugin'
     && config.config.feed_url === 'https://mine.test/x' && config.config.feed_api_key === 'sesame');
   ok('and removes only its own draft, as it was', sent.length === 3
-    && sent[2][1] === '/composer/api/drafts/a-plugin?saved_at=5' && k.draftSlug === 'b' && k.isDirty);
+    && sent[2][1] === '/composer/api/drafts/a-plugin' && JSON.parse(sent[2][2]).saved_at === 5 && k.draftSlug === 'b' && k.isDirty);
 
   k = fresh();
   answer = () => { k._dataSecrets = { feed: { api_key: 'newer' } }; k.isDirty = true; return [200, {}]; };

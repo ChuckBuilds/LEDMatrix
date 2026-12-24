@@ -129,8 +129,11 @@
     async _dropDraft(slug, savedAt) {
       if (!slug || savedAt === null) return;
       try {
-        const query = new URLSearchParams({ saved_at: savedAt });
-        await answer(fetch(`/composer/api/drafts/${encodeURIComponent(slug)}?${query}`, { method: 'DELETE' }));
+        await answer(fetch(`/composer/api/drafts/${encodeURIComponent(slug)}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ saved_at: savedAt }),
+        }));
       } catch (e) {
         console.warn('The draft was not removed:', e);
       }
