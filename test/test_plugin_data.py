@@ -1,9 +1,13 @@
 """Live data for Composer plugins (src/common/plugin_data.py), end to end:
 fetching, what a design may contain, and the plugin generated from it."""
+import contextlib
+import gzip
 import io
 import json
 import logging
+import socket
 import threading
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -242,6 +246,11 @@ def test_a_design_setting_cannot_share_a_name_with_a_source():
             pd.clean_sources([source()], taken=[taken])
 
 
+def test_to_number_reads_exponents_and_is_always_finite():
+    assert pd.to_number('5e1') == 50 and pd.to_number('5e') == 5
+    assert pd.to_number('1e999') == 0 and pd.to_number(float('nan')) == 0
+
+
 @pytest.mark.parametrize('text,shown', [
     ('82°', '82'), ('São Paulo', 'Sao Paulo'), ('−3', '-3'), ('€5', 'EUR 5'), ('日', '?'), (7, '7')])
 def test_the_small_font_is_only_given_characters_it_has(text, shown):
@@ -250,6 +259,55 @@ def test_the_small_font_is_only_given_characters_it_has(text, shown):
 
 def test_key_placeholder_is_not_mistaken_for_a_key():
     assert pd.clean_sources([source(settings={'url': 'https://x.test/a?api_key={key}&city=x'})])
+
+
+def test_a_site_that_dribbles_does_not_hold_up_the_display(monkeypatch):
+    listener = socket.create_server(('127.0.0.1', 0))
+    stop = threading.Event()
+
+    def dribble():
+        client, _ = listener.accept()
+        with client:
+            client.recv(4096)
+            client.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n')
+            try:
+                while not stop.wait(0.05):
+                    client.sendall(b'1')
+            except OSError:
+                pass
+    thread = threading.Thread(target=dribble, daemon=True)
+    thread.start()
+    monkeypatch.setattr(pd, 'TIMEOUT', 0.3)
+    began = time.monotonic()
+    try:
+        with pytest.raises(pd.DataError, match='too long'):
+            pd.fetch_url({'url': f'http://127.0.0.1:{listener.getsockname()[1]}/'}, pd.Context())
+        assert time.monotonic() - began < 3
+    finally:
+        stop.set()
+        thread.join(5)
+        listener.close()
+
+
+def test_a_compressed_answer_is_read_whole(server):
+    body = json.dumps({'rows': [str(n) * 9 for n in range(30000)]}).encode()
+    server.routes['/z'] = (200, {'Content-Encoding': 'gzip'}, gzip.compress(body))
+    assert pd.fetch_url({'url': server.url + '/z'}, pd.Context()) == json.loads(body)
+
+
+def test_a_key_cannot_be_part_of_the_site_name():
+    # Every connection error names the site.
+    with pytest.raises(pd.DataError) as error:
+        pd.fetch_url({'url': 'https://{key}.example.invalid/x', 'api_key': 'sesame'}, pd.Context())
+    assert 'sesame' not in str(error.value)
+
+
+def test_a_live_game_is_fetched_at_every_poll(sports, monkeypatch):
+    used = {}
+    monkeypatch.setattr(pd, 'get_espn_scoreboard', lambda *a, **k: used.update(k) or {'events': []})
+    with contextlib.suppress(pd.DataError):
+        pd.fetch_sports({'league': 'nfl', 'team': 'TB'}, pd.Context(Cache()))
+    assert used['max_age'] < pd.MIN_REFRESH
 
 
 # ── Keeping values fresh ─────────────────────────────────────────────────────
@@ -308,6 +366,22 @@ def test_values_survive_a_restart_but_not_a_change_of_settings(running):
     r.plugin.config = {'feed_url': 'https://other.test/'}
     again.update()  # at once, not when next due
     assert r.calls[-1]['url'] == 'https://other.test/' and again.values() == {'feed_temp': pd.MISSING}
+
+
+def test_values_fetched_with_one_key_are_not_shown_for_another(running):
+    r = running
+    r.plugin.config = {'feed_api_key': 'mine'}
+    r.data.update()
+    r.answer['value'] = pd.DataError('refused')
+    r.plugin.config = {'feed_api_key': 'theirs'}
+    r.data.update()
+    assert r.data.values() == {'feed_temp': pd.MISSING}
+    restarted = r.start()
+    restarted.update()
+    assert restarted.values() == {'feed_temp': pd.MISSING}
+    r.plugin.config = {'feed_api_key': 'mine'}
+    r.data.update()
+    assert r.data.values() == {'feed_temp': '71'}
 
 
 # ── The generated plugin ─────────────────────────────────────────────────────

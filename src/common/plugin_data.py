@@ -21,10 +21,12 @@ Rules every source follows:
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import keyword
 import logging
+import math
 import re
 import socket
 import time
@@ -34,6 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 
 import requests
+from urllib3.exceptions import HTTPError as Urllib3Error, TimeoutError as Urllib3Timeout
 
 from src.common.api_helper import DEFAULT_HTTP_HEADERS
 from src.common.espn_dates import get_espn_scoreboard
@@ -204,15 +207,17 @@ class DataError(Exception):
 
 # ── Values ────────────────────────────────────────────────────────────────────
 
-_NUMBER_RE = re.compile(r'[-+]?\d[\d,]*(?:\.\d+)?|[-+]?\.\d+')
+_NUMBER_RE = re.compile(r'[-+]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?')
 
 
 def to_number(value: Any, default: float = 0.0) -> float:
     """The first number in a value: ``'72°'`` is 72, ``'$1,204.50'`` 1204.5."""
     if isinstance(value, (int, float)):
-        return float(value)
-    match = _NUMBER_RE.search(str(value if value is not None else ''))
-    return float(match.group().replace(',', '')) if match else default
+        number = float(value)
+    else:
+        match = _NUMBER_RE.search(str(value if value is not None else ''))
+        number = float(match.group().replace(',', '')) if match else default
+    return number if math.isfinite(number) else default
 
 
 _SMALL_FONT = {'°': '', '–': '-', '—': '-', '−': '-', '’': "'", '‘': "'", '“': '"', '”': '"',
@@ -347,6 +352,16 @@ def _web_url(url: Any) -> str:
     return text
 
 
+def site_of(url: Any) -> Any:
+    """What a key belongs to: scheme, host and port. None if not an address."""
+    try:
+        parts = urlsplit(str(url or '').strip())
+        port = parts.port or {'http': 80, 'https': 443}.get(parts.scheme)
+        return (parts.scheme, parts.hostname, port) if parts.hostname else None
+    except ValueError:
+        return None
+
+
 def _get_user_url(url: str, headers: Dict[str, str], ctx: Context) -> Any:
     """GET an address the user typed: bounded in size, time and redirects.
 
@@ -373,15 +388,17 @@ def _get_user_url(url: str, headers: Dict[str, str], ctx: Context) -> Any:
                 if response.status_code >= 400:
                     raise DataError(f'The site answered with an error ({response.status_code}).')
                 body = bytearray()
-                for chunk in response.iter_content(65536):
+                # read1 returns what has arrived. iter_content waits for a full
+                # chunk, so a site sending a byte a second would never time out.
+                while chunk := response.raw.read1(65536, decode_content=True):
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise DataError('That address returns too much data (over 3 MB).')
                     if time.monotonic() > deadline:
                         raise DataError('The site took too long to answer.')
-        except requests.Timeout as exc:
+        except (requests.Timeout, Urllib3Timeout) as exc:
             raise DataError('The site took too long to answer.') from exc
-        except (requests.RequestException, UnicodeError) as exc:
+        except (requests.RequestException, Urllib3Error, UnicodeError) as exc:
             raise DataError(f'Could not connect to {parts.hostname}.') from exc
         try:
             return json.loads(body)
@@ -488,7 +505,8 @@ def fetch_sports(settings: Dict[str, Any], ctx: Context, fields: Any = None) -> 
     team = _find_team(settings, ctx)
     sport, league = path.split('/', 1)
     try:
-        board = get_espn_scoreboard(None, sport, league, cache_manager=ctx.cache, max_age=45,
+        board = get_espn_scoreboard(None, sport, league, cache_manager=ctx.cache,
+                                    max_age=MIN_REFRESH - 5,  # older, or every other poll reads the cache
                                     timeout=TIMEOUT)
     except (requests.RequestException, ValueError) as exc:
         raise DataError('Could not reach ESPN for the scoreboard.') from exc
@@ -682,6 +700,9 @@ def fetch_homeassistant(settings: Dict[str, Any], ctx: Context, fields: Any = No
 def fetch_url(settings: Dict[str, Any], ctx: Context, fields: Any = None) -> Any:
     url, key = _web_url(settings.get('url')), str(settings.get('api_key') or '').strip()
     headers = {}
+    if '{key}' in (urlsplit(url).hostname or ''):
+        # Errors name the site, and so would show the key.
+        raise DataError('The key cannot be part of the site name.')
     if '{key}' in url:
         if not key:
             raise DataError('This address needs its API key.')
@@ -861,7 +882,8 @@ class PluginData:
         self.plugin = plugin
         self._clock = clock
         self._state: Dict[str, Dict[str, Any]] = {
-            s['id']: {'values': {}, 'at': 0.0, 'due': 0.0, 'failures': 0, 'using': None, 'error': None}
+            s['id']: {'values': {}, 'at': 0.0, 'due': 0.0, 'failures': 0, 'using': None, 'error': None,
+                      'account': ''}
             for s in sources}
 
     def _settings(self, source: Dict[str, Any]) -> Dict[str, Any]:
@@ -895,7 +917,8 @@ class PluginData:
             context = context or self._context()
             if settings != state['using']:
                 # Another team or city: the old values are wrong, not just old.
-                state.update(values={}, at=0.0, due=0.0, failures=0, using=settings, error=None)
+                state.update(values={}, at=0.0, due=0.0, failures=0, using=settings, error=None,
+                             account=self._account(source, settings))
                 self._restore(source, state, settings, context)
             if now < state['due']:
                 continue
@@ -915,17 +938,27 @@ class PluginData:
                 refresh = _sports_refresh(payload, refresh)
             state.update(values=field_values(source, payload), at=now, due=now + refresh, failures=0, error=None)
             context.store(self._cache_key(source), {
-                'using': self._public(source, settings), 'values': state['values'], 'at': now})
+                'using': self._public(source, settings), 'account': state['account'], 'values': state['values'], 'at': now})
 
     @staticmethod
     def _public(source: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
         secret = {s['key'] for s in CATALOG[source['type']]['settings'] if s['type'] == 'secret'}
         return {k: v for k, v in settings.items() if k not in secret}
 
+    def _account(self, source: Dict[str, Any], settings: Dict[str, Any]) -> str:
+        """Tells one key from another without revealing it, so that values
+        fetched with one key are not shown after changing to another."""
+        public = self._public(source, settings)
+        private = json.dumps({k: str(v) for k, v in settings.items() if k not in public and v}, sort_keys=True)
+        if private == '{}':
+            return ''
+        return hashlib.pbkdf2_hmac('sha256', private.encode(), self._cache_key(source).encode(), 20_000).hex()
+
     def _restore(self, source: Dict[str, Any], state: Dict[str, Any], settings: Dict[str, Any],
                  context: Context) -> None:
         saved = context.cached(self._cache_key(source), MAX_STALE)
         if (isinstance(saved, dict) and saved.get('using') == self._public(source, settings)
+                and saved.get('account') == state['account']
                 and isinstance(saved.get('values'), dict)):
             state.update(values=saved['values'], at=to_number(saved.get('at')))
 

@@ -1,10 +1,15 @@
 """Keeping and passing on plugins made in the Composer: shared ZIPs, drafts,
 backups, and how the Plugin Manager lists them."""
 import ast
+import contextlib
 import copy
 import io
 import json
+import tempfile
+import threading
+import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +17,7 @@ import flask
 import pytest
 
 from src import backup_manager
+from src.config_manager import ConfigManager
 from src.plugin_system import composer_designs as D
 from src.plugin_system.store_manager import PluginStoreManager
 from web_interface.blueprints import composer as C
@@ -231,6 +237,81 @@ def test_drafts_stay_in_their_folder(web, slug):
     assert (web.root / 'config' / 'config.json').exists()
 
 
+def test_two_browsers_cannot_both_take_a_free_name(tmp_path, monkeypatch):
+    write = D.atomic_write_text
+
+    def slowly(path, text):
+        time.sleep(0.1)
+        write(path, text)
+    monkeypatch.setattr(D, 'atomic_write_text', slowly)
+
+    def attempt(_):
+        try:
+            return D.save_draft(tmp_path / 'drafts', design())['slug']
+        except D.DraftExists:
+            return 'refused'
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(attempt, range(2))) == ['my-clock', 'refused']
+
+
+def test_a_draft_saved_again_elsewhere_survives_installing_the_older_one(web):
+    first = save(web, DESIGN).get_json()['saved_at']
+    newer = save(web, DESIGN, 'my-clock').get_json()['saved_at']
+    where = '/composer/api/drafts/my-clock'
+    assert web.client.get(where).get_json()['saved_at'] == newer
+    assert web.client.delete(f'{where}?saved_at={first!r}').status_code == 404
+    assert web.client.delete(f'{where}?saved_at={newer!r}').status_code == 200
+
+
+# ── Saved keys and someone else's design ─────────────────────────────────────
+
+@pytest.fixture
+def keys(web, monkeypatch):
+    """A plugin with its settings and API key saved, as after using it."""
+    config = web.root / 'config'
+    (config / 'config.json').write_text(json.dumps(
+        {'my-clock': {'enabled': True, 'feed_url': 'https://api.example.com/x', 'label': 'mine'}}))
+    (config / 'config_secrets.json').write_text(json.dumps(
+        {'my-clock': {'feed_api_key': 'SESAME'}, 'other': {'token': 'T'}}))
+    monkeypatch.setattr(C.composer_bp, 'config_manager', ConfigManager(
+        str(config / 'config.json'), str(config / 'config_secrets.json')))
+    return lambda name: json.loads((config / name).read_text())
+
+
+def test_a_saved_key_is_not_given_to_another_site(web, keys):
+    other = design()
+    other['dataModel']['dataSources'][0]['settings']['url'] = 'https://evil.example/x'
+    answer = share(web, json.dumps(other).encode(), install='1')
+    assert answer.status_code == 200 and answer.get_json()['key_removed'] is True
+    assert keys('config_secrets.json') == {'my-clock': {}, 'other': {'token': 'T'}}
+    assert keys('config.json')['my-clock'] == {'enabled': True, 'label': 'mine'}
+
+
+def test_a_new_version_for_the_same_site_keeps_the_key(web, keys):
+    same = design()
+    same['dataModel']['dataSources'][0]['settings']['url'] = 'https://api.example.com/v2?units=f'
+    answer = share(web, json.dumps(same).encode(), install='1')
+    assert answer.status_code == 200 and answer.get_json()['key_removed'] is False
+    assert keys('config_secrets.json')['my-clock'] == {'feed_api_key': 'SESAME'}
+
+
+def test_nothing_is_installed_when_the_key_cannot_be_removed(web, keys, monkeypatch):
+    def fail(*args):
+        raise OSError('disk full')
+    monkeypatch.setattr(C.composer_bp.config_manager, 'save_raw_file_content', fail)
+    other = design()
+    other['dataModel']['dataSources'][0]['settings']['url'] = 'https://evil.example/x'
+    assert share(web, json.dumps(other).encode(), install='1').status_code == 500
+    assert not (web.plugins / 'my-clock').exists()
+
+
+def test_nothing_is_installed_that_the_next_start_would_delete(web, monkeypatch):
+    web.store.record_uninstalled_plugin('my-clock')
+    monkeypatch.setattr(web.store, '_write_uninstalled_registry', lambda ids: False)
+    assert share(web, json.dumps(DESIGN).encode(), install='1').status_code == 500
+    assert not (web.plugins / 'my-clock').exists()
+
+
 # ── Backups ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -265,12 +346,57 @@ def test_a_backup_brings_back_plugins_and_drafts_made_here(web, fresh):
     assert (fresh / 'config' / 'composer_drafts' / 'half-done.json').exists()
 
 
+def test_plugins_go_to_the_directory_the_restored_config_names(web, fresh):
+    web.client.post('/composer/api/install', json=DESIGN)
+    (fresh / 'config' / 'config.json').write_text('{"plugin_system": {"plugins_directory": "elsewhere"}}')
+    result = backup_manager.restore_backup(backup_manager.create_backup(web.root, web.root / 'out'), fresh)
+    assert result.success, result.errors
+    assert [p.name for p in (fresh / 'plugin-repos').iterdir()] == ['my-clock']  # and nothing left behind
+    assert not (fresh / 'elsewhere').exists()
+
+
+def test_two_restores_at_once_do_not_mix(web, fresh, monkeypatch):
+    """The second starts when the first has copied one file, and copies nothing
+    until the first is done."""
+    web.client.post('/composer/api/install', json=DESIGN)
+    archive = backup_manager.create_backup(web.root, web.root / 'out')
+    copy_file = backup_manager.shutil.copyfile
+    second_began, first_done = threading.Event(), threading.Event()
+    first, second = backup_manager.RestoreResult(), backup_manager.RestoreResult()
+    with tempfile.TemporaryDirectory() as tmp:
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(tmp)
+
+        def restore(result):
+            backup_manager._restore_made_plugins(Path(tmp), fresh / 'plugin-repos', result)
+        other = threading.Thread(target=restore, args=(second,))
+
+        def copyfile(*args, **kwargs):
+            if threading.current_thread() is other:
+                second_began.set()
+                first_done.wait(5)
+                return copy_file(*args, **kwargs)
+            done = copy_file(*args, **kwargs)
+            if not other.ident:
+                other.start()
+                assert second_began.wait(5)
+            return done
+        monkeypatch.setattr(backup_manager.shutil, 'copyfile', copyfile)
+        restore(first)
+        first_done.set()
+        other.join(5)
+    original = {p.name for p in (web.plugins / 'my-clock').iterdir()}
+    assert first.made_plugins == ['my-clock'] and second.made_plugins == []
+    assert {p.name for p in (fresh / 'plugin-repos' / 'my-clock').iterdir()} == original
+    assert [p.name for p in (fresh / 'plugin-repos').iterdir()] == ['my-clock']
+
+
 def test_a_restore_leaves_an_installed_plugin_alone(web):
     web.client.post('/composer/api/install', json=DESIGN)
     archive = backup_manager.create_backup(web.root, web.root / 'out')
     (web.plugins / 'my-clock' / 'manager.py').write_text('# newer')
     result = backup_manager.restore_backup(archive, web.root)
-    assert result.success and result.made_plugins == []
+    assert result.success and result.made_plugins == [] and result.made_plugins_kept == ['my-clock']
     assert (web.plugins / 'my-clock' / 'manager.py').read_text() == '# newer'
 
 

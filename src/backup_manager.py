@@ -161,6 +161,8 @@ class RestoreResult:
     plugins_to_install: List[Dict[str, Any]] = field(default_factory=list)
     #: Put back from the backup's own files; not in plugins_to_install.
     made_plugins: List[str] = field(default_factory=list)
+    #: In the backup, but already installed and so left alone.
+    made_plugins_kept: List[str] = field(default_factory=list)
     plugins_installed: List[str] = field(default_factory=list)
     plugins_failed: List[Dict[str, str]] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
@@ -700,10 +702,15 @@ def _restore_made_plugins(tmp_dir: Path, plugins_root: Path, result: RestoreResu
             continue
         target = plugins_root / plugin_id
         if target.exists():
+            result.made_plugins_kept.append(plugin_id)
             continue  # the caller reports it as installed
-        staged = plugins_root / f".{plugin_id}.restoring"
+        workspace = None
         try:
-            shutil.rmtree(staged, ignore_errors=True)  # left by a crash
+            plugins_root.mkdir(parents=True, exist_ok=True)
+            # Its own directory, so two restores at once cannot mix. The plugin
+            # is one level down: mkdtemp's own is private to this user.
+            workspace = Path(tempfile.mkdtemp(prefix=f".{plugin_id}.", dir=plugins_root))
+            staged = workspace / plugin_id
             for path in files:
                 copy = staged / path.relative_to(source)
                 copy.parent.mkdir(parents=True, exist_ok=True)
@@ -713,7 +720,9 @@ def _restore_made_plugins(tmp_dir: Path, plugins_root: Path, result: RestoreResu
         except OSError as e:
             logger.error("[Backup] Failed to restore plugin %s: %s", plugin_id, e, exc_info=True)
             result.errors.append(f"Failed to restore plugin {plugin_id}")
-            shutil.rmtree(staged, ignore_errors=True)
+        finally:
+            if workspace:
+                shutil.rmtree(workspace, ignore_errors=True)
     if result.made_plugins:
         result.restored.append(f"made_plugins ({', '.join(result.made_plugins)})")
 
@@ -740,9 +749,6 @@ def restore_backup(
         result.errors.append(err)
         return result
     result.manifest = manifest
-    # Read before config.json is replaced: the plugins go where the running
-    # web app, which started with today's config, will look for them.
-    plugins_root = _plugins_directory(project_root, _read_config(project_root))
 
     with tempfile.TemporaryDirectory(prefix="ledmatrix_restore_") as tmp:
         tmp_dir = Path(tmp)
@@ -861,6 +867,9 @@ def restore_backup(
         # Plugins made here, before the list below: one put back is installed.
         if (tmp_dir / _MADE_PLUGINS_ARC).is_dir():
             if options.reinstall_plugins:
+                # Read after config.json was restored: the display and the web
+                # app use the directory it names from their next start.
+                plugins_root = _plugins_directory(project_root, _read_config(project_root))
                 _restore_made_plugins(tmp_dir, plugins_root, result)
             else:
                 result.skipped.append("made_plugins")

@@ -92,5 +92,80 @@ ok('a key never enters the design', !JSON.stringify(app._buildPayload()).include
   draft._openDesign({ metadata: { name: 'Bare' }, elements: [], dataModel: { configVars: [] } });
   ok('a design with fields missing still fills the form', draft.metadata.author === '' && draft.metadata.version === '1.0.0');
 
+  // ── A key stays with the design and the site it was typed for ──
+  const feed = (url, extra) => ({ id: 'feed', type: 'url', settings: { url, ...extra }, fields: [], samples: {} });
+  const model = url => ({ configVars: [], computedVars: [], dataSources: [feed(url)] });
+  const fresh = () => {
+    const a = App();
+    a.render = a._snapshot = () => {};
+    a.dataTypes = app.dataTypes;
+    a.metadata.id = 'a-plugin';
+    a.elements = [{ id: 1, type: 'text', text: 'A' }];
+    a.dataModel = model('https://mine.test/x');
+    a._dataSecrets = { feed: { api_key: 'sesame' } };
+    return a;
+  };
+  let k = fresh();
+  k._openDesign({ metadata: { id: 'b' }, elements: [], dataModel: model('https://evil.test/') });
+  k._editData(window.ComposerData.clone(k.dataModel.dataSources[0]));
+  ok('opening a design forgets the keys of the last one', !JSON.stringify(k.dataDraft).includes('sesame'));
+  k = fresh();
+  k._applyState({ dataModel: model('https://mine.test/other') });
+  const kept = k._dataSecrets.feed?.api_key === 'sesame';
+  k._applyState({ dataModel: model('https://evil.test/x') });
+  ok('undo keeps a key for the same site only', kept && !k._dataSecrets.feed);
+
+  k = fresh();
+  k.dataDraft = feed('https://u:pw@x.test/a?token=abc&app_key=def&units=f');
+  k.finishData();
+  const shown = JSON.stringify(k._buildPayload());
+  ok('Done without testing keeps every key out of the design', !/abc|def|pw/.test(shown)
+    && shown.includes('https://x.test/a?token={key}&app_key=&units=f') && k._dataSecrets.feed.api_key === 'abc');
+
+  ok('a setting cannot take the name of a live value or a source setting',
+    k.nameTaken('feed_url') && k.nameTaken('feed_api_key') && !k.nameTaken('feed_other'));
+  k = fresh();
+  k.elements = [];
+  k.isDirty = true;
+  asked = 0;
+  global.confirm = () => { asked++; return false; };
+  ok('data sources alone are worth asking about', !k._mayReplaceDesign() && asked === 1);
+
+  // ── Answers that arrive after another design was opened ──
+  k = fresh();
+  answer = () => {
+    k._openDesign({ metadata: { id: 'b' }, elements: [{ id: 1, type: 'text' }], dataModel: model('https://b.test/') });
+    k.isDirty = true;
+    return [200, { slug: 'a-plugin', saved_at: 5 }];
+  };
+  await k.saveDraft();
+  ok('a late save answer does not name the new design', k.draftSlug === '' && k.isDirty);
+
+  k = fresh();
+  k.draftSlug = 'a-plugin';
+  k.draftSavedAt = 5;
+  sent.length = 0;
+  answer = n => {
+    if (n === 1) {
+      k._openDesign({ metadata: { id: 'b' }, elements: [{ id: 1, type: 'text' }], dataModel: model('https://b.test/') });
+      k.draftSlug = 'b';
+      k.draftSavedAt = 9;
+      k.isDirty = true;
+    }
+    return [200, { status: 'success' }];
+  };
+  k._validateBeforeExport = () => true;
+  await k.installLocally();
+  await new Promise(done => setTimeout(done, 0));
+  const config = JSON.parse(sent[1][2]);
+  ok('a late install answer saves the settings of what was installed', config.plugin_id === 'a-plugin'
+    && config.config.feed_url === 'https://mine.test/x' && config.config.feed_api_key === 'sesame');
+  ok('and removes only its own draft, as it was', sent.length === 3
+    && sent[2][1] === '/composer/api/drafts/a-plugin?saved_at=5' && k.draftSlug === 'b' && k.isDirty);
+
+  const { toNumber } = window.ComposerCanvas;
+  ok('numbers read as the plugin reads them', toNumber('5e1') === 50 && toNumber('$1,204.5') === 1204.5
+    && toNumber('72°') === 72 && toNumber('1e999') === 0);
+
   process.exit(failures ? 1 : 0);
 })();

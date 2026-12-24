@@ -153,10 +153,14 @@ def backup_restore():
 
     # A plugin put back from the backup must also leave the uninstalled list,
     # or the next start of the web app deletes it again.
-    if result.made_plugins:
+    # That includes one found installed: an earlier restore may have failed here.
+    if result.made_plugins or result.made_plugins_kept:
         store = getattr(api_v3, 'plugin_store_manager', None)
-        if store:
-            store.forget_uninstalled_plugin(*result.made_plugins)
+        made = [*result.made_plugins, *result.made_plugins_kept]
+        if store and not store.forget_uninstalled_plugin(*made):
+            result.success = False
+            result.errors.append('These plugins may be deleted at the next restart, because the list of '
+                                 f"uninstalled plugins could not be updated: {', '.join(made)}. Restore again")
         if api_v3.plugin_catalog:
             api_v3.plugin_catalog.discover_plugins()
 

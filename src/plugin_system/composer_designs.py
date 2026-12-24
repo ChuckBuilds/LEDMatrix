@@ -7,7 +7,9 @@ installing a shared plugin runs no code its sender wrote.
 """
 import io
 import json
+import os
 import re
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -23,6 +25,7 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_MEMBERS = 200
 MAX_DRAFTS = 100
 
+_DRAFTS_LOCK = threading.Lock()
 _SLUG_RE = re.compile(r'\A[a-z0-9][a-z0-9-]{0,62}\Z')
 
 
@@ -32,6 +35,14 @@ class DesignError(ValueError):
     def __init__(self, user_message: str):
         super().__init__(user_message)
         self.user_message = user_message
+
+
+class DraftExists(DesignError):
+    """Another draft has the name."""
+
+    def __init__(self, slug: str) -> None:
+        super().__init__('Another draft has that name.')
+        self.slug = slug
 
 
 def check_design(data: Any) -> Dict[str, Any]:
@@ -47,7 +58,7 @@ def check_design(data: Any) -> Dict[str, Any]:
     return data
 
 
-def without_secrets(design: Dict[str, Any]) -> Dict[str, Any]:
+def shareable(design: Dict[str, Any]) -> Dict[str, Any]:
     """A copy that can be stored or shared: no API key, nothing unknown."""
     state: Dict[str, Any] = json.loads(json.dumps(design))
     state.pop('_force', None)
@@ -83,7 +94,7 @@ def read_shared(blob: bytes) -> Dict[str, Any]:
         data = json.loads(blob.decode('utf-8'))
     except (ValueError, RecursionError) as exc:
         raise DesignError('That file is not a plugin made in the Plugin Composer.') from exc
-    return without_secrets(check_design(data))
+    return shareable(check_design(data))
 
 
 def _design_member(blob: bytes) -> bytes:
@@ -134,7 +145,11 @@ def draft_slug(design: Dict[str, Any]) -> str:
 
 def _draft_path(root: Path, slug: str) -> Optional[Path]:
     """The path of a draft, or None for a name no draft can have."""
-    return root / f'{slug}.json' if _SLUG_RE.match(slug or '') else None
+    if not _SLUG_RE.match(slug or ''):
+        return None
+    base = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(base, f'{slug}.json'))
+    return Path(path) if path.startswith(base + os.sep) else None
 
 
 def list_drafts(root: Path) -> List[Dict[str, Any]]:
@@ -159,32 +174,46 @@ def load_draft(root: Path, slug: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def save_draft(root: Path, design: Any, replacing: str = '') -> str:
-    """Save a draft under its plugin's id, returning that name.
+def save_draft(root: Path, design: Any, replacing: str = '') -> Dict[str, Any]:
+    """Save a draft under its plugin's id, returning its name and time.
 
     ``replacing`` is the draft this session opened or last saved. Any other
-    draft that has the name raises FileExistsError rather than being lost.
+    draft that has the name raises DraftExists rather than being lost.
     """
-    state = without_secrets(check_design(design))
+    state = shareable(check_design(design))
     slug = draft_slug(state)
-    text = json.dumps({'saved_at': time.time(), 'design': state}, indent=2, ensure_ascii=False)
+    saved_at = time.time()
+    text = json.dumps({'saved_at': saved_at, 'design': state}, indent=2, ensure_ascii=False)
     if len(text.encode('utf-8')) > MAX_DESIGN_BYTES:
         raise DesignError('This design is too large to save.')
-    path = root / f'{slug}.json'
-    if path.exists() and slug != replacing:
-        raise FileExistsError(slug)
-    root.mkdir(parents=True, exist_ok=True)
-    if not path.exists() and len(list(root.glob('*.json'))) >= MAX_DRAFTS:
-        raise DesignError(f'There are already {MAX_DRAFTS} drafts. Delete one first.')
-    atomic_write_text(path, text)
-    if replacing and replacing != slug:
-        delete_draft(root, replacing)  # renamed
-    return slug
+    path = _draft_path(root, slug)
+    if path is None:
+        raise DesignError('This design cannot be saved under that name.')
+    with _DRAFTS_LOCK:  # two browsers saving at once must not both find the name free
+        if path.exists() and slug != replacing:
+            raise DraftExists(slug)
+        root.mkdir(parents=True, exist_ok=True)
+        if not path.exists() and len(list(root.glob('*.json'))) >= MAX_DRAFTS:
+            raise DesignError(f'There are already {MAX_DRAFTS} drafts. Delete one first.')
+        atomic_write_text(path, text)
+        if replacing and replacing != slug:
+            _delete(root, replacing)  # renamed
+    return {'slug': slug, 'saved_at': saved_at}
 
 
-def delete_draft(root: Path, slug: str) -> bool:
+def _delete(root: Path, slug: str) -> bool:
     path = _draft_path(root, slug)
     if path is None or not path.is_file():
         return False
     path.unlink()
     return True
+
+
+def delete_draft(root: Path, slug: str, saved_at: Optional[float] = None) -> bool:
+    """Delete a draft; with ``saved_at``, only if it was not saved again since."""
+    with _DRAFTS_LOCK:
+        if saved_at is not None:
+            document = load_draft(root, slug)
+            if document is None or document['saved_at'] != saved_at:
+                return False
+        return _delete(root, slug)

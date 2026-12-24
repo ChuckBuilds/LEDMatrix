@@ -45,6 +45,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
 from src.common import plugin_data
+from src.exceptions import ConfigError
 from src.plugin_system import composer_designs as designs
 
 logger = logging.getLogger(__name__)
@@ -863,7 +864,7 @@ def _composer_state(payload: dict) -> str:
     An API key must never be in it: this file goes into the ZIP people share.
     The page does not send one, so this is for anything else that might.
     """
-    return json.dumps(designs.without_secrets(payload), indent=2, ensure_ascii=False)
+    return json.dumps(designs.shareable(payload), indent=2, ensure_ascii=False)
 
 
 def _remove_dir(path: Path) -> None:
@@ -961,6 +962,44 @@ def install_locally():
     return _install_design(data, force=bool(data.get('_force', False)))
 
 
+def _drop_settings_for_another_site(plugin_id: str, data: dict) -> bool:
+    """Forget a source's saved settings unless they are for the same site.
+
+    Settings outlive the plugin they were entered for, and are found by name.
+    A design from someone else can use the same names with its own address,
+    and would then be sent the key saved here. Returns whether a key was removed.
+    """
+    manager = getattr(composer_bp, 'config_manager', None)
+    sources = [s for s in plugin_data.clean_sources((data.get('dataModel') or {}).get('dataSources'))
+               if s['settings'].keys() & {'url', 'address'}]  # the rest go to sites of ours, without a key
+    if manager is None or not sources:
+        return False
+    keys_file = manager.get_secrets_path()
+    if os.path.exists(keys_file) and not os.access(keys_file, os.R_OK):
+        raise OSError('the saved keys cannot be read')  # reads as empty, but the display can read it
+    main, private = manager.get_raw_file_content('main'), manager.get_raw_file_content('secrets')
+    saved = {name: content[plugin_id] for name, content in (('main', main), ('secrets', private))
+             if isinstance(content.get(plugin_id), dict)}
+    changed, key_removed = set(), False
+    for source in sources:
+        spec = plugin_data.CATALOG[source['type']]['settings']
+        address = 'url' if 'url' in source['settings'] else 'address'
+        before = saved.get('main', {}).get(f"{source['id']}_{address}")
+        if before and plugin_data.site_of(before) == plugin_data.site_of(source['settings'][address]):
+            continue
+        for setting in spec:
+            for name, section in saved.items():
+                if section.pop(f"{source['id']}_{setting['key']}", None):
+                    changed.add(name)
+                    key_removed = key_removed or setting['type'] == 'secret'
+    # The keys first: without its address a key is harmless, not the reverse.
+    if 'secrets' in changed:
+        manager.save_raw_file_content('secrets', private)
+    if 'main' in changed:
+        manager.save_raw_file_content('main', main)
+    return key_removed
+
+
 def _install_design(data: dict, force: bool):
     """Generate a design's plugin and install it, disabled until the user enables it."""
     if not composer_bp.plugins_dir:
@@ -993,17 +1032,24 @@ def _install_design(data: dict, force: bool):
             'message': f'Plugin "{plugin_id}" is already installed.',
         }), 409
 
+    # An id uninstalled earlier is on a list whose directories the web app
+    # deletes at every start; leaving it there would delete this plugin.
+    store = getattr(composer_bp, 'plugin_store_manager', None)
+    if store and not store.forget_uninstalled_plugin(plugin_id):
+        return jsonify({'status': 'error', 'message': 'Could not update the list of uninstalled plugins, '
+                                                      'so nothing was installed. Is the disk full?'}), 500
+    try:
+        key_removed = _drop_settings_for_another_site(plugin_id, data)
+    except (ConfigError, OSError) as exc:
+        logger.error('Could not check the saved settings of %s: %s', plugin_id, exc)
+        return jsonify({'status': 'error', 'message': 'Could not update the saved settings, '
+                                                      'so nothing was installed.'}), 500
+
     try:
         _write_plugin(target, files)
     except OSError as exc:
         logger.error('Failed to write plugin files for %s: %s', plugin_id, exc)
         return jsonify({'status': 'error', 'message': 'Failed to write plugin files'}), 500
-
-    # An id uninstalled earlier is on a list whose directories the web app
-    # deletes at every start; leaving it there would delete this plugin.
-    store = getattr(composer_bp, 'plugin_store_manager', None)
-    if store:
-        store.forget_uninstalled_plugin(plugin_id)
 
     # Trigger plugin discovery so it shows up in the Plugin Manager immediately
     if composer_bp.plugin_catalog:
@@ -1016,6 +1062,7 @@ def _install_design(data: dict, force: bool):
         'status': 'success',
         'message': f'Plugin "{plugin_id}" installed successfully.',
         'plugin_id': plugin_id,
+        'key_removed': key_removed,
     })
 
 
@@ -1068,16 +1115,15 @@ def draft_save():
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
     try:
-        slug = designs.save_draft(_drafts_root(), data.get('design'), str(data.get('replacing') or ''))
-    except FileExistsError as exc:
-        return jsonify({'status': 'exists', 'slug': str(exc),
-                        'message': 'Another draft has that name.'}), 409
+        saved = designs.save_draft(_drafts_root(), data.get('design'), str(data.get('replacing') or ''))
+    except designs.DraftExists as exc:
+        return jsonify({'status': 'exists', 'slug': exc.slug, 'message': exc.user_message}), 409
     except designs.DesignError as exc:
         return jsonify({'status': 'error', 'message': exc.user_message}), 422
     except OSError as exc:
         logger.error('composer: could not save a draft: %s', exc)
         return jsonify({'status': 'error', 'message': 'Could not write the draft'}), 500
-    return jsonify({'status': 'success', 'slug': slug})
+    return jsonify({'status': 'success', **saved})
 
 
 @composer_bp.route('/api/drafts/<slug>')
@@ -1085,13 +1131,13 @@ def draft_get(slug):
     document = designs.load_draft(_drafts_root(), slug)
     if document is None:
         return jsonify({'status': 'error', 'message': 'Draft not found'}), 404
-    return jsonify({'status': 'success', 'design': document['design']})
+    return jsonify({'status': 'success', 'design': document['design'], 'saved_at': document['saved_at']})
 
 
 @composer_bp.route('/api/drafts/<slug>', methods=['DELETE'])
 def draft_delete(slug):
     try:
-        found = designs.delete_draft(_drafts_root(), slug)
+        found = designs.delete_draft(_drafts_root(), slug, request.args.get('saved_at', type=float))
     except OSError as exc:
         logger.error('composer: could not delete a draft: %s', exc)
         return jsonify({'status': 'error', 'message': 'Could not delete the draft'}), 500

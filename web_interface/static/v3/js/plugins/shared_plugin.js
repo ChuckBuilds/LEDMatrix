@@ -36,7 +36,11 @@
     async function install(file, ask) {
         const { plugin } = await send(file);
         if (!ask(describe(plugin))) return null;
-        await send(file, plugin.installed ? { install: '1', overwrite: '1' } : { install: '1' });
+        const done = await send(file, plugin.installed ? { install: '1', overwrite: '1' } : { install: '1' });
+        if (done.key_removed) {
+            return `Installed "${plugin.name}". It uses a different address, so the API key saved before was removed. `
+                + 'Enter one in its settings.';
+        }
         return plugin.installed
             ? `Replaced "${plugin.name}".`
             : `Installed "${plugin.name}". Turn it on above, and check its settings.`;

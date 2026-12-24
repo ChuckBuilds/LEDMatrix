@@ -291,7 +291,8 @@ export function restore(ctx) {
     const button = ctx.state.els.restoreButton;
     if (button.disabled) return Promise.resolve(false); // one already running
     const win = ctx.root.ownerDocument.defaultView;
-    if (!win.confirm('Restore from this backup? Current configuration will be overwritten.')) {
+    if (!win.confirm('Restore from this backup? Current configuration will be overwritten.\n\n'
+        + 'Only restore a backup you trust: it can add plugins, which run as programs on this device.')) {
         return Promise.resolve(false);
     }
     const options = {};

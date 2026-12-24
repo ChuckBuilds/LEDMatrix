@@ -16,7 +16,8 @@ window.ComposerData = (() => {
   'use strict';
 
   const MISSING = '--';
-  const KEY_PARAM = /([?&][^=&#]*(?:api_?key|app_?id|key|token|secret|password|auth)=)([^&#]+)/i;
+  // As _KEY_PARAM_RE in plugin_data.py.
+  const KEY_PARAM = /([?&](?:[^=&#]*[_-])?(?:api_?key|app_?id|key|token|secret|password|auth)=)(?!\{key\})([^&#]+)/i;
 
   // Alpine's proxies cannot go through structuredClone; this is plain JSON data.
   function clone(value) {
@@ -42,12 +43,27 @@ window.ComposerData = (() => {
   // "…?appid=abc" -> the key goes to its own box, so it is not shared.
   function moveKeyOut(settings) {
     const match = KEY_PARAM.exec(settings.url || '');
-    if (!match || match[2].includes('{key}')) return false;
+    if (!match) return false;
     let key = match[2];
     try { key = decodeURIComponent(key); } catch { /* not encoded */ }
     settings.api_key = key;
     settings.url = settings.url.replace(match[0], () => `${match[1]}{key}`);
     return true;
+  }
+
+  // An address has one place for a key. Anything else secret in it (a second
+  // key, or user:password@) is cut, so that it is never stored or shared.
+  function cutOtherKeys(settings) {
+    const before = settings.url || '';
+    let url = before.replace(/^([a-z]+:\/\/)[^/?#]*@/i, '$1');
+    while (KEY_PARAM.test(url)) url = url.replace(KEY_PARAM, '$1');
+    settings.url = url;
+    return url !== before;
+  }
+
+  // What a key belongs to. Null for a source that has no address yet.
+  function siteOf(source) {
+    try { return new URL(source.settings.url || source.settings.address).origin; } catch { return null; }
   }
 
   // The first gap in a grid of small-text lines, so added values do not pile up.
@@ -103,6 +119,25 @@ window.ComposerData = (() => {
         ...(this.dataModel?.configVars || []),
       ];
     },
+    // A source's own settings become plugin settings, named after it.
+    _sourceSettingNames(source) {
+      const spec = this.dataTypes[source.type];
+      const names = spec ? spec.settings.map(s => s.key) : [...Object.keys(source.settings || {}), 'api_key'];
+      return names.map(name => `${source.id}_${name}`);
+    },
+    // Whether a new setting of the design would share its name with something.
+    nameTaken(key) {
+      return this.bindable().some(v => v.key === key)
+        || this.dataModel.dataSources.some(s => this._sourceSettingNames(s).includes(key));
+    },
+    // Undo can bring back a source with another address, even another design's.
+    // It must not come with the key typed for this one.
+    _dropKeysForOtherSites(before) {
+      for (const old of before) {
+        const now = this.dataModel.dataSources.find(s => s.id === old.id);
+        if (now && siteOf(now) !== siteOf(old)) this._dataSecrets = without(this._dataSecrets, old.id);
+      }
+    },
     dataSamples() {
       const out = {};
       for (const s of this.dataModel?.dataSources || []) {
@@ -146,7 +181,9 @@ window.ComposerData = (() => {
       const spec = this.dataTypes[type];
       const ids = this.dataModel.dataSources.map(s => s.id);
       let id = spec.id;
-      for (let n = 2; ids.includes(id); n++) id = `${spec.id}${n}`;
+      const vars = this.dataModel.configVars.map(v => v.key);
+      const clash = () => ids.includes(id) || this._sourceSettingNames({ id, type }).some(k => vars.includes(k));
+      for (let n = 2; clash(); n++) id = `${spec.id}${n}`;
       const settings = {};
       for (const s of spec.settings) if (s.type !== 'secret') settings[s.key] = s.default ?? '';
       this._editData({ id, type, settings, refresh: spec.refresh, fields: [], samples: {} });
@@ -286,6 +323,12 @@ window.ComposerData = (() => {
     // Copy the draft into the design, without any key.
     _saveDataDraft({ always = false } = {}) {
       const draft = this.dataDraft;
+      if (draft.type === 'url') {
+        moveKeyOut(draft.settings);  // Done can be clicked without Get data
+        if (cutOtherKeys(draft.settings)) {
+          this._setStatus('An address can hold one key. The other was removed from it.', 'warning');
+        }
+      }
       const list = this.dataModel.dataSources;
       const index = list.findIndex(s => s.id === draft.id);
       if (index < 0 && !always) return;
@@ -344,10 +387,10 @@ window.ComposerData = (() => {
     // Settings go to the installed plugin: keys because the design never holds
     // them, the rest because values saved by an earlier install would win over
     // the design's (a changed team would not change).
-    async _saveDataSettings(pluginId, isNew) {
+    async _saveDataSettings(pluginId, sources, secrets, isNew) {
       const config = {};
-      for (const s of this.dataModel.dataSources) {
-        for (const [name, value] of Object.entries({ ...s.settings, ...(this._dataSecrets[s.id] || {}) })) {
+      for (const s of sources) {
+        for (const [name, value] of Object.entries({ ...s.settings, ...(secrets[s.id] || {}) })) {
           config[`${s.id}_${name}`] = value;
         }
       }
@@ -368,5 +411,5 @@ window.ComposerData = (() => {
     },
   };
 
-  return { state, methods, formatSample, moveKeyOut, freeSpot };
+  return { state, methods, clone, formatSample, moveKeyOut, freeSpot };
 })();
