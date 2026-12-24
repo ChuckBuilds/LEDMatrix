@@ -6,6 +6,7 @@ Python, which is never read: the plugin is generated again from the design, so
 installing a shared plugin runs no code its sender wrote.
 """
 import io
+import ipaddress
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from src.common import plugin_data
@@ -82,6 +83,83 @@ def shareable(design: Dict[str, Any]) -> Dict[str, Any]:
     return state
 
 
+# ── The store ─────────────────────────────────────────────────────────────────
+
+def for_store(design: Dict[str, Any]) -> Dict[str, Any]:
+    """``design`` as anyone can use it, or DesignError if nobody else could.
+
+    A location is left for each person to fill in, and values fetched while
+    designing are replaced by the examples: they say where the author lives.
+    """
+    state = shareable(design)
+    if not str(state['metadata'].get('description') or '').strip():
+        raise DesignError('Write a description first: it is what people see in the store.')
+    for source in (state.get('dataModel') or {}).get('dataSources') or []:
+        kind, settings = source['type'], source['settings']
+        if kind == 'homeassistant':
+            raise DesignError('Home Assistant values are from your own home, so this plugin would not work for '
+                              'anyone else. Share it as a ZIP instead.')
+        if kind == 'url' and _is_private(str(settings.get('url') or '')):
+            raise DesignError('The web address is on your own network, so this plugin would not work for anyone else.')
+        if 'location' in settings:
+            settings['location'] = ''
+        examples = {json.dumps(f['path']): f['sample'] for f in plugin_data.CATALOG[kind]['fields']}
+        if examples:
+            source['samples'] = {f['key']: examples.get(json.dumps(f.get('path')), plugin_data.MISSING)
+                                 for f in source.get('fields') or [] if f.get('key')}
+    return state
+
+
+def _is_private(address: str) -> bool:
+    try:
+        host = urlsplit(address).hostname or ''
+    except ValueError:
+        return True
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return '.' not in host.rstrip('.') or host.rstrip('.').endswith(('.local', '.lan', '.internal', '.home.arpa'))
+
+
+def design_size(design: Dict[str, Any]) -> Tuple[int, int]:
+    """The display the design was made on. Things are placed by the pixel, so
+    a smaller one cuts it off."""
+    match = re.fullmatch(r'([0-9]{1,4})[x×]([0-9]{1,4})', str(design.get('preset') or ''))
+    width, height = (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+    return (width, height) if width and height else (128, 32)
+
+
+def render_sizes(size: Tuple[int, int]) -> List[List[int]]:
+    """What the store's render check should use: its own sizes that fit."""
+    from src.plugin_system.testing.sizes import DEFAULT_TEST_SIZES
+    fitting = [s for s in DEFAULT_TEST_SIZES if s[0] >= size[0] and s[1] >= size[1]]
+    return [list(s) for s in dict.fromkeys([size, *fitting])]
+
+
+def readme(design: Dict[str, Any]) -> str:
+    metadata = design['metadata']
+    width, height = design_size(design)
+    lines = [f"# {metadata['name']}", '', str(metadata['description']).strip(), '',
+             f'Made for a {width}×{height} display. It needs one at least that size.', '', '## Settings', '',
+             '| Setting | What it does |', '|---|---|',
+             '| `enabled` | Turns the plugin on |', '| `display_duration` | Seconds on screen |']
+
+    def cell(text: Any) -> str:
+        return ' '.join(str(text or '').split()).replace('|', '\\|')
+
+    model = design.get('dataModel') or {}
+    for var in model.get('configVars') or []:
+        lines.append(f"| `{cell(var.get('key'))}` | {cell(var.get('description') or var.get('label'))} |")
+    for source in model.get('dataSources') or []:
+        for setting in plugin_data.CATALOG[source['type']]['settings']:
+            text = setting['label'] + (f". {setting['help']}" if setting.get('help') else '')
+            lines.append(f"| `{source['id']}_{setting['key']}` | {cell(text)} |")
+    found = contacts(design)
+    lines += ['', '## Data', '', f"Gets data from: {', '.join(found)}." if found else 'Uses no online data.', '',
+              'Made with the LEDMatrix Plugin Composer. Open it there to change the design.', '']
+    return '\n'.join(lines)
+
+
 # ── Shared files ──────────────────────────────────────────────────────────────
 
 def read_shared(blob: bytes) -> Dict[str, Any]:
@@ -129,6 +207,8 @@ def contacts(design: Dict[str, Any]) -> List[str]:
         entry = f'{label} ({host})' if host else label
         if entry not in found:
             found.append(entry)
+    if any(str(el.get('picture') or '').startswith('team/') for el in design.get('elements') or []):
+        found.append('Team logos (ESPN)')
     return found
 
 

@@ -38,6 +38,7 @@ Rules for the package:
 | [`path_safety`](#path_safety) | Turn request-supplied names into safe paths | No, core-internal | n/a |
 | [`permission_utils`](#permission_utils) | File modes and shared-group ownership | Rarely | — |
 | [`plugin_data`](#plugin_data) | Live data for plugins made in the Plugin Composer | Generated plugins | 3.10.0 |
+| [`plugin_pictures`](#plugin_pictures) | Team logos and weather icons for plugins made in the Plugin Composer | Generated plugins | 3.10.0 |
 | [`render_gate`](#render_gate) | Keep background Python off the GIL while the panel swaps | No, core-internal | n/a |
 | [`scroll_config`](#scroll_config) | Plugin scroll config → configured `ScrollHelper` | Yes (scrollers) | 3.4.0 |
 | [`scroll_helper`](#scroll_helper) | Pre-rendered horizontal scrolling | Yes | — |
@@ -229,6 +230,13 @@ to draw. `to_number('72°')` reads the number in such a text. Source types
 (sports, weather, crypto, Home Assistant, any JSON address) are in `CATALOG`
 and `FETCHERS`. Written for the plugins the Composer generates; see
 [docs/PLUGIN_COMPOSER.md](../../docs/PLUGIN_COMPOSER.md).
+
+### plugin_pictures
+
+[`plugin_pictures.py`](plugin_pictures.py). `Pictures(plugin, fixed)`:
+`update(values)` downloads team logos that are missing and never raises,
+`draw(name, x, y, width, height)` draws one in proportion. A picture is named
+`weather/clear-day` or `team/nfl/27/TB`; no other name reaches a file.
 
 ### render_gate
 

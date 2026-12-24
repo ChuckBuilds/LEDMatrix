@@ -145,6 +145,10 @@
       <i class="fas" :class="generateStatus === 'working' ? 'fa-spinner fa-spin' : 'fa-download'"></i>
       <span class="hidden md:inline">ZIP</span>
     </button>
+    <button class="btn-secondary text-xs" @click="openSubmit()" title="Submit this plugin to the plugin store">
+      <i class="fas fa-store"></i>
+      <span class="hidden md:inline">Submit</span>
+    </button>
     <button class="btn-primary text-xs"
             @click="installLocally()" :disabled="installStatus === 'working'"
             title="Install on this device">
@@ -502,6 +506,7 @@
                    'fas fa-arrows-alt-h':    el.type === 'marquee',
                    'fas fa-tachometer-alt':  el.type === 'gauge',
                    'fas fa-chart-bar':       el.type === 'sparkline',
+                   'fas fa-image':           el.type === 'picture',
                    'fas fa-star-half-alt':   el.type === 'pips',
                    'fas fa-tag':             el.type === 'section',
                  }"></i>
@@ -781,10 +786,10 @@
                   <input type="text" class="prop-input" id="text-content-input"
                          x-model="selectedElement.text" @input="isDirty=true; render()">
                   <!-- Config var insert buttons -->
-                  <template x-if="bindable().length > 0">
+                  <template x-if="textValues().length > 0">
                     <div class="flex flex-wrap gap-0.5 mt-0.5">
                       <span class="text-gray-400 mr-0.5" style="font-size:0.55rem;line-height:18px">insert:</span>
-                      <template x-for="cv in bindable()" :key="cv.key">
+                      <template x-for="cv in textValues()" :key="cv.key">
                         <button class="px-1 py-0.5 rounded text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200"
                                 style="font-size:0.55rem;font-family:monospace"
                                 :title="'Insert {' + cv.key + '}'"
@@ -857,11 +862,11 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in bindable()" :key="cv.key">
+                    <template x-for="cv in textValues()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
-                  <p x-show="bindable().length === 0"
+                  <p x-show="textValues().length === 0"
                      class="text-xs text-yellow-600 mt-0.5">
                     <i class="fas fa-exclamation-triangle"></i> Connect live data or add a setting first
                   </p>
@@ -1232,11 +1237,11 @@
                   <span class="prop-label">Bound variable (0–100%)</span>
                   <select class="prop-input" x-model="selectedElement.binding.key" @change="isDirty=true">
                     <option value="">— select —</option>
-                    <template x-for="cv in bindable()" :key="cv.key">
+                    <template x-for="cv in textValues()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
-                  <p x-show="bindable().length === 0" class="text-xs text-yellow-600 mt-0.5">
+                  <p x-show="textValues().length === 0" class="text-xs text-yellow-600 mt-0.5">
                     <i class="fas fa-exclamation-triangle"></i> Connect live data or add a setting first
                   </p>
                 </div>
@@ -1299,7 +1304,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in bindable()" :key="cv.key">
+                    <template x-for="cv in textValues()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1427,7 +1432,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in bindable()" :key="cv.key">
+                    <template x-for="cv in textValues()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1513,6 +1518,65 @@
               </div>
             </template>
 
+            <!-- ── PICTURE ────────────────────────────────────────────── -->
+            <template x-if="selectedElement.type === 'picture'">
+              <div class="space-y-2" x-init="loadPictureChoices()">
+                <div>
+                  <label class="prop-label" for="picture-value">Shows</label>
+                  <select class="prop-input" id="picture-value" @change="choosePictureValue($event.target.value)">
+                    <option value="" :selected="!selectedElement.binding.key"
+                            x-text="selectedElement.picture ? 'The picture chosen below' : '— select —'"></option>
+                    <template x-for="f in pictureValues()" :key="f.key">
+                      <option :value="f.key" :selected="selectedElement.binding.key === f.key"
+                              x-text="(f.label || f.key) + ' (live)'"></option>
+                    </template>
+                  </select>
+                  <p class="text-xs text-gray-400 mt-0.5" x-show="pictureValues().length === 0">
+                    Connect Sports scores or Weather for a logo or icon that follows the data, or choose one below.</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="prop-label" for="picture-width">Width (px)</label>
+                    <input type="number" class="prop-input" id="picture-width" min="1" max="512"
+                           x-model.number="selectedElement.width" @input="isDirty=true; render()">
+                  </div>
+                  <div>
+                    <label class="prop-label" for="picture-height">Height (px)</label>
+                    <input type="number" class="prop-input" id="picture-height" min="1" max="512"
+                           x-model.number="selectedElement.height" @input="isDirty=true; render()">
+                  </div>
+                </div>
+                <div>
+                  <label class="prop-label" for="picture-league">Team logo</label>
+                  <select class="prop-input" id="picture-league" x-model="pictureLeague" @change="loadPictureTeams()">
+                    <template x-for="o in (dataTypes.sports?.settings[0].options || [])" :key="o[0]">
+                      <option :value="o[0]" :selected="o[0] === pictureLeague" x-text="o[1]"></option>
+                    </template>
+                  </select>
+                  <select class="prop-input mt-1" aria-label="Team" @change="choosePicture($event.target.value)">
+                    <option value="">— team —</option>
+                    <template x-for="t in pictureTeams" :key="t.id">
+                      <option :value="t.picture" :selected="t.picture === selectedElement.picture" x-text="t.name"></option>
+                    </template>
+                  </select>
+                </div>
+                <div>
+                  <label class="prop-label" for="picture-icon">Icon</label>
+                  <input type="text" class="prop-input" id="picture-icon" placeholder="Search: rain, moon, wind…" x-model="pictureFilter">
+                  <div class="flex flex-wrap gap-1 mt-1 overflow-y-auto" style="max-height:140px">
+                    <template x-for="name in visibleIcons()" :key="name">
+                      <button type="button" @click="choosePicture('weather/' + name)" :title="name.replace(/-/g, ' ')"
+                              :aria-label="name.replace(/-/g, ' ')" :aria-pressed="selectedElement.picture === 'weather/' + name"
+                              style="background:#111;border-radius:3px;padding:2px"
+                              :style="selectedElement.picture === 'weather/' + name ? 'outline:2px solid #3b82f6' : ''">
+                        <img :src="pictureUrl('weather/' + name)" alt="" width="24" height="24" loading="lazy" style="object-fit:contain">
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+
             <!-- ── SPARKLINE ──────────────────────────────────────────── -->
             <template x-if="selectedElement.type === 'sparkline'">
               <div class="space-y-2">
@@ -1521,7 +1585,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in bindable()" :key="cv.key">
+                    <template x-for="cv in textValues()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1588,7 +1652,7 @@
                   <select class="prop-input" x-model="selectedElement.binding.key"
                           @change="isDirty=true; render()">
                     <option value="">— select —</option>
-                    <template x-for="cv in bindable()" :key="cv.key">
+                    <template x-for="cv in textValues()" :key="cv.key">
                       <option :value="cv.key" x-text="cv.key + ' (' + cv.type + ')'"></option>
                     </template>
                   </select>
@@ -1801,7 +1865,13 @@
                         :aria-pressed="isDataRowUsed(row)" @click="toggleDataRow(row)">
                   <i class="fas w-4" :class="isDataRowUsed(row) ? 'fa-check text-green-600' : 'fa-plus text-gray-300'"></i>
                   <span class="flex-1 min-w-0 truncate text-gray-600" x-text="row.label" :title="row.label"></span>
-                  <span class="font-mono text-gray-800 truncate" style="max-width: 45%" x-text="row.value"></span>
+                  <template x-if="isPictureName(row.value)">
+                    <img :src="pictureUrl(row.value)" alt="" width="20" height="20" loading="lazy"
+                         style="background:#111;object-fit:contain;border-radius:2px">
+                  </template>
+                  <template x-if="!isPictureName(row.value)">
+                    <span class="font-mono text-gray-800 truncate" style="max-width: 45%" x-text="row.value"></span>
+                  </template>
                 </button>
               </template>
             </div>
@@ -1975,6 +2045,37 @@
   </div>
 
   <!-- Keyboard shortcuts modal -->
+  <div x-show="showSubmitModal" class="modal-overlay" role="dialog" aria-labelledby="submit-title"
+       @keydown.escape.window="showSubmitModal=false" @click.self="showSubmitModal=false">
+    <div class="modal-box w-96">
+      <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-800" id="submit-title">Submit to the store</h3>
+        <button class="text-gray-400 hover:text-gray-600" aria-label="Close" @click="showSubmitModal=false"><i class="fas fa-times"></i></button>
+      </div>
+      <div class="p-5 space-y-3 text-xs text-gray-600">
+        <p>A maintainer looks at each plugin before it is added. You need a free GitHub account, and what you post is public.</p>
+        <div>
+          <p class="font-semibold text-gray-700 mb-1">1. Download the plugin</p>
+          <button class="btn-secondary" @click="downloadSubmission()" :disabled="submitStatus === 'working'">
+            <i class="fas" :class="submitStatus === 'working' ? 'fa-spinner fa-spin' : (submitStatus === 'done' ? 'fa-check' : 'fa-download')"></i>
+            <span x-text="metadata.id + '.zip'"></span>
+          </button>
+          <p class="text-red-600 mt-1" role="status" x-text="submitMessage"></p>
+          <p class="text-gray-400 mt-1">API keys and your weather location are left out. Your team and other settings stay as the defaults.</p>
+        </div>
+        <div>
+          <p class="font-semibold text-gray-700 mb-1">2. Post it on GitHub</p>
+          <p class="mb-1">The form opens filled in. Drag the ZIP into it, then post.</p>
+          <template x-if="showSubmitModal && submitStatus === 'done'">
+            <a class="btn-primary" :href="submissionUrl()" target="_blank" rel="noopener noreferrer">
+              <i class="fab fa-github"></i> Open GitHub</a>
+          </template>
+          <span class="text-gray-400" x-show="submitStatus !== 'done'">Download it first.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div x-show="showHelpModal" class="modal-overlay"
        @keydown.escape.window="showHelpModal=false" @click.self="showHelpModal=false">
     <div class="modal-box p-6 w-96">
@@ -2009,10 +2110,10 @@
 </div><!-- /#app -->
 
 <script>window.COMPOSER_PANEL = {{ (panel or (128, 32)) | tojson }};</script>
-<script src="/static/v3/js/composer/composer-canvas.js?v=27"></script>
-<script src="/static/v3/js/composer/composer-data.js?v=27"></script>
-<script src="/static/v3/js/composer/composer-drafts.js?v=27"></script>
-<script src="/static/v3/js/composer/composer-app.js?v=27"></script>
+<script src="/static/v3/js/composer/composer-canvas.js?v=28"></script>
+<script src="/static/v3/js/composer/composer-data.js?v=28"></script>
+<script src="/static/v3/js/composer/composer-drafts.js?v=28"></script>
+<script src="/static/v3/js/composer/composer-app.js?v=28"></script>
 <script defer src="/static/v3/js/alpinejs.min.js"></script>
 <script>
 // Alpine CDN fallback

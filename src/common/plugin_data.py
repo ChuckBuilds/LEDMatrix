@@ -84,8 +84,9 @@ LEAGUES: Dict[str, Tuple[str, str]] = {
 _CURRENCY_SIGNS = {'USD': '$', 'EUR': '€', 'GBP': '£'}
 
 
-def _field(name: str, label: str, sample: str, number: bool = False) -> Dict[str, Any]:
-    return {'path': [name], 'key': name, 'label': label, 'sample': sample, 'number': number}
+def _field(name: str, label: str, sample: str, number: bool = False, picture: bool = False) -> Dict[str, Any]:
+    field = {'path': [name], 'key': name, 'label': label, 'sample': sample, 'number': number}
+    return {**field, 'picture': True} if picture else field
 
 
 #: What the Composer offers. Settings become plugin settings, fields become
@@ -117,6 +118,10 @@ CATALOG: Dict[str, Dict[str, Any]] = {
             _field('date', 'Game date', 'Sun 12/27'),
             _field('time', 'Start time', '1:00 PM'),
             _field('starts', 'Start time (for Countdown)', '1798394400', True),
+            _field('team_logo', 'My team logo', 'team/nfl/27/TB', picture=True),
+            _field('opponent_logo', 'Opponent logo', 'team/nfl/1/ATL', picture=True),
+            _field('away_logo', 'Away team logo', 'team/nfl/27/TB', picture=True),
+            _field('home_logo', 'Home team logo', 'team/nfl/1/ATL', picture=True),
         ],
     },
     'weather': {
@@ -141,6 +146,8 @@ CATALOG: Dict[str, Dict[str, Any]] = {
             _field('tomorrow_condition', 'Tomorrow', 'Rain'),
             _field('tomorrow_high', "Tomorrow's high", '77°', True),
             _field('tomorrow_low', "Tomorrow's low", '60°', True),
+            _field('icon', 'Weather icon', 'weather/clear-day', picture=True),
+            _field('tomorrow_icon', "Tomorrow's icon", 'weather/rain', picture=True),
         ],
     },
     'crypto': {
@@ -194,6 +201,17 @@ _WMO = {
     71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow', 80: 'Showers', 81: 'Showers',
     82: 'Heavy showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Storms', 96: 'Storms',
     99: 'Storms',
+}
+
+#: Icons in assets/weather; {} is day or night.
+_WMO_ICONS = {
+    0: 'clear-{}', 1: 'partly-cloudy-{}', 2: 'partly-cloudy-{}', 3: 'overcast', 45: 'fog', 48: 'fog',
+    51: 'drizzle', 53: 'drizzle', 55: 'drizzle', 56: 'sleet', 57: 'sleet',
+    61: 'rain', 63: 'rain', 65: 'rain', 66: 'sleet', 67: 'sleet',
+    71: 'snow', 73: 'snow', 75: 'snow', 77: 'snow',
+    80: 'partly-cloudy-{}-rain', 81: 'partly-cloudy-{}-rain', 82: 'rain',
+    85: 'partly-cloudy-{}-snow', 86: 'snow', 95: 'thunderstorms-rain', 96: 'thunderstorms-rain',
+    99: 'thunderstorms-rain',
 }
 
 
@@ -418,9 +436,9 @@ def _league(settings: Dict[str, Any]) -> str:
 
 
 def teams(league: str, ctx: Context) -> List[Dict[str, str]]:
-    """``[{id, abbr, name}]`` for a league, by name; kept for a month."""
+    """``[{id, abbr, name, logo}]`` for a league, by name; kept for a month."""
     path = _league({'league': league})
-    key = f"plugin_data:teams:{path.replace('/', '_')}"
+    key = f"plugin_data:teams2:{path.replace('/', '_')}"  # 2: with logos
     found = ctx.cached(key, _TEAMS_MAX_AGE)
     if isinstance(found, list) and found:
         return found
@@ -431,7 +449,8 @@ def teams(league: str, ctx: Context) -> List[Dict[str, str]]:
         team = row.get('team') or {}
         if team.get('id') and team.get('abbreviation'):
             found.append({'id': str(team['id']), 'abbr': str(team['abbreviation']),
-                          'name': str(team.get('displayName') or team['abbreviation'])})
+                          'name': str(team.get('displayName') or team['abbreviation']),
+                          'logo': str(lookup(team, ['logos', 0, 'href']) or '')})
     found.sort(key=lambda t: t['name'])
     if found:
         ctx.store(key, found)
@@ -448,6 +467,12 @@ def _find_team(settings: Dict[str, Any], ctx: Context) -> Dict[str, str]:
             if team[name].lower() == wanted:
                 return team
     raise DataError(f"There is no team \"{str(settings['team'])[:40]}\" in {LEAGUES[settings['league']][1]}.")
+
+
+def team_picture(league: str, team_id: Any, abbr: Any) -> str:
+    """The name plugin_pictures knows a team's logo by, or '' for no team (TBD)."""
+    short = re.sub(r'[^A-Z0-9]', '', str(abbr or '').upper().replace('&', 'AND'))[:12]
+    return f'team/{league}/{team_id}/{short}' if short and str(team_id).isdecimal() else ''
 
 
 def _event_teams(event: Any) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -518,7 +543,8 @@ def fetch_sports(settings: Dict[str, Any], ctx: Context, fields: Any = None) -> 
         summary = str(lookup(info, ['team', 'record', 'items', 0, 'summary']) or '')
     blank = {f['key']: '' for f in CATALOG['sports']['fields']}
     if not event:
-        return {**blank, 'team': team['abbr'], 'record': summary, 'status': 'No game', 'state': 'none'}
+        return {**blank, 'team': team['abbr'], 'record': summary, 'status': 'No game', 'state': 'none',
+                'team_logo': team_picture(settings['league'], team['id'], team['abbr'])}
 
     competition, sides = _event_teams(event)
     mine = next((s for s in sides if str(lookup(s, ['team', 'id'])) == team['id']), {})
@@ -542,6 +568,9 @@ def fetch_sports(settings: Dict[str, Any], ctx: Context, fields: Any = None) -> 
     def abbr(side):
         return str(lookup(side, ['team', 'abbreviation']) or '')
 
+    def logo(side):
+        return team_picture(settings['league'], lookup(side, ['team', 'id']), abbr(side))
+
     return {
         'team': team['abbr'], 'score': _score(mine, started), 'record': _record(mine) or summary,
         'opponent': abbr(other), 'opponent_score': _score(other, started),
@@ -550,6 +579,8 @@ def fetch_sports(settings: Dict[str, Any], ctx: Context, fields: Any = None) -> 
         'away': abbr(away), 'away_score': _score(away, started),
         'matchup': f'{abbr(away)} @ {abbr(home)}', 'status': status, 'state': state,
         'date': day, 'time': clock, 'starts': begins or '',
+        'team_logo': team_picture(settings['league'], team['id'], team['abbr']),
+        'opponent_logo': logo(other), 'away_logo': logo(away), 'home_logo': logo(home),
     }
 
 
@@ -614,6 +645,10 @@ def fetch_weather(settings: Dict[str, Any], ctx: Context, fields: Any = None) ->
         text = _WMO.get(code, '') if isinstance(code, int) else ''
         return {'Clear': 'Sunny', 'Mostly clear': 'Mostly sunny'}.get(text, text) if day else text
 
+    def icon(code, day=True):
+        name = _WMO_ICONS.get(code, '') if isinstance(code, int) else ''
+        return f"weather/{name.format('day' if day else 'night')}" if name else ''
+
     def of_day(name, index, unit='°'):
         return whole(lookup(daily, [name, index]), unit)
 
@@ -628,6 +663,8 @@ def fetch_weather(settings: Dict[str, Any], ctx: Context, fields: Any = None) ->
         'tomorrow_condition': sky(lookup(daily, ['weather_code', 1])),
         'tomorrow_high': of_day('temperature_2m_max', 1), 'tomorrow_low': of_day('temperature_2m_min', 1),
         'location': place['name'],
+        'icon': icon(now.get('weather_code'), bool(now.get('is_day', 1))),
+        'tomorrow_icon': icon(lookup(daily, ['weather_code', 1])),
     }
 
 

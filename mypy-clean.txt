@@ -29,6 +29,7 @@ src/common/logo_helper.py
 src/common/path_safety.py
 src/common/permission_utils.py
 src/common/plugin_data.py
+src/common/plugin_pictures.py
 src/common/render_gate.py
 src/common/scroll_config.py
 src/common/snapshot_policy.py

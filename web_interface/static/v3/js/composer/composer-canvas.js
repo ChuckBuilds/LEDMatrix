@@ -33,7 +33,7 @@ window.ComposerCanvas = (() => {
   //: the two had drifted, so handles appeared on five shapes that could not
   //: actually be resized.
   const RESIZABLE_TYPES = ['rectangle', 'rounded_rectangle', 'ellipse', 'arc',
-                           'gauge', 'sparkline'];
+                           'gauge', 'sparkline', 'picture'];
 
   const DISPLAY_PRESETS = [
     { label: '64×32',   w: 64,  h: 32 },
@@ -66,6 +66,11 @@ window.ComposerCanvas = (() => {
       format: '%H:%M', font: 'press_start',
       r: 100, g: 255, b: 100,
       format2: '', lineSpacing: 2, textAlign: 'left',
+      xAnchor: null, yAnchor: null, minWidth: 0, locked: false, blink: false, visible: true,
+    },
+    picture: {
+      width: 24, height: 24, picture: '',
+      binding: { source: 'config', key: '', format: null },
       xAnchor: null, yAnchor: null, minWidth: 0, locked: false, blink: false, visible: true,
     },
     rectangle: {
@@ -259,6 +264,8 @@ window.ComposerCanvas = (() => {
       }
       case 'gauge':
         return { x: ax, y: ay, w: el.width ?? 32, h: el.height ?? 32 };
+      case 'picture':
+        return { x: ax, y: ay, w: el.width ?? 24, h: el.height ?? 24 };
       case 'sparkline':
         return { x: ax, y: ay, w: el.width ?? 40, h: el.height ?? 12 };
       case 'pips': {
@@ -327,6 +334,42 @@ window.ComposerCanvas = (() => {
       lx >= bb.x - PAD && lx <= bb.x + bb.w + PAD &&
       ly >= bb.y - PAD && ly <= bb.y + bb.h + PAD
     );
+  }
+
+  // ── Pictures ─────────────────────────────────────────────────────────
+  // name -> {image, ready}. A name is checked by the server; see
+  // src/common/plugin_pictures.py.
+  const _pictures = new Map();
+  let _onPicture = () => {};
+
+  function pictureUrl(name) {
+    return `/composer/api/pictures/${String(name).split('/').map(encodeURIComponent).join('/')}`;
+  }
+
+  function _picture(name) {
+    if (!/^(weather|team)\//.test(name || '')) return null;
+    let entry = _pictures.get(name);
+    if (!entry) {
+      entry = { image: new Image(), ready: false };
+      _pictures.set(name, entry);
+      entry.image.onload = () => { entry.ready = true; _onPicture(); };
+      entry.image.onerror = () => { setTimeout(() => _pictures.delete(name), 30000); };
+      entry.image.src = pictureUrl(name);
+    }
+    return entry.ready ? entry.image : null;
+  }
+
+  // Shrunk to the panel's own pixels first, so it looks as coarse as it will be.
+  function _drawPicture(ctx, image, box, s) {
+    const scale = Math.min(box.w / image.width, box.h / image.height);
+    const w = Math.max(1, Math.round(image.width * scale)), h = Math.max(1, Math.round(image.height * scale));
+    const small = document.createElement('canvas');
+    small.width = w; small.height = h;
+    const smallCtx = small.getContext('2d');
+    smallCtx.imageSmoothingQuality = 'high';
+    smallCtx.drawImage(image, 0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(small, (box.x + Math.floor((box.w - w) / 2)) * s, (box.y + Math.floor((box.h - h) / 2)) * s, w * s, h * s);
   }
 
   // ── Draw a single element ─────────────────────────────────────────────
@@ -535,6 +578,25 @@ window.ComposerCanvas = (() => {
               ? `rgb(${el.r},${el.g},${el.b})`
               : `rgb(${el.emptyR ?? 50},${el.emptyG ?? 50},${el.emptyB ?? 50})`;
             ctx.fillRect((ax + i * (ps + pg)) * s, ay * s, ps * s, ps * s);
+          }
+          break;
+        }
+
+        case 'picture': {
+          const box = getBoundingBox(el, matrixW, matrixH);
+          const name = el.picture || opts.previewValues?.[el.binding?.key];
+          const image = _picture(name);
+          if (image) {
+            _drawPicture(ctx, image, box, s);
+          } else {
+            ctx.strokeStyle = '#6b7280';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.strokeRect(box.x * s + 0.5, box.y * s + 0.5, box.w * s - 1, box.h * s - 1);
+            ctx.setLineDash([]);
+            ctx.font = `${6 * s}px monospace`;
+            ctx.fillStyle = '#9ca3af';
+            ctx.fillText(String(name || 'picture').split('/').pop().slice(0, 7), (box.x + 1) * s, (box.y + box.h / 2 + 2) * s);
           }
           break;
         }
@@ -833,7 +895,8 @@ window.ComposerCanvas = (() => {
   }
 
   return {
-    init, render, setGrid, updateCanvasSize,
+    init, render, setGrid, pictureUrl, onPicture: callback => { _onPicture = callback; },
+    updateCanvasSize,
     hitTest, getBoundingBox, computeActualPos, resolveAnchor,
     getResizeHandle, getCursorForHandle,
     smallText, toNumber: _number, ELEMENT_DEFAULTS, FONT_MAP, DISPLAY_PRESETS, RESIZABLE_TYPES,

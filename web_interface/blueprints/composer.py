@@ -44,7 +44,7 @@ import jsonschema
 from flask import Blueprint, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
-from src.common import plugin_data
+from src.common import plugin_data, plugin_pictures
 from src.exceptions import ConfigError
 from src.plugin_system import composer_designs as designs
 
@@ -149,7 +149,8 @@ def _to_class_name(name: str) -> str:
 _RESERVED_ATTRS = frozenset({
     'config', 'logger', 'display_manager', 'cache_manager', 'plugin_manager',
     'plugin_id', 'enabled', 'global_config', 'self', 'update', 'display',
-    'validate_config', 'get_info', 'cleanup',
+    'validate_config', 'get_info', 'cleanup', 'on_config_change',
+    '_data', '_sources', '_pictures', '_read_settings', '_get_display_values',
 })
 
 
@@ -266,13 +267,16 @@ def _aligned_x_expr(x_base_expr: str, text_align: str, char_count: int, char_w: 
     return x_base_expr
 
 
+#: The release after 3.9.0 is the first with plugin_data and plugin_pictures.
+_FIRST_VERSION_WITH_DATA = '3.10.0'
+
 #: Element types manager.py.j2 has a drawing branch for. Kept next to the
 #: preprocessor because the two must agree: a type here with no branch emits an
 #: empty block, and a type with a branch but missing here is silently dropped.
 _RENDERABLE_ELEMENT_TYPES = frozenset({
     'text', 'dynamic_text', 'clock', 'countdown', 'rectangle', 'arc',
     'ellipse', 'pixel', 'rounded_rectangle', 'pips', 'sparkline', 'gauge',
-    'marquee', 'progress_bar', 'line', 'divider',
+    'marquee', 'progress_bar', 'line', 'divider', 'picture',
 })
 
 
@@ -498,6 +502,18 @@ def _preprocess_elements(elements: list) -> list:
             p['y_expr'] = _compute_pos_expr(el.get('y', 0), y_anchor, 'height')
             p['blink'] = bool(el.get('blink', False))
 
+        elif t == 'picture':
+            p['x_expr'] = _compute_pos_expr(el.get('x', 0), x_anchor, 'width')
+            p['y_expr'] = _compute_pos_expr(el.get('y', 0), y_anchor, 'height')
+            p['box_width'] = _safe_int(el.get('width'), 24, 1, 512)
+            p['box_height'] = _safe_int(el.get('height'), 24, 1, 512)
+            # Either one picture for good, or the one a live value names.
+            p['picture'] = str(el.get('picture') or '')
+            p['binding_key'] = str((el.get('binding') or {}).get('key') or '')
+            if p['picture'] and not plugin_pictures.valid(p['picture']):
+                raise ComposerInputError('The design has a picture this version does not know. Choose another one.')
+            p['blink'] = bool(el.get('blink', False))
+
         elif t == 'pips':
             p['x_expr'] = _compute_pos_expr(el.get('x', 0), x_anchor, 'width')
             p['y_expr'] = _compute_pos_expr(el.get('y', 0), y_anchor, 'height')
@@ -696,6 +712,8 @@ def _generate_plugin_files(data: dict) -> dict:
         has_blink=has_blink,
         has_countdown=has_countdown,
         has_text_template=has_text_template,
+        has_pictures=any(p['type'] == 'picture' for p in processed),
+        fixed_pictures=list(dict.fromkeys(p['picture'] for p in processed if p.get('picture'))),
         bg_color=bg_color,
         sources_json=json.dumps(sources) if sources else '',
         data_names=', '.join(
@@ -732,8 +750,8 @@ def _generate_plugin_files(data: dict) -> dict:
         'last_updated': datetime.now().strftime('%Y-%m-%d'),
         'update_interval': update_interval,
         'default_duration': float(metadata.get('display_duration', 15)),
-        # No store has it, so Update has nothing to fetch. Remove this line
-        # from manifest.json when publishing the plugin.
+        # No store has it, so Update has nothing to fetch. "Submit to the
+        # store" leaves this out.
         'local_only': True,
         'versions': [
             {'released': datetime.now().strftime('%Y-%m-%d'), 'version': version}
@@ -1032,6 +1050,19 @@ def _drop_settings_for_another_site(plugin_id: str, data: dict) -> Tuple[bool, d
     return key_removed, removed
 
 
+def _show_new_version(plugin_id: str) -> dict:
+    """Have the display run the code just written over a plugin it has loaded.
+
+    The same as a store update does: reload it, or say a restart is needed.
+    """
+    from web_interface.blueprints import api_v3 as api
+    if getattr(api.api_v3, 'config_manager', None) is None:
+        return {}
+    enabled = api._plugin_enabled_in_config(plugin_id)
+    fields = api._reload_after_store_update(plugin_id, api._store_restart_fields('update', enabled))
+    return {**fields, 'enabled': enabled}
+
+
 def _install_design(data: dict, force: bool):
     """Generate a design's plugin and install it, disabled until the user enables it."""
     if not composer_bp.plugins_dir:
@@ -1077,6 +1108,7 @@ def _install_design(data: dict, force: bool):
         return jsonify({'status': 'error', 'message': 'Could not update the saved settings, '
                                                       'so nothing was installed.'}), 500
 
+    replaced = target.exists()
     try:
         _write_plugin(target, files)
     except OSError as exc:
@@ -1096,7 +1128,73 @@ def _install_design(data: dict, force: bool):
         'message': f'Plugin "{plugin_id}" installed successfully.',
         'plugin_id': plugin_id,
         'key_removed': key_removed,
+        **(_show_new_version(plugin_id) if replaced else {}),
     })
+
+
+@composer_bp.route('/api/submission', methods=['POST'])
+def submission():
+    """The ZIP to attach to a store submission. Nothing is sent from here."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    try:
+        design = designs.for_store(designs.check_design(data))
+        files = _generate_plugin_files(design)
+        plugin_id = design['metadata']['id'].strip()
+        manifest = json.loads(files['manifest.json'])
+        files['README.md'] = designs.readme(design)
+    except (ComposerInputError, designs.DesignError) as exc:
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        logger.warning('composer: could not prepare a submission: %r', exc)
+        return jsonify({'status': 'error', 'message': 'Could not prepare the plugin'}), 422
+    if request.args.get('update') != '1' and _in_store(plugin_id):
+        return jsonify({'status': 'exists', 'message': f'The store already has a plugin with the id "{plugin_id}".'}), 409
+    manifest.pop('local_only', None)
+    if 'src.common.plugin_' in files['manager.py']:
+        manifest['versions'][0]['ledmatrix_min_version'] = _FIRST_VERSION_WITH_DATA
+    size = designs.design_size(design)
+    manifest['requires'] = {'display_size': {'min_width': size[0], 'min_height': size[1]}}
+    files['test/harness.json'] = json.dumps({'sizes': designs.render_sizes(size)})
+    files['manifest.json'] = json.dumps(manifest, indent=2)
+    files[designs.STATE_NAME] = _composer_state(design)
+    return send_file(_pack_zip(files, plugin_id), mimetype='application/zip', as_attachment=True,
+                     download_name=f'{plugin_id}.zip')
+
+
+def _in_store(plugin_id: str) -> bool:
+    store = getattr(composer_bp, 'plugin_store_manager', None)
+    try:
+        registry = store.fetch_registry() if store else {}
+    except Exception as exc:  # noqa: BLE001 - offline: the reviewer will see it
+        logger.info('composer: could not check the store for %s: %s', plugin_id, exc)
+        return False
+    return any(p.get('id') == plugin_id for p in (registry or {}).get('plugins') or [])
+
+
+# ── Pictures ──────────────────────────────────────────────────────────────────
+
+@composer_bp.route('/api/pictures')
+def picture_list():
+    return jsonify({'status': 'success', 'icons': plugin_pictures.icon_names()})
+
+
+@composer_bp.route('/api/pictures/<path:ref>')
+def picture_get(ref):
+    """A picture for the canvas, as the plugin will draw it but full size."""
+    try:
+        plugin_pictures.ensure(ref, _data_context())
+        picture = plugin_pictures.open_picture(ref)
+    except Exception as exc:  # noqa: BLE001 - the canvas shows the name instead
+        logger.info('composer: no picture %r: %s', ref[:80], exc)
+        picture = None
+    if picture is None:
+        return '', 404
+    picture.thumbnail((256, 256))
+    out = io.BytesIO()
+    picture.save(out, 'PNG')
+    out.seek(0)
+    return send_file(out, mimetype='image/png', max_age=86400)
 
 
 # ── Shared plugins and drafts ─────────────────────────────────────────────────
@@ -1387,7 +1485,9 @@ def data_teams(league):
     if league not in plugin_data.LEAGUES:
         return jsonify({'status': 'error', 'message': 'Unknown league'}), 404
     try:
-        return jsonify({'status': 'success', 'teams': plugin_data.teams(league, _data_context())})
+        found = plugin_data.teams(league, _data_context())
+        return jsonify({'status': 'success', 'teams': [
+            {**t, 'picture': plugin_data.team_picture(league, t['id'], t['abbr'])} for t in found]})
     except plugin_data.DataError as exc:
         return jsonify({'status': 'error', 'message': exc.user_message}), 502
 

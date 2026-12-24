@@ -216,7 +216,7 @@ def test_a_reserved_attribute_config_key_is_refused(key):
                                  "update_interval_seconds"])
 def test_ordinary_config_keys_are_still_accepted(key):
     src = _generated(_with_key(key))
-    assert f"self.{key} = config.get(" in src
+    assert f"self.{key} = self.config.get(" in src
 
 
 def test_the_generated_config_assignment_does_not_precede_super_init():
@@ -224,8 +224,8 @@ def test_the_generated_config_assignment_does_not_precede_super_init():
     src = _generated(_with_key("brightness"))
     body = src.splitlines()
     super_at = next(i for i, line in enumerate(body) if "super().__init__(" in line)
-    assign_at = next(i for i, line in enumerate(body)
-                     if "self.brightness = config.get(" in line)
+    # The assignments are in _read_settings(), which __init__ calls.
+    assign_at = next(i for i, line in enumerate(body) if "self._read_settings()" in line)
     assert assign_at > super_at, (
         "config vars are assigned before super().__init__(); the reserved-name "
         "list assumes they land after it")

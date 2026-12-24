@@ -108,6 +108,10 @@ window.ComposerData = (() => {
       dataStatus: 'idle',     // idle | working | ok | error
       dataMessage: '',
       dataTeams: [],
+      pictureIcons: [],
+      pictureFilter: '',
+      pictureLeague: 'nfl',
+      pictureTeams: [],
       _dataSecrets: {},
       _dataRequest: 0,
     };
@@ -136,6 +140,19 @@ window.ComposerData = (() => {
         ...this.dataFields().map(f => ({ key: f.key, type: 'live' })),
         ...(this.dataModel?.configVars || []),
       ];
+    },
+    // What text, bars and gauges can show, and what a picture can.
+    textValues() {
+      const pictures = this.pictureValues().map(f => f.key);
+      return this.bindable().filter(v => !pictures.includes(v.key));
+    },
+    pictureValues() {
+      return (this.dataModel?.dataSources || []).flatMap(
+        s => (s.fields || []).filter(f => this._isPictureField(s.type, f)));
+    },
+    _isPictureField(type, field) {
+      const known = (this.dataTypes[type]?.fields || []).find(f => f.key === field.path?.[0]);
+      return Boolean(known ? known.picture : field.picture);
     },
     // A source's own settings become plugin settings, named after it.
     _sourceSettingNames(source) {
@@ -308,7 +325,7 @@ window.ComposerData = (() => {
       const base = `${draft.id}_${row.key}`;
       let key = base;
       for (let n = 2; taken.has(key); n++) key = `${base}_${n}`;
-      draft.fields.push({ key, path: row.path, label: row.label });
+      draft.fields.push({ key, path: row.path, label: row.label, ...(row.picture ? { picture: true } : {}) });
       draft.samples[key] = row.value;
       this._saveDataDraft({ always: true });
       this.addDataElement(key);
@@ -379,14 +396,59 @@ window.ComposerData = (() => {
 
     addDataElement(key, at = null) {
       const spot = at || freeSpot(this.elements, this.MATRIX_W, this.MATRIX_H);
-      this.addElement('dynamic_text');
+      const picture = this.pictureValues().some(f => f.key === key);
+      this.addElement(picture ? 'picture' : 'dynamic_text');
       const el = this.selectedElement;
       el.binding.key = key;
-      el.font = 'four_by_six';
+      if (picture) {
+        spot.y = Math.max(0, Math.min(spot.y, this.MATRIX_H - el.height));
+      } else {
+        el.font = 'four_by_six';
+      }
       el.label = this.dataFields().find(f => f.key === key)?.label || key;
       this._setStoredPos(el, spot);
       this._dataChanged();
     },
+    // ── Pictures that stay the same ───────────────────────────────────
+    pictureUrl(name) { return window.ComposerCanvas.pictureUrl(name); },
+    isPictureName(value) { return /^(weather|team)\//.test(value || ''); },
+    async loadPictureChoices() {
+      await this._loadDataTypes();
+      if (!this.pictureIcons.length) {
+        try {
+          const data = await (await fetch('/composer/api/pictures')).json();
+          this.pictureIcons = data.icons || [];
+        } catch { /* the live choices still work */ }
+      }
+      if (!this.pictureTeams.length) await this.loadPictureTeams();
+    },
+    async loadPictureTeams() {
+      const league = this.pictureLeague;
+      this.pictureTeams = [];
+      try {
+        const resp = await fetch(`/composer/api/data/teams/${encodeURIComponent(league)}`);
+        const data = await resp.json();
+        if (resp.ok && league === this.pictureLeague) this.pictureTeams = data.teams.filter(t => t.picture);
+      } catch { /* offline */ }
+    },
+    visibleIcons() {
+      const words = this.pictureFilter.trim().toLowerCase().replace(/\s+/g, '-');
+      return this.pictureIcons.filter(name => name.includes(words)).slice(0, 48);
+    },
+    choosePicture(name) {
+      const el = this.selectedElement;
+      if (!el || !this.isPictureName(name)) return;
+      el.picture = name;
+      el.binding.key = '';
+      this._dataChanged();
+    },
+    choosePictureValue(key) {
+      const el = this.selectedElement;
+      el.picture = '';
+      el.binding.key = key;
+      this._dataChanged();
+    },
+
     // Dragging a value from the panel onto the canvas.
     onDataDragStart(event, key) {
       event.dataTransfer.setData('application/x-composer-value', key);

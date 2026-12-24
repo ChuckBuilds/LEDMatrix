@@ -22,6 +22,9 @@ import json
 {% if data_names %}
 from src.common.plugin_data import {{ data_names }}
 {% endif %}
+{% if has_pictures %}
+from src.common.plugin_pictures import Pictures
+{% endif %}
 from src.plugin_system.base_plugin import BasePlugin
 {% if has_clock or has_countdown %}
 from datetime import datetime
@@ -43,17 +46,39 @@ class {{ class_name }}(BasePlugin):
 
     def __init__(self, plugin_id, config, display_manager, cache_manager, plugin_manager):
         super().__init__(plugin_id, config, display_manager, cache_manager, plugin_manager)
-{% for var in config_vars %}
-        self.{{ var.key }} = config.get({{ var.key | tojson }}, {{ var.default | tojson }})
-{% endfor %}
+{% if config_vars %}
+        self._read_settings()
+{% endif %}
         # Live data cache — populated by update(); always {} in static layouts
         self._data = {}
 {% if sources_json %}
         self._sources = PluginData(_DATA_SOURCES, self)
+{% endif %}
+{% if has_pictures %}
+        self._pictures = Pictures(self, {{ fixed_pictures | tojson }})
+{% endif %}
+{% if config_vars %}
+
+    def _read_settings(self):
+{% for var in config_vars %}
+        self.{{ var.key }} = self.config.get({{ var.key | tojson }}, {{ var.default | tojson }})
+{% endfor %}
+
+    def on_config_change(self, new_config):
+        """Show changed settings without a restart."""
+        super().on_config_change(new_config)
+        self._read_settings()
+{% endif %}
+{% if sources_json or has_pictures %}
 
     def update(self):
-        """Fetch whichever data sources are due."""
+        """Fetch whichever data sources{{ ' and logos' if has_pictures }} are due."""
+{% if sources_json %}
         self._sources.update()
+{% endif %}
+{% if has_pictures %}
+        self._pictures.update({{ 'self._sources.values()' if sources_json }})
+{% endif %}
 {% else %}
 
     def update(self):
@@ -223,6 +248,11 @@ class {{ class_name }}(BasePlugin):
 {{ pi }}    [{{ el.x0_expr }}, {{ el.y0_expr }}, {{ el.x1_expr }}, {{ el.y1_expr }}],
 {{ pi }}    fill={{ el.rgb_tuple }},
 {{ pi }}    width={{ el.line_width }},
+{{ pi }})
+{% elif el.type == 'picture' %}
+{{ pi }}self._pictures.draw(
+{{ pi }}    {% if el.picture %}{{ el.picture | tojson }}{% else %}values.get({{ el.binding_key | tojson }}){% endif %},
+{{ pi }}    {{ el.x_expr }}, {{ el.y_expr }}, {{ el.box_width }}, {{ el.box_height }},
 {{ pi }})
 {% elif el.type == 'pips' %}
 {{ pi }}_pip_filled = max(0, min({{ el.pip_count }}, int({{ number(el.binding_key) }})))
