@@ -36,7 +36,7 @@ ok('the small font preview shows what the display can', window.ComposerCanvas.sm
 
 const wide = fit(TEMPLATES.find(t => t.id === 'weather').elements, [512, 64]);
 ok('a template is enlarged and centred on a bigger display', wide.preset === '512×64'
-  && wide.elements[0].x === 128 + 2 * 2 && wide.elements[0].y === 4 * 2 && wide.elements[1].font === 'press_start');
+  && wide.elements[0].x === 128 + 20 * 2 && wide.elements[0].y === 4 * 2 && wide.elements[1].font === 'press_start');
 ok('and left alone on its own size or a smaller one', fit(TEMPLATES[0].elements, [128, 32]).elements === TEMPLATES[0].elements
   && fit(TEMPLATES[0].elements, [64, 32]).preset === '128×32');
 
@@ -46,6 +46,35 @@ for (const t of TEMPLATES) {
   const used = t.elements.flatMap(e => [e.binding?.key,
     ...[...(e.text || '').matchAll(/\{(\w+)\}/g)].map(m => m[1])]).filter(Boolean);
   ok(`template ${t.id}: every element shows something that exists`, used.every(k => keys.has(k)));
+}
+
+// Pictures: a logo is for a picture element, never for text or a gauge.
+{
+  const board = App();
+  board.render = board._snapshot = () => {};
+  board.MATRIX_W = 128; board.MATRIX_H = 32;
+  const score = TEMPLATES.find(t => t.id === 'scoreboard');
+  board.dataModel = JSON.parse(JSON.stringify(score.dataModel));
+  ok('pictures and text are offered apart', board.pictureValues().length === 2
+    && !board.textValues().some(v => /logo/.test(v.key)) && board.textValues().some(v => v.key === 'game_away'));
+  board.addDataElement('game_away_logo');
+  ok('a logo is added as a picture on the panel', board.selectedElement.type === 'picture'
+    && board.selectedElement.binding.key === 'game_away_logo' && board.selectedElement.y + board.selectedElement.height <= 32);
+  board.choosePicture('weather/rain');
+  ok('a fixed picture replaces the live one', board.selectedElement.picture === 'weather/rain' && !board.selectedElement.binding.key);
+  board.choosePicture('https://x.test/a.png');
+  ok('only our own pictures can be chosen', board.selectedElement.picture === 'weather/rain');
+  board.elements = [];
+  board.MATRIX_H = 16;
+  board.addElement('picture');
+  ok('a new picture fits a small panel', board.selectedElement.y >= 0 && board.selectedElement.y + board.selectedElement.height <= 16);
+  Object.assign(board.metadata, { id: 'my-card', name: 'A & B #1', author: 'me', description: 'x'.repeat(9000) });
+  board.dataTypes = { sports: { label: 'Sports scores', settings: [], fields: [] } };
+  board._submission = { payload: JSON.parse(JSON.stringify(board._buildPayload())), size: '128×32' };
+  board.metadata.name = 'Renamed since';
+  const form = new URL(board.submissionUrl());
+  ok('the store form is filled in', form.host === 'github.com' && form.searchParams.get('title') === '[Plugin submission] A & B #1'
+    && form.searchParams.get('body').includes('Sports scores') && form.href.length < 8000);
 }
 
 const app = App();
@@ -58,6 +87,24 @@ ok('a key never enters the design', !JSON.stringify(app._buildPayload()).include
 
 // ── Drafts (composer-drafts.js) ──
 (async () => {
+  {
+    const late = App();
+    const files = [];
+    late._saveBlob = (blob, name) => files.push(name);
+    const open = id => { late._submission = { payload: { metadata: { id } }, size: '128×32' }; late.submitStatus = 'idle'; };
+    let answer;
+    global.fetch = () => new Promise(resolve => { answer = resolve; });
+    open('first');
+    const first = late.downloadSubmission();
+    open('second');
+    answer({ ok: true, blob: async () => 'zip' });
+    await first;
+    ok('a late ZIP does not become another design\'s submission', files.length === 0 && late.submitStatus === 'idle');
+    const second = late.downloadSubmission();
+    answer({ ok: true, blob: async () => 'zip' });
+    await second;
+    ok('and the current one is saved under its own id', files.join() === 'second.zip' && late.submitStatus === 'done');
+  }
   const sent = [];
   let answer = () => [200, { slug: 'my-clock' }];
   global.fetch = async (url, options = {}) => {

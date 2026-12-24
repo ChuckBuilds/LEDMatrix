@@ -68,12 +68,14 @@ const COMPOSER_TEMPLATES = [
     icon: 'fas fa-trophy',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:2, binding:{source:'config',key:'game_away',format:null}, font:'four_by_six', r:255,g:255,b:255, label:'away team', conditions:[] },
-      { id:2, type:'dynamic_text', x:2, y:11, binding:{source:'config',key:'game_away_score',format:null}, font:'press_start', r:100,g:180,b:255, label:'away score', conditions:[] },
+      { id:1, type:'dynamic_text', x:24, y:2, binding:{source:'config',key:'game_away',format:null}, font:'four_by_six', r:255,g:255,b:255, label:'away team', conditions:[] },
+      { id:2, type:'dynamic_text', x:24, y:11, binding:{source:'config',key:'game_away_score',format:null}, font:'press_start', r:100,g:180,b:255, label:'away score', conditions:[] },
       { id:3, type:'divider', x:0, y:21, orientation:'horizontal', r:60,g:60,b:60, label:'', conditions:[] },
-      { id:4, type:'dynamic_text', x:84, y:2, binding:{source:'config',key:'game_home',format:null}, font:'four_by_six', r:200,g:200,b:255, label:'home team', conditions:[] },
-      { id:5, type:'dynamic_text', x:84, y:11, binding:{source:'config',key:'game_home_score',format:null}, font:'press_start', r:255,g:220,b:50, label:'home score', conditions:[] },
+      { id:4, type:'dynamic_text', x:82, y:2, binding:{source:'config',key:'game_home',format:null}, font:'four_by_six', r:200,g:200,b:255, label:'home team', conditions:[] },
+      { id:5, type:'dynamic_text', x:82, y:11, binding:{source:'config',key:'game_home_score',format:null}, font:'press_start', r:255,g:220,b:50, label:'home score', conditions:[] },
       { id:6, type:'dynamic_text', x:2, y:24, binding:{source:'config',key:'game_status',format:null}, font:'four_by_six', r:150,g:150,b:150, label:'status', conditions:[] },
+      { id:7, type:'picture', x:1, y:0, width:20, height:20, picture:'', binding:{source:'config',key:'game_away_logo',format:null}, label:'away logo', conditions:[] },
+      { id:8, type:'picture', x:107, y:0, width:20, height:20, picture:'', binding:{source:'config',key:'game_home_logo',format:null}, label:'home logo', conditions:[] },
     ],
     dataModel: {
       configVars:[], computedVars:[],
@@ -85,8 +87,10 @@ const COMPOSER_TEMPLATES = [
           { key:'game_home', path:['home'], label:'Home team' },
           { key:'game_home_score', path:['home_score'], label:'Home score' },
           { key:'game_status', path:['status'], label:'Status or start time' },
+          { key:'game_away_logo', path:['away_logo'], label:'Away team logo', picture:true },
+          { key:'game_home_logo', path:['home_logo'], label:'Home team logo', picture:true },
         ],
-        samples:{ game_away:'TB', game_away_score:'24', game_home:'ATL', game_home_score:'17', game_status:'Q3 4:12' },
+        samples:{ game_away:'TB', game_away_score:'24', game_home:'ATL', game_home_score:'17', game_status:'Q3 4:12', game_away_logo:'team/nfl/27/TB', game_home_logo:'team/nfl/1/ATL' },
       }],
     },
   },
@@ -97,11 +101,12 @@ const COMPOSER_TEMPLATES = [
     icon: 'fas fa-cloud-sun',
     preset: '128×32',
     elements: [
-      { id:1, type:'dynamic_text', x:2, y:4, binding:{source:'config',key:'weather_temperature',format:null}, font:'press_start', r:255,g:140,b:40, label:'temp', conditions:[] },
-      { id:2, type:'dynamic_text', x:48, y:5, binding:{source:'config',key:'weather_condition',format:null}, font:'four_by_six', r:180,g:200,b:255, label:'condition', conditions:[] },
+      { id:1, type:'dynamic_text', x:20, y:4, binding:{source:'config',key:'weather_temperature',format:null}, font:'press_start', r:255,g:140,b:40, label:'temp', conditions:[] },
+      { id:2, type:'dynamic_text', x:56, y:5, binding:{source:'config',key:'weather_condition',format:null}, font:'four_by_six', r:180,g:200,b:255, label:'condition', conditions:[] },
       { id:3, type:'divider', x:0, y:16, orientation:'horizontal', r:60,g:60,b:60, label:'', conditions:[] },
       { id:4, type:'text', x:2, y:21, text:'H {weather_high}  L {weather_low}', font:'four_by_six', r:200,g:200,b:200, label:'high and low', conditions:[] },
       { id:5, type:'dynamic_text', x:72, y:21, binding:{source:'config',key:'weather_location',format:null}, font:'four_by_six', r:120,g:120,b:120, label:'location', conditions:[] },
+      { id:6, type:'picture', x:1, y:0, width:16, height:16, picture:'', binding:{source:'config',key:'weather_icon',format:null}, label:'icon', conditions:[] },
     ],
     dataModel: {
       configVars:[], computedVars:[],
@@ -113,8 +118,9 @@ const COMPOSER_TEMPLATES = [
           { key:'weather_high', path:['high'], label:'Today\'s high' },
           { key:'weather_low', path:['low'], label:'Today\'s low' },
           { key:'weather_location', path:['location'], label:'Location' },
+          { key:'weather_icon', path:['icon'], label:'Weather icon', picture:true },
         ],
-        samples:{ weather_temperature:'72°', weather_condition:'Sunny', weather_high:'81°', weather_low:'66°', weather_location:'Tampa' },
+        samples:{ weather_temperature:'72°', weather_condition:'Sunny', weather_high:'81°', weather_low:'66°', weather_location:'Tampa', weather_icon:'weather/clear-day' },
       }],
     },
   },
@@ -306,6 +312,11 @@ function composerApp() {
     statusType: 'info',
     generateStatus: 'idle',
     installStatus: 'idle',
+    submitStatus: 'idle',
+    submitMessage: '',
+    submitUpdate: false,
+    _submission: null,
+    showSubmitModal: false,
     showGridOverlay: true,
     showGuides: false,
     blinkAnimating: false,
@@ -382,6 +393,7 @@ function composerApp() {
       { id: 'text',         label: 'Text',         icon: 'fas fa-font' },
       { id: 'dynamic_text', label: 'Dynamic Text',  icon: 'fas fa-code' },
       { id: 'clock',        label: 'Clock',         icon: 'fas fa-clock' },
+      { id: 'picture',      label: 'Picture',       icon: 'fas fa-image' },
       { id: 'rectangle',         label: 'Rectangle',    icon: 'fas fa-square' },
       { id: 'rounded_rectangle', label: 'Rounded Rect', icon: 'fas fa-stop' },
       { id: 'ellipse',           label: 'Ellipse',      icon: 'fas fa-circle' },
@@ -413,6 +425,7 @@ function composerApp() {
         const canvas = document.getElementById('led-canvas');
         if (canvas) {
           window.ComposerCanvas.init(canvas);
+          window.ComposerCanvas.onPicture(() => this.render());
           window.ComposerCanvas.updateCanvasSize(this.MATRIX_W, this.MATRIX_H, this.SCALE);
           // A new design starts at the size of this display.
           if (window.COMPOSER_PANEL) this.applyPresetLabel(window.COMPOSER_PANEL.join('×'), { silent: true });
@@ -994,6 +1007,9 @@ function composerApp() {
       // contents, and Tab always moved the element selection rather than
       // focus -- leaving no way to reach the next input from the keyboard.
       if (inInput) return;
+      // In a dialog, Tab moves between its buttons and nothing edits the canvas.
+      if (this.showSubmitModal || this.showDataModal || this.showOpenModal || this.showTemplateModal
+          || this.showCodeModal || this.showConfigVarModal) return;
 
       if (e.ctrlKey || e.metaKey) {
         if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); this.undo(); return; }
@@ -1072,6 +1088,10 @@ function composerApp() {
         y: Math.floor(this.MATRIX_H / 2) - 4,
         ...composerClone(defaults),
       };
+      if (type === 'picture') {
+        el.width = el.height = Math.min(el.width, this.MATRIX_H);
+        el.y = Math.floor((this.MATRIX_H - el.height) / 2);
+      }
       if (type === 'line') {
         const cx = Math.floor(this.MATRIX_W / 4), cy = Math.floor(this.MATRIX_H / 2);
         el.x0 = cx; el.y0 = cy;
@@ -1407,6 +1427,10 @@ function composerApp() {
         e => BOUND_TYPES.includes(e.type) && !e.binding?.key
       );
       if (unbound.length) { this._setStatus(`${unbound.length} element(s) have no variable bound`, 'error'); return false; }
+      if (this.elements.some(e => e.type === 'picture' && !e.picture && !e.binding?.key)) {
+        this._setStatus('Choose what the picture shows', 'error');
+        return false;
+      }
       if (this._firstUnfinishedSource()) return false;
       return true;
     },
@@ -1424,11 +1448,7 @@ function composerApp() {
           const err = await resp.json().catch(() => ({ message: 'Server error' }));
           throw new Error(err.message || `HTTP ${resp.status}`);
         }
-        const blob = await resp.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = `${this.metadata.id}.zip`; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 0);
+        this._saveBlob(await resp.blob(), `${this.metadata.id}.zip`);
         this.generateStatus = 'done';
         this._setStatus('Plugin ZIP downloaded', 'success');
         setTimeout(() => { if (this.generateStatus === 'done') this.generateStatus = 'idle'; }, 4000);
@@ -1437,6 +1457,91 @@ function composerApp() {
         this._setStatus(err.message, 'error');
         setTimeout(() => { if (this.generateStatus === 'error') this.generateStatus = 'idle'; }, 6000);
       }
+    },
+
+    // ── Submitting to the store ───────────────────────────────────────
+    // The ZIP is downloaded and GitHub opens with the form filled in. Posting
+    // it, with the ZIP, is left to the person: nothing is sent from here.
+    async openSubmit() {
+      if (!this._validateBeforeExport()) return;
+      await this._loadDataTypes();
+      if (!(this.metadata.description || '').trim()) {
+        this._setStatus('Write a description first: it is what people see in the store', 'error');
+        return;
+      }
+      this.submitStatus = 'idle';
+      this.submitMessage = '';
+      // What is submitted: the ZIP and the form must be about the same design.
+      this._submission = {
+        payload: composerClone(this._buildPayload()),
+        size: `${this.MATRIX_W}×${this.MATRIX_H}`,
+      };
+      this.showSubmitModal = true;
+      this.$nextTick(() => document.getElementById('submit-download')?.focus());
+    },
+    // Tab goes round inside the dialog, not to the page behind it.
+    keepSubmitFocus(event) {
+      const items = [...event.currentTarget.querySelectorAll('button:not([disabled]), a[href]')];
+      const edge = event.shiftKey ? items[0] : items[items.length - 1];
+      if (document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? items[items.length - 1] : items[0]).focus();
+    },
+    closeSubmit() {
+      this.showSubmitModal = false;
+      this._submission = null;  // an answer still on its way is no longer wanted
+      document.getElementById('submit-open')?.focus();
+    },
+    submissionUrl() {
+      const { payload, size } = this._submission;
+      const { id, name, author, version, description } = payload.metadata;
+      const sources = (payload.dataModel.dataSources || []).map(s => this.dataTypes[s.type]?.label || s.type);
+      const body = [
+        `**Plugin id:** ${id}`, `**Version:** ${version}`, `**Author:** ${author}`,
+        `**Designed for:** ${size}`,
+        `**Data:** ${[...new Set(sources)].join(', ') || 'none'}`, '',
+        description.trim().slice(0, 1500), '',
+        `Made with the Plugin Composer. The plugin is in ${id}.zip, attached here:`, '',
+        `<!-- Drag ${id}.zip into this box. A photo of it on your display helps too. -->`, '',
+        'I agree to share this plugin under the GPL-3.0 licence.',
+      ].join('\n');
+      const query = new URLSearchParams({ title: `[Plugin ${this.submitUpdate ? 'update' : 'submission'}] ${name}`.slice(0, 120), body });
+      return `https://github.com/ChuckBuilds/ledmatrix-plugins/issues/new?${query}`;
+    },
+    async downloadSubmission(update = false) {
+      const submission = this._submission;
+      this.submitStatus = 'working';
+      this.submitMessage = '';
+      try {
+        const resp = await fetch(`/composer/api/submission${update ? '?update=1' : ''}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(submission.payload),
+        });
+        const err = resp.ok ? null : await resp.json().catch(() => ({}));
+        const blob = resp.ok ? await resp.blob() : null;
+        if (submission !== this._submission) return;
+        if (err) {
+          if (resp.status === 409 && !update) {
+            if (confirm(`${err.message}\n\nIs this a new version of that plugin?`)) return this.downloadSubmission(true);
+            throw new Error(`${err.message} Choose another id.`);
+          }
+          throw new Error(err.message || `HTTP ${resp.status}`);
+        }
+        this._saveBlob(blob, `${submission.payload.metadata.id}.zip`);
+        this.submitUpdate = update;
+        this.submitStatus = 'done';
+      } catch (err) {
+        if (submission !== this._submission) return;
+        this.submitStatus = 'error';
+        this.submitMessage = err.message;
+      }
+    },
+    _saveBlob(blob, name) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
     },
 
     // To tell whether anything changed while a request was out. Holds keys, so
@@ -1491,7 +1596,11 @@ function composerApp() {
         let note = '';
         if (needsKey) note = '. Its address changed, so enter its API key again in its settings';
         else if (!saved) note = ', and check its settings there';
-        this._setStatus(`"${id}" installed — enable it in the Plugin Manager${note}`, note ? 'warning' : 'success');
+        let next = ' — enable it in the Plugin Manager';
+        if (data.reloaded) next = ' — the display is running the new version';
+        else if (data.restart_required) next = ' — restart the display to see the new version';
+        else if (data.enabled) next = '';
+        this._setStatus(`"${id}" installed${next}${note}`, note || data.restart_required ? 'warning' : 'success');
         setTimeout(() => { if (this.installStatus === 'done') this.installStatus = 'idle'; }, 6000);
       } catch (err) {
         this.installStatus = 'error';

@@ -28,6 +28,17 @@ Text can mix words and values: `H {weather_high}  L {weather_low}`. Gauges,
 progress bars and pips use the number in a value (`72°` is 72). Bind a
 Countdown to the sports source's *Start time (for Countdown)*.
 
+## Logos and icons
+
+Sports scores have a logo for your team, the opponent, and the home and away
+team; Weather has an icon for now and for tomorrow. Click one under **Get data**
+like any other value and it follows the game or the sky. For a picture that
+stays the same, add a **Picture** and choose a team or an icon.
+
+A picture keeps its proportions inside its box. Logos are the ones the
+scoreboard plugins use, downloaded once when missing; until then the team's
+abbreviation is shown.
+
 ## What the plugin does with them
 
 - Each choice (team, city, address) is a setting of the finished plugin, so
@@ -63,8 +74,19 @@ Plugins with live data need a LEDMatrix version that has
 - **Backups** include plugins made in the Composer, hand edits too, and drafts.
   A restore puts back the ones that are missing and leaves installed ones alone.
 
-To publish a plugin, put its files on GitHub like any other plugin and remove
-`"local_only": true` from its `manifest.json`, which is what turns updates off.
+- Installing a new version over a plugin that is on makes the display load it.
+  If that is not possible, you are told to restart the display.
+
+## Submitting to the store
+
+**Submit** downloads a ZIP made for the store and opens a filled-in GitHub form.
+Drag the ZIP into the form and post it; a maintainer reviews it. Nothing is
+sent until you post, and you need a GitHub account.
+
+The ZIP has a README, no API keys, and no weather location, so each person's own
+is used. It cannot be made for a plugin that only works in your home: one with
+Home Assistant values, or an address on your own network. To change a plugin
+that is in the store, raise its version and submit it again under the same id.
 
 ## Adding a source type
 

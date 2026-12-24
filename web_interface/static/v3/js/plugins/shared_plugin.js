@@ -37,12 +37,15 @@
         const { plugin } = await send(file);
         if (!ask(describe(plugin))) return null;
         const done = await send(file, plugin.installed ? { install: '1', overwrite: '1' } : { install: '1' });
+        if (done.restart_required && typeof window.showRestartPending === 'function') {
+            window.showRestartPending(done.restart_message);
+        }
         if (done.key_removed) {
             return `Installed "${plugin.name}". It uses a different address, so the API key saved before was removed. `
                 + 'Enter one in its settings.';
         }
         return plugin.installed
-            ? `Replaced "${plugin.name}".`
+            ? `Replaced "${plugin.name}".${done.reloaded ? ' The display is running the new version.' : ''}`
             : `Installed "${plugin.name}". Turn it on above, and check its settings.`;
     }
 

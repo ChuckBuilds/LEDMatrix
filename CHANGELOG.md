@@ -18,6 +18,14 @@ accepts both, but the store flags the old spelling as deprecated
 (`store_manager.py`) and only the new one is in `schema/manifest_schema.json`.
 
 ## Unreleased
+### Added: logos, icons and store submissions in the Plugin Composer
+- Team logos and weather icons, live or fixed (`src.common.plugin_pictures`,
+  new module). See [docs/PLUGIN_COMPOSER.md](docs/PLUGIN_COMPOSER.md).
+- **Submit** prepares a plugin for the store and opens the GitHub form.
+- Installing over a Composer plugin that is running makes the display load the
+  new version; it used to run the old one until a restart. A plugin's own
+  settings now apply without a restart too, once it is installed again.
+
 ### Changed: Pillow 13 is now the minimum (`Pillow>=13.0.0,<14.0.0`)
 Pillow 13.0.0 fixes several critical and high CVEs in 12.x (JPEG, TIFF, FlashPix
 heap overflows among them). The old `<13` cap was a precaution, not a known
