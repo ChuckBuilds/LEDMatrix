@@ -4506,6 +4506,11 @@ class DisplayController:
                         # says disabled, and on_config_change would switch
                         # the instance off mid-session.
                         new_config = {**new_config, 'enabled': True}
+                    # Before the plugin hears of it, so that whatever it
+                    # redraws in response already has the new layout.
+                    auto = getattr(self.plugin_manager, 'apply_auto_elements', None)
+                    if callable(auto):
+                        auto(_pid, new_config)
                     # Runs on ConfigService's watcher thread. Under the
                     # plugin's lock, so it cannot interleave with update()
                     # on the worker or display() on the render thread; a

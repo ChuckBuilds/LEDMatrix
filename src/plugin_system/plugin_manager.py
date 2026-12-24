@@ -485,6 +485,8 @@ class PluginManager:
                 config = dict(config)
                 config['enabled'] = True
             
+            self.apply_auto_elements(plugin_id, config, schema=schema, fresh=True)
+
             # Use PluginLoader to load plugin. Fetches the constructor makes
             # count against the plugin.
             with plugin_scope(plugin_id):
@@ -682,6 +684,25 @@ class PluginManager:
                 plugin_id, ", ".join(upgraded),
             )
         return prepared
+
+    def apply_auto_elements(self, plugin_id: str, config: Any,
+                            schema: Optional[Dict[str, Any]] = None,
+                            fresh: bool = False) -> None:
+        """Put a plugin's ``customization.auto`` edits (layout editor changes
+        to a plugin that declares no elements) into effect. Never raises."""
+        try:
+            custom = config.get('customization') if isinstance(config, dict) else None
+            has_any = isinstance(custom, dict) and bool(custom.get('auto'))
+            module = sys.modules.get('src.plugin_system.auto_elements')
+            if not has_any and module is None:
+                return  # the usual case: nothing to do, nothing imported
+            from src.plugin_system import auto_elements
+            if has_any and schema is None:
+                schema = self.schema_manager.load_schema(plugin_id)
+            auto_elements.configure(
+                plugin_id, self.plugin_directories.get(plugin_id), config, schema, fresh)
+        except Exception as e:  # pylint: disable=broad-except
+            self.logger.warning("Could not apply layout edits for %s: %s", plugin_id, e)
 
     def _strip_core_owned_keys(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """A shallow copy of ``config`` without the core's own tuning keys.
