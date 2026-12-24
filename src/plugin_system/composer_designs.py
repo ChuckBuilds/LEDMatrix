@@ -40,8 +40,8 @@ class DesignError(ValueError):
 class DraftExists(DesignError):
     """Another draft has the name."""
 
-    def __init__(self, slug: str) -> None:
-        super().__init__('Another draft has that name.')
+    def __init__(self, slug: str, message: str = 'Another draft has that name.') -> None:
+        super().__init__(message)
         self.slug = slug
 
 
@@ -174,11 +174,14 @@ def load_draft(root: Path, slug: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def save_draft(root: Path, design: Any, replacing: str = '') -> Dict[str, Any]:
+def save_draft(root: Path, design: Any, replacing: str = '',
+               opened: Optional[float] = None) -> Dict[str, Any]:
     """Save a draft under its plugin's id, returning its name and time.
 
     ``replacing`` is the draft this session opened or last saved. Any other
     draft that has the name raises DraftExists rather than being lost.
+    So does this one if ``opened``, the save that session has, is not the
+    latest: another browser saved it since.
     """
     state = shareable(check_design(design))
     slug = draft_slug(state)
@@ -192,13 +195,20 @@ def save_draft(root: Path, design: Any, replacing: str = '') -> Dict[str, Any]:
     with _DRAFTS_LOCK:  # two browsers saving at once must not both find the name free
         if path.exists() and slug != replacing:
             raise DraftExists(slug)
+        if opened is not None and _changed_since(root, slug, opened):
+            raise DraftExists(slug, 'It was saved again from another browser.')
         root.mkdir(parents=True, exist_ok=True)
         if not path.exists() and len(list(root.glob('*.json'))) >= MAX_DRAFTS:
             raise DesignError(f'There are already {MAX_DRAFTS} drafts. Delete one first.')
         atomic_write_text(path, text)
-        if replacing and replacing != slug:
+        if replacing and replacing != slug and not (opened is not None and _changed_since(root, replacing, opened)):
             _delete(root, replacing)  # renamed
     return {'slug': slug, 'saved_at': saved_at}
+
+
+def _changed_since(root: Path, slug: str, saved_at: float) -> bool:
+    document = load_draft(root, slug)
+    return document is not None and document['saved_at'] != saved_at
 
 
 def _delete(root: Path, slug: str) -> bool:
@@ -212,8 +222,6 @@ def _delete(root: Path, slug: str) -> bool:
 def delete_draft(root: Path, slug: str, saved_at: Optional[float] = None) -> bool:
     """Delete a draft; with ``saved_at``, only if it was not saved again since."""
     with _DRAFTS_LOCK:
-        if saved_at is not None:
-            document = load_draft(root, slug)
-            if document is None or document['saved_at'] != saved_at:
-                return False
+        if saved_at is not None and _changed_since(root, slug, saved_at):
+            return False
         return _delete(root, slug)

@@ -263,6 +263,20 @@ def test_a_draft_saved_again_elsewhere_survives_installing_the_older_one(web):
     assert web.client.delete(where, json={'saved_at': newer}).status_code == 200
 
 
+def test_saving_or_renaming_an_older_copy_does_not_lose_the_newer_one(web):
+    first = save(web, DESIGN).get_json()['saved_at']
+    newer = save(web, design(name='Newer'), 'my-clock').get_json()['saved_at']
+
+    def older(**body):
+        return web.client.post('/composer/api/drafts', json={'design': DESIGN, 'replacing': 'my-clock', **body})
+    clash = older(opened=first)
+    assert clash.status_code == 409 and 'another browser' in clash.get_json()['message']
+    assert older(design=design(id='renamed'), opened=first).status_code == 200
+    kept = web.client.get('/composer/api/drafts/my-clock').get_json()
+    assert kept['saved_at'] == newer and kept['design']['metadata']['name'] == 'Newer'
+    assert older(opened=newer).status_code == 200
+
+
 # ── Saved keys and someone else's design ─────────────────────────────────────
 
 @pytest.fixture

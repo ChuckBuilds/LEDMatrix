@@ -1135,7 +1135,8 @@ def draft_save():
     data = request.get_json(silent=True)
     data = data if isinstance(data, dict) else {}
     try:
-        saved = designs.save_draft(_drafts_root(), data.get('design'), str(data.get('replacing') or ''))
+        saved = designs.save_draft(_drafts_root(), data.get('design'), str(data.get('replacing') or ''),
+                                   data.get('opened'))
     except designs.DraftExists as exc:
         return jsonify({'status': 'exists', 'slug': exc.slug, 'message': exc.user_message}), 409
     except designs.DesignError as exc:

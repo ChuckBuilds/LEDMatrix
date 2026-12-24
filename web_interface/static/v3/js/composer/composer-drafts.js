@@ -56,7 +56,7 @@
       }
     },
 
-    async saveDraft(replacing = this.draftSlug) {
+    async saveDraft(replacing = this.draftSlug, opened = this.draftSavedAt) {
       if (this.savingDraft) return;
       if (!this.elements.length && !this.dataModel.dataSources.length) {
         this._setStatus('There is nothing to save yet', 'error');
@@ -69,7 +69,7 @@
         const data = await answer(fetch('/composer/api/drafts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ design: JSON.parse(saved), replacing }),
+          body: JSON.stringify({ design: JSON.parse(saved), replacing, opened }),
         }));
         if (number !== this._designNumber) return;  // another design was opened meanwhile
         this.draftSlug = data.slug;
@@ -86,10 +86,10 @@
           this._setStatus('The design you had open before was not saved: ' + e.message, 'error');
         } else if (other) {
           this.savingDraft = false;
-          if (confirm(`There is already a draft called "${other}".\n\nReplace it with this design?`)) {
-            return await this.saveDraft(other);
+          if (confirm(`There is already a draft called "${other}". ${e.message}\n\nReplace it with this design?`)) {
+            return await this.saveDraft(other, null);
           }
-          this._setStatus('Not saved. Give this design another name first.', 'warning');
+          this._setStatus('Not saved. To keep both, give this design another ID.', 'warning');
         } else {
           this._setStatus('Could not save the draft: ' + e.message, 'error');
         }
