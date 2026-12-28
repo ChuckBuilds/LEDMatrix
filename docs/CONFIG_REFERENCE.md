@@ -132,6 +132,19 @@ fallback mode instead of starting the matrix.
 | `gpio_slowdown` | int, `3` | GPIO timing slowdown for faster Pis (0–10). On a Pi 5 in PIO mode start at `1` (`0` acts as `1`) and raise it if the image flickers or shows garbage. Panels on `row_address_type` `5` (SM5368 row drivers) can need 6–8 on a Pi 4 — lower values make rows jump |
 | `rp1_rio` | int, `0` | Pi 5 only: `0` = PIO (less CPU), `1` = RIO (higher refresh; `gpio_slowdown` effect inverted). Applied only if the installed matrix library supports it |
 
+## `display.output`
+
+Where the finished picture goes. With `"network"` this machine needs no panels
+or panel library; see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md). The picture's
+size still comes from `display.hardware`. Read by `src/frame_stream/settings.py`.
+
+| Key | Type / default | Meaning |
+|---|---|---|
+| `type` | `"panels"`, default, or `"network"` | Panels wired to this device, or a network display |
+| `address` | string, `""` | The network display's address or host name |
+| `port` | int, `4048` | UDP port, 1–65535 |
+| `fps` | int, `100` | Frames sent per second while something moves, 1–120. Takes the place of `limit_refresh_rate_hz` in scroll speeds |
+
 ## `display.double_sided`
 
 Drives `_LogicalMatrix` in `src/display_manager.py` — renders the same

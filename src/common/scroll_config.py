@@ -51,6 +51,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, cast
 
+from src.frame_stream.settings import network_fps
 from src.matrix_support import DEFAULT_REFRESH_LIMIT_HZ
 
 logger = logging.getLogger(__name__)
@@ -466,9 +467,15 @@ def configure(
 
 
 def refresh_hz_from_config(global_config: Optional[Dict[str, Any]]) -> float:
-    """The panel's refresh cap from the global config, or the default."""
+    """The panel's refresh cap from the global config, or the default.
+
+    With a network display, the rate frames are sent to it.
+    """
     if not isinstance(global_config, dict):
         return DEFAULT_REFRESH_HZ
+    fps = network_fps(global_config)
+    if fps:
+        return float(fps)
     # Each level is checked for being a mapping rather than merely truthy: a
     # malformed config where display or display.hardware is a string or a list
     # raised AttributeError out of what is meant to be a total function with a

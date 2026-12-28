@@ -1,12 +1,47 @@
 # Network display
 
-LEDMatrix can run on one machine and show its picture on another over the
-network. This is being built in steps. So far there is a **stream test**: a
-server sends a moving test pattern and a Pi shows it on its panel, to find out
-how smooth streaming is on your network. The display service can't send its own
-picture yet, and nothing here changes a normal install.
+LEDMatrix can run on one machine (the server) and show its picture on another
+over the network. This is being built in steps. So far there is:
 
-## Try it
+- a **network output**: the display service on the server sends its picture
+  instead of driving panels;
+- a **receiver** for a Pi with panels, started by hand;
+- a **stream test**, to see how smooth streaming is on your network.
+
+Nothing changes on a normal install until `display.output` is set.
+
+## Run your plugins on a server
+
+1. On the server, check out this repository and install `requirements.txt` in a
+   Python environment. The panel library is not needed.
+2. Put your `config.json`, `config_secrets.json` and plugins in place, and set
+   the output in `config/config.json`:
+
+   ```json
+   "display": {
+     "output": {"type": "network", "address": "192.168.1.50", "port": 4048, "fps": 100}
+   }
+   ```
+
+   Keep `display.hardware` (rows, cols, chain length, orientation) the same as
+   on the Pi: the picture's size comes from it on both ends.
+3. On the Pi, stop the display service and start the receiver, as in step 1 of
+   the stream test below.
+4. On the server, run `python3 run.py`, and `python3 web_interface/start.py`
+   for the web interface.
+
+**Frame rate.** `fps` is how often frames are sent while something moves, and
+scroll speeds are worked out from it as they are from a panel's refresh rate:
+whole pixels per frame. The default, 100, makes tickers move as they do on a Pi.
+Set it to the refresh rate the receiver prints, or half of it. A low rate looks
+jumpy: a ticker set to 100 pixels per second moves 1 pixel at a time at 100, but
+3 at a time at 30, and at 60 it moves 3 at a time every second frame. A picture
+that isn't changing is sent once a second.
+
+**Brightness** is applied on both ends. Set it to 100 on the server to get the
+Pi's own setting; anything lower, including the dim schedule, dims from there.
+
+## The stream test
 
 You need a Pi with LEDMatrix installed and working, and a second computer (the
 server) with a checkout of this repository, Python and Pillow.
@@ -75,7 +110,8 @@ next reboot, with `sudo iw dev wlan0 set power_save off`.
 - Gives every frame the same number of panel refreshes when the frame rate
   allows it.
 - Corrects moving pictures for the order the panel lights its rows, as the
-  display service does (`display.scan_order_compensation`).
+  display service does (`display.scan_order_compensation`). Without this,
+  scrolling text looks slightly blurred.
 - Shows "No signal" after five seconds without a frame, and resumes by itself.
 
 The address check stops accidents, not attackers: the format has no password or

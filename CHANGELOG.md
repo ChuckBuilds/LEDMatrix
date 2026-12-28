@@ -26,6 +26,13 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: network output
+- `display.output` in `config.json` makes the display service send its picture
+  to a network display instead of driving panels, on a machine that needs no
+  panel library. Plugins need no changes: the canvas, scrolling and web preview
+  work as before, paced by `display.output.fps`. The default, `"panels"`, is
+  unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+
 ## 3.10.0
 
 Visual editing. The Layout Editor moves, recolours and hides what existing

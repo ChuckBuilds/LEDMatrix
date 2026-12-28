@@ -61,6 +61,8 @@ src/exceptions.py
 src/font_usage.py
 src/frame_stream/__init__.py
 src/frame_stream/ddp.py
+src/frame_stream/network_matrix.py
+src/frame_stream/settings.py
 src/ipc/__init__.py
 src/ipc/client.py
 src/ipc/contract.py

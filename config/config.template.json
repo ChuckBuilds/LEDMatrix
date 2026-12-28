@@ -126,6 +126,12 @@
             "gpio_slowdown": 3,
             "rp1_rio": 0
         },
+        "output": {
+            "type": "panels",
+            "address": "",
+            "port": 4048,
+            "fps": 100
+        },
         "double_sided": {
             "enabled": false,
             "copies": 2,
