@@ -34,16 +34,14 @@ TYPE_RGB24 = 0x0B
 TYPE_LEGACY = 0x01  # what senders used for RGB before the types were defined
 DEST_DISPLAY = 1
 
-SEQUENCES = 15  # 1..15; 0 means "not used"
+SEQUENCES = 15  # 1..15; 0 means "not used", and such packets are refused
 
-# A frame's packets arrive within milliseconds of each other. Anything this
-# old belongs to a frame that is never going to be finished, and its key may
-# be about to come round again (15 frames is 250 ms at 60 fps).
-STALE_SECONDS = 0.15
-# Keys remembered as finished, to recognise repeats. Counted in frames, not
-# time: after a stall the network delivers many frames at once, so the 15th
-# frame after this one, which has its key, can arrive right behind it.
-CLOSED_KEYS = 5
+# Frame numbers come round every 15 frames, so which of two frames is older is
+# only clear while they are at most 7 apart. After this long without a packet
+# more may have been missed, and counting starts afresh. 7 frames at 120 fps,
+# the fastest we send, take 58 ms.
+STALE_SECONDS = 0.055
+MAX_PARTIALS = 2  # unfinished frames kept; more means packets were lost
 
 
 def _skipped(packets: int) -> int:
@@ -127,8 +125,8 @@ def parse_packet(raw: bytes, frame_bytes: int) -> Optional[Packet]:
 class _Partial:
     """A frame some of whose packets have arrived."""
 
-    def __init__(self, now: float) -> None:
-        self.started = now
+    def __init__(self) -> None:
+        self.touched = 0.0  # when its latest packet arrived
         self.pieces: Dict[int, bytes] = {}
 
 
@@ -137,8 +135,14 @@ class FrameAssembler:
 
     Copes with packets that are lost, repeated or out of order. Frames come
     out in the order they were sent: once one is complete, any older one
-    still missing packets is given up. ``now`` is any clock in seconds that
-    never goes backwards.
+    still missing packets is given up, and nothing more is taken for it.
+    ``now`` is any clock in seconds that never goes backwards.
+
+    DDP has no frame number, so frames are counted here, each from its
+    distance to the newest one seen. That is wrong if 8 or more frames in a
+    row are lost and the next follow at once, or if a packet arrives 8 or more
+    frames late: a few frames are then lost, or in the second case, if that
+    frame's own copy of the packet is lost too, one piece may be out of date.
     """
 
     def __init__(self, width: int, height: int) -> None:
@@ -146,11 +150,16 @@ class FrameAssembler:
         self._packets = packet_count(width, height)
         step = (self._packets + _skipped(self._packets)) % SEQUENCES
         self._frames_per_key = pow(step, -1, SEQUENCES)
-        self._partials: Dict[int, _Partial] = {}  # by key
-        self._closed: List[Tuple[int, float]] = []  # keys done with, and when
+        self._partials: Dict[int, _Partial] = {}  # by frame count
+        self._last_packet: Optional[float] = None
         self.complete = 0
         self.incomplete = 0
         self.malformed = 0
+        self._start_afresh()
+
+    def _start_afresh(self) -> None:
+        self._newest: Optional[Tuple[int, int]] = None  # frame count, key
+        self._done = -SEQUENCES  # frames up to this one are finished with
 
     def add(self, raw: bytes, now: float) -> Optional[bytes]:
         """Take one packet; returns the picture if this one completes it."""
@@ -158,61 +167,62 @@ class FrameAssembler:
         if packet is None:
             self.malformed += 1
             return None
-        self._expire(now)
-        key = self._key(packet)
-        if any(key == closed for closed, _ in self._closed):
-            return None  # a repeat, or too late to matter
-        partial = self._partials.get(key)
-        if partial is None:
-            if len(self._partials) >= 2:
-                self._give_up(min(self._partials,
-                                  key=lambda other: self._frames_after(key, other)), now)
-            partial = self._partials[key] = _Partial(now)
-        partial.pieces.setdefault(packet.offset, packet.data)
-        if len(partial.pieces) < self._packets:
-            return None
+        if self._last_packet is not None and now - self._last_packet > STALE_SECONDS:
+            self.flush()
+        self._last_packet = now
+        for old in [n for n, partial in self._partials.items()
+                    if now - partial.touched > STALE_SECONDS]:
+            self._give_up(old)
 
-        for other in list(self._partials):
-            if self._frames_after(key, other) < 0:
-                self._give_up(other, now)
-        del self._partials[key]
-        self._close(key, now)
-        self.complete += 1
-        return b"".join(data for _, data in sorted(partial.pieces.items()))
+        number = self._count(self._key(packet))
+        if number <= self._done:
+            return None  # a repeat, or too late to matter
+        partial = self._partials.setdefault(number, _Partial())
+        partial.touched = now
+        partial.pieces.setdefault(packet.offset, packet.data)
+        if len(partial.pieces) == self._packets:
+            del self._partials[number]
+            self._finish_with(number)
+            self.complete += 1
+            return b"".join(data for _, data in sorted(partial.pieces.items()))
+        if len(self._partials) > MAX_PARTIALS:
+            self._finish_with(min(self._partials))
+        return None
 
     def flush(self) -> None:
         """The stream has stopped: count what is unfinished, start afresh."""
         self.incomplete += len(self._partials)
         self._partials.clear()
-        self._closed.clear()
+        self._start_afresh()
 
     @staticmethod
     def _key(packet: Packet) -> int:
         """The sequence number the packet's frame started at."""
         return (packet.sequence - 1 - packet.offset // BYTES_PER_PACKET) % SEQUENCES
 
-    def _frames_after(self, key: int, other: int) -> int:
-        """How many frames after ``key``'s frame ``other``'s was sent.
+    def _count(self, key: int) -> int:
+        """The frame with this key, as a count that doesn't come round again.
 
-        Negative if it was sent before. Which one arrived first doesn't say:
-        packets can overtake each other. Keys come round after 15 frames, so
-        the nearer way round is taken.
+        Which frame arrived first doesn't say which is older: packets can
+        overtake each other. The nearer way round is taken.
         """
-        frames = (other - key) * self._frames_per_key % SEQUENCES
-        return frames if frames <= SEQUENCES // 2 else frames - SEQUENCES
+        if self._newest is None:
+            self._newest = (0, key)
+            return 0
+        newest, newest_key = self._newest
+        ahead = (key - newest_key) * self._frames_per_key % SEQUENCES
+        if ahead > SEQUENCES // 2:
+            return newest + ahead - SEQUENCES
+        if ahead:
+            self._newest = (newest + ahead, key)
+        return newest + ahead
 
-    def _expire(self, now: float) -> None:
-        for key, partial in list(self._partials.items()):
-            if now - partial.started > STALE_SECONDS:
-                del self._partials[key]
-                self.incomplete += 1
-        self._closed = [(key, at) for key, at in self._closed
-                        if now - at <= STALE_SECONDS]
+    def _finish_with(self, number: int) -> None:
+        """Take nothing more for this frame or any before it."""
+        self._done = number
+        for old in [n for n in self._partials if n <= number]:
+            self._give_up(old)
 
-    def _give_up(self, key: int, now: float) -> None:
-        del self._partials[key]
+    def _give_up(self, number: int) -> None:
+        del self._partials[number]
         self.incomplete += 1
-        self._close(key, now)
-
-    def _close(self, key: int, now: float) -> None:
-        self._closed = [*self._closed[1 - CLOSED_KEYS:], (key, now)]

@@ -165,6 +165,46 @@ def test_a_key_coming_round_again_is_not_a_repeat(fps):
         assert feed(assembler, packets + packets[:3], number / fps) == [picture(size)]
 
 
+def test_a_late_repeat_is_never_shown_again():
+    size = (128, 64)
+    sender, assembler = Packetizer(*size), FrameAssembler(*size)
+    sent = [sender.packets(picture(size, n)) for n in range(8)]
+    for number, packets in enumerate(sent):
+        assert len(feed(assembler, packets, number / 120)) == 1
+        for old in sent[:number + 1]:  # up to 7 frames late
+            assert feed(assembler, old, number / 120) == []
+    assert (assembler.complete, assembler.incomplete) == (8, 0)
+
+
+@pytest.mark.parametrize("arrived", ["all", "all but the last", "only the last"])
+@pytest.mark.parametrize("fps", [60, 120])
+def test_a_long_loss_costs_nothing_more(fps, arrived):
+    """Frame 15 has frame 0's key; neither its repeat nor its missing part."""
+    size = (128, 64)
+    sender, assembler = Packetizer(*size), FrameAssembler(*size)
+    sent = [sender.packets(picture(size, n)) for n in range(17)]
+    part = {"all": sent[0], "all but the last": sent[0][:-1],
+            "only the last": sent[0][-1:]}[arrived]
+    feed(assembler, part, 0.0)
+    # One packet of the next is lost too: frame 0 must not fill it in.
+    missing = 0 if arrived == "all but the last" else -1
+    first = [p for p in sent[15] if p is not sent[15][missing]]
+    assert feed(assembler, first, 15 / fps) == []
+    assert feed(assembler, sent[16], 16 / fps) == [picture(size, 16)]
+    assert assembler.incomplete == (1 if arrived == "all" else 2)
+
+
+@pytest.mark.parametrize("lost", range(1, 15))
+def test_an_old_frame_never_follows_a_newer_one(lost):
+    size = (128, 64)
+    sender, assembler = Packetizer(*size), FrameAssembler(*size)
+    sent = [sender.packets(picture(size, n)) for n in range(lost + 2)]
+    newest = (lost + 1) / 120
+    assert feed(assembler, sent[0][:-1], 0.0) == []
+    assert feed(assembler, sent[-1], newest) == [picture(size, lost + 1)]
+    assert feed(assembler, sent[0][-1:], newest + 1 / 120) == []
+
+
 # --- malformed ------------------------------------------------------------
 
 def packet(flags=0x40, seq=1, kind=0x0B, dest=1, offset=0, length=1440, data=None):
@@ -314,35 +354,57 @@ def test_no_signal_after_five_seconds_then_recovery():
     assert receiver.next_frame(9.2) == picture(size)
 
 
-@pytest.mark.parametrize("hold", [1, 2, 3])
-def test_moving_pictures_are_corrected_for_scan_order(hold):
-    """On every refresh the lower half shows what the upper did one before."""
-    order = panel_receiver.ScanOrder([(2, 4, 1)])
-    halves = []
-    for number in range(1, 8):
-        image = Image.new("RGB", (4, 4), (number, 0, 0))
-        shown = order.segments(image, hold)
-        shown += [shown[-1]] * (hold - len(shown))
-        assert len(shown) == hold
-        halves += [(i.getpixel((0, 0))[0], i.getpixel((0, 3))[0]) for i in shown]
-    assert halves[0] == (1, 1)
-    assert [low for _, low in halves[hold:]] == [top for top, _ in halves[hold - 1:-1]]
+@pytest.mark.parametrize("lag", [1, 2])
+@pytest.mark.parametrize("fps,hz", [(120, 120), (60, 120), (90, 120), (50, 120), (70, 100), (30, 100)])
+def test_moving_pictures_are_corrected_for_scan_order(fps, hz, lag):
+    """On every refresh the lower rows show what the upper did ``lag`` before,
+    also when some frames stay up longer than others."""
+    playout = panel_receiver.Playout(hz)
+    order = panel_receiver.ScanOrder([(2, 4, lag)])
+    on_panel, now = {}, 0.0  # refresh number -> (top, bottom)
+
+    def show(image):
+        nonlocal now
+        number = int(now * hz + 1e-6) + 1
+        on_panel[number] = (image.getpixel((0, 0))[0], image.getpixel((0, 3))[0])
+        now = number / hz
+
+    arrivals = deque(n / fps for n in range(200))
+    while arrivals or playout.queue:
+        while arrivals and arrivals[0] <= now + 1e-9:
+            playout.push(200 - len(arrivals), arrivals.popleft())
+        frame = playout.pop(now)
+        if frame is None:
+            now += 0.0002
+            continue
+        show_args = Image.new("RGB", (4, 4), (frame, 0, 0)), playout, order, show
+        panel_receiver.show_frame(*show_args, clock=lambda: now)
+    first, last = min(on_panel) + hz // 2, max(on_panel) - hz // 4
+    seen = [on_panel.get(n) for n in range(first, last)]
+    for index in range(1, len(seen)):
+        seen[index] = seen[index] or seen[index - 1]  # stays up
+    seen = [pair for pair in seen if pair]
+    wrong = sum(low != top for (_, low), (top, _) in zip(seen[lag:], seen))
+    assert wrong <= len(seen) * 0.03  # a correction of the reserve now and then
 
 
 def test_the_lagging_half_catches_up_when_motion_stops():
     order = panel_receiver.ScanOrder([(2, 4, 1)])
     first, second, third = (Image.new("RGB", (4, 4), (n, 0, 0)) for n in (1, 2, 3))
-    order.segments(first, 1)
-    order.segments(second, 1)
+    assert order.compose(first, 0.0, 0.01) is first and not order.lagging
+    order.appeared(0.01)
+    assert order.compose(second, 0.012, 0.01).getpixel((0, 3)) == (1, 0, 0)
     assert order.pause() is second
     assert order.pause() is None
-    assert order.segments(third, 1) == [third]  # nothing of the old picture under it
+    assert order.compose(third, 0.03, 0.01) is third  # nothing of the old one under it
 
 
 def test_a_panel_needing_no_correction_gets_the_picture_as_it_is():
     order = panel_receiver.ScanOrder(None)
-    image = Image.new("RGB", (4, 4))
-    assert order.segments(image, 1) == order.segments(image, 3) == [image]
+    for number in range(3):
+        image = Image.new("RGB", (4, 4), (number, 0, 0))
+        assert order.compose(image, number / 100, 0.01) is image
+        assert not order.lagging
     assert order.pause() is None
 
 

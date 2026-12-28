@@ -52,6 +52,7 @@ class Playout:
     MIN_ARRIVALS = 10  # enough to work out a rate from
     EVEN = 0.04  # how near a whole number of refreshes counts as even
     CORRECT_EVERY = 10  # frames between corrections
+    DRAWING = 0.001  # a frame due less than this before a refresh misses it
     NUDGE = 0.02  # change of rate per frame off the reserve, when not even
 
     def __init__(self, refresh_hz=100.0):
@@ -70,10 +71,13 @@ class Playout:
         self.skipped = 0
         self.longest_gap = 0.0
 
-    @property
-    def hold(self):
-        """Whole refreshes each frame stays up for, at least."""
-        return max(1, int(self.interval / self.refresh + self.EVEN))
+    def room(self, now):
+        """Whether the panel refreshes again before the next frame is due.
+
+        Asked right after a refresh. When frames don't divide evenly into
+        refreshes, some stay up for one more than others.
+        """
+        return self.due is not None and self.due + self.DRAWING > now + self.refresh
 
     @property
     def reserve(self):
@@ -167,37 +171,39 @@ class ScanOrder:
 
     The display service does this when it drives the panel itself. Here it is
     the receiver's job: it goes by the panel's refreshes, which only this end
-    can see. A picture following a pause is shown as it is.
+    can see. Rows that lag two refreshes show what the others did two
+    refreshes ago, however long each frame stayed up. A picture following a
+    pause is shown as it is.
     """
 
     def __init__(self, bands):
-        self.bands = bands
-        self.history = deque(maxlen=max((lag for _, _, lag in bands or ()), default=1))
-        self.owed = None  # the last picture, while some of its rows still lag
+        self.bands = bands or ()
+        # What was up on each of the last refreshes, newest first.
+        self.history = deque(maxlen=max((lag for _, _, lag in self.bands), default=1))
+        self.image = None  # what is up now
+        self.since = 0.0
 
-    def segments(self, image, refreshes):
-        """What to show for a picture staying up this long, a refresh each.
+    def compose(self, image, now, refresh):
+        """What to show so that ``image`` appears on the next refresh."""
+        if self.image is not None:
+            passed = int((now - self.since) / refresh) + 1
+            self.history.extendleft([self.image] * min(passed, self.history.maxlen))
+        self.image = image
+        return scan_order.compose(image, list(self.history), self.bands)
 
-        The last one stays up until the next picture.
-        """
-        if not self.bands:
-            return [image]
-        shown, backs = [image], ()
-        if self.history:
-            shown = []
-            for backs, count in scan_order.refresh_plan(self.bands, refreshes):
-                composed = scan_order.compose(image, self.history, self.bands, backs)
-                shown += [composed] * count
-            while len(shown) > 1 and shown[-1] is shown[-2]:
-                shown.pop()
-        self.owed = image if any(backs) else None
-        self.history.appendleft(image)
-        return shown
+    def appeared(self, now):
+        self.since = now
+
+    @property
+    def lagging(self):
+        """Whether some rows don't show the current picture yet."""
+        return bool(self.bands) and any(old is not self.image for old in self.history)
 
     def pause(self):
         """Motion has stopped: the picture still to be completed, or None."""
-        owed, self.owed = self.owed, None
+        owed = self.image if self.lagging else None
         self.history.clear()
+        self.image = None
         return owed
 
 
@@ -326,6 +332,20 @@ def no_signal_image(width, height):
     return image
 
 
+def show_frame(image, playout, order, show, clock=time.monotonic):
+    """Show one frame, then its lagging rows on the refreshes after it.
+
+    ``show`` returns right after the refresh it appears on. A step there is no
+    time for is left out: the next frame matters more.
+    """
+    show(order.compose(image, clock(), playout.refresh))
+    order.appeared(clock())
+    playout.shown(clock())
+    while order.lagging and playout.room(clock()):
+        show(order.compose(image, clock(), playout.refresh))
+        order.appeared(clock())
+
+
 def run(matrix, sock, receiver, stopping, bands=None):
     from PIL import Image
 
@@ -354,12 +374,8 @@ def run(matrix, sock, receiver, stopping, bands=None):
         now = time.monotonic()
         frame = receiver.next_frame(now)
         if frame is not None:
-            first, *rest = order.segments(
-                Image.frombytes("RGB", receiver.size, frame), receiver.playout.hold)
-            show(first)
-            receiver.playout.shown(time.monotonic())
-            for image in rest:
-                show(image)
+            show_frame(Image.frombytes("RGB", receiver.size, frame),
+                       receiver.playout, order, show)
         elif receiver.playout.ran_dry and (owed := order.pause()) is not None:
             show(owed)
         elif receiver.signal_lost(now):
