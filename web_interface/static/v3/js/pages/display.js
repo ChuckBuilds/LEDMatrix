@@ -297,9 +297,9 @@ function showDisplayRole(root) {
     if (!select) return;
     const shown = { network_output_settings: 'network', network_output_note: 'network',
                     network_receiver_settings: 'receiver' };
-    Object.keys(shown).forEach(function(id) {
+    Object.entries(shown).forEach(function([id, role]) {
         const el = root.querySelector('#' + id);
-        if (el) el.style.display = select.value === shown[id] ? '' : 'none';
+        if (el) el.style.display = select.value === role ? '' : 'none';
     });
 }
 
