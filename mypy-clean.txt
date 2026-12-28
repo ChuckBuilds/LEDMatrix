@@ -59,6 +59,8 @@ src/display_geometry.py
 src/dynamic_team_resolver.py
 src/exceptions.py
 src/font_usage.py
+src/frame_stream/__init__.py
+src/frame_stream/ddp.py
 src/ipc/__init__.py
 src/ipc/client.py
 src/ipc/contract.py
