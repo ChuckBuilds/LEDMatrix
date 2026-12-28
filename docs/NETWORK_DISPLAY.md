@@ -1,70 +1,136 @@
 # Network display
 
-LEDMatrix can run on one machine (the server) and show its picture on another
-over the network. This is being built in steps. So far there is:
+Beta. Run LEDMatrix on one machine (the **server**) and show its picture on a
+Raspberry Pi with panels (the **display**) over your network. The server does
+the work: plugins, downloads, drawing, the web interface. The display only shows
+the finished picture.
 
-- a **network output**: the display service on the server sends its picture
-  instead of driving panels;
-- a **receiver** for a Pi with panels: its display service shows the server's
-  picture instead of running plugins;
-- a **stream test**, to see how smooth streaming is on your network.
+| You want | Use |
+| --- | --- |
+| One Pi that does everything | The [normal installation](../README.md#installation-steps). Nothing on this page applies, and nothing changes unless you turn it on |
+| Plugins on a PC, NAS or home server, panels on a Pi | This page, with the [Docker image](DOCKER.md) on the server |
+| Plugins on one Pi, panels on another | This page; both have a normal installation |
+| One scrolling picture across two Pis | Multi-Display Sync on the Display tab, not this |
 
-Nothing changes on a normal install until `display.output` or
-`display.receiver` is set.
+One server sends to one display. The display needs a normal LEDMatrix
+installation with panels that already work; a Pi 4 has been tested. Pictures
+have only been tested on LEDMatrix displays so far. Other DDP receivers, such as
+WLED, should understand them but have not been tried.
 
-## Run your plugins on a server
+## Set it up
 
-The [Docker image](DOCKER.md) is the easiest way to run the server. On both
-devices the settings are in the web interface, under Display > Network Display,
-which also says whether the picture arrives. By hand:
+You need the addresses of both machines. Reserve them in your router so that
+they don't change.
 
-1. On the server, check out this repository and install `requirements.txt` in a
-   Python environment. The panel library is not needed.
-2. Put your `config.json`, `config_secrets.json` and plugins in place, and set
-   the output in `config/config.json`:
+**1. The server.** Follow [DOCKER.md](DOCKER.md), or use another machine with
+LEDMatrix installed. In its web interface, on the **Display** tab:
 
-   ```json
-   "display": {
-     "output": {"type": "network", "address": "192.168.1.50", "port": 4048, "fps": 100}
-   }
-   ```
+- under **Network Display**, choose "Runs plugins and sends the picture to a
+  network display" (Docker has only this) and enter the display's address;
+- under **Hardware Configuration**, enter the same rows, columns, chain length,
+  parallel and orientation as on the display;
+- set **Brightness** to 100, so that the display's own setting decides.
 
-   Keep `display.hardware` (rows, cols, chain length, orientation) the same as
-   on the Pi: the picture's size comes from it on both ends.
-3. On the Pi, turn the receiver on in `config/config.json` and restart the
-   display service (`sudo systemctl restart ledmatrix`):
+Save, then choose **Restart Display Service** on the Overview tab.
 
-   ```json
-   "display": {
-     "receiver": {"enabled": true, "server": "192.168.1.10", "port": 4048}
-   }
-   ```
+**2. The display.** In the Pi's web interface, on the **Display** tab, under
+**Network Display**, choose "Shows the picture of another LEDMatrix" and enter
+the server's address. Save, then restart the display there too.
 
-   From then on it starts at boot, waits for the server with "No signal" on the
-   panel, and picks the picture up again whenever it returns. The Pi's own
-   plugins and settings are kept; set `enabled` to `false` to go back to them.
-4. On the server, run `python3 run.py`, and `python3 web_interface/start.py`
-   for the web interface.
+The panel says "No signal" until the picture arrives. From then on this starts
+by itself at boot and picks up again whenever the server returns.
 
-**Frame rate.** `fps` is how often frames are sent while something moves, and
-scroll speeds are worked out from it as they are from a panel's refresh rate:
-whole pixels per frame. The default, 100, makes tickers move as they do on a Pi.
-Set it to the refresh rate the receiver prints, or half of it. A low rate looks
-jumpy: a ticker set to 100 pixels per second moves 1 pixel at a time at 100, but
-3 at a time at 30, and at 60 it moves 3 at a time every second frame. A picture
-that isn't changing is sent once a second.
+**3. Check it.** The line at the bottom of **Network Display**, on either
+machine, says how it is going:
 
-**Size check.** Every five seconds the receiver tells the server its panel's
-size and what has arrived. If the sizes differ, the server's log says so. WLED
-doesn't answer like this, which is not a fault.
+| Message | Meaning |
+| --- | --- |
+| The display at ... is showing the picture | It works |
+| The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Make them the same |
+| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix |
+| Can't send to ... | The reason follows: usually a wrong address or no network |
+| No picture from ... at the moment | The server is off, not sending, or sends to another address |
+| Not running yet | The display service hasn't started with these settings |
 
-**Brightness** is applied on both ends. Set it to 100 on the server to get the
-Pi's own setting; anything lower, including the dim schedule, dims from there.
+**Going back.** Choose "Runs plugins on its own panels" on the Pi, save and
+restart the display. Its plugins, schedules and settings were kept.
+
+## Troubleshooting
+
+**The panel stays on "No signal".**
+
+1. Is the server's address on the Pi right? With Docker it is the address of the
+   machine Docker runs on, not the container's. Pictures from any other address
+   are ignored.
+2. Is the Pi's address on the server right, and the port the same on both (4048)?
+3. Can they reach each other? Guest networks and separate VLANs often block it.
+   UDP port 4048 has to be open from the server to the Pi.
+4. Are the panel settings the same on both? A picture of another size is not
+   shown.
+
+**The picture is scrambled.** Both sizes have the same number of pixels but a
+different shape, for example 256x32 and 128x64. Make rows, columns, chain length
+and orientation the same.
+
+**Scrolling is jumpy.** Set frames per second to 100, or to the refresh rate
+shown in the status line. Then run the [stream test](#the-stream-test) to see
+whether the network is the cause. A cable to the Pi is the surest cure. On Wi-Fi
+in our tests, 90 to 100 frames per second lost under 1% of frames, and pauses of
+0.1 to 0.3 seconds happened now and then.
+
+**Text leans by a pixel while it scrolls.** Known on some panels: the upper and
+lower half are about a pixel apart while the picture moves, and line up when it
+stops. Still being looked into.
+
+**The picture is too dark.** Brightness is applied on both ends. Set the server
+to 100.
+
+**Logs.** On the Pi: `journalctl -u ledmatrix -f`. In Docker: `docker compose
+logs -f`, or the Logs tab.
+
+## Settings
+
+The web interface writes these to `config/config.json`; every key is in
+[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displayoutput). On the server:
+
+```json
+"display": {
+  "output": {"type": "network", "address": "192.168.1.50", "port": 4048, "fps": 100}
+}
+```
+
+On the display:
+
+```json
+"display": {
+  "receiver": {"enabled": true, "server": "192.168.1.10", "port": 4048}
+}
+```
+
+They take effect when the display service restarts.
+
+**Frame rate.** `fps` is how often frames are sent while something moves. Scroll
+speeds are worked out from it as they are from a panel's refresh rate: whole
+pixels per frame. With the default, 100, a ticker set to 100 pixels per second
+moves 1 pixel at a time. At 30 it moves 3 at a time, and at 60 it moves 3 at a
+time every second frame. A picture that isn't changing is sent once a second.
+
+**Brightness.** The dim schedule on the server also dims the display. The Pi's
+own schedules are not used while it shows the server's picture.
+
+**Network use.** A moving 192x48 picture at 100 frames per second is about 23
+Mbit/s; it grows with the number of pixels and the frame rate.
+
+**Without Docker, for developers.** On a PC, check out the repository, install
+`requirements.txt` and `web_interface/requirements.txt` in a Python environment
+(the panel library is not needed), and run `python3 run.py` and
+`python3 web_interface/start.py`.
 
 ## The stream test
 
-You need a Pi with LEDMatrix installed and working, and a second computer (the
-server) with a checkout of this repository, Python and Pillow.
+This sends a moving pattern instead of plugins, to see how well your network
+copes. You need the Pi, and a second computer with a checkout of this
+repository, Python and Pillow. Stop the server's display while you test.
 
 1. On the Pi, stop the display service and start the receiver with the
    server's address. It uses the panel settings from the Pi's `config.json`.
@@ -122,7 +188,31 @@ packets without losing them, which is typical of Wi-Fi. A wired connection is
 the surest fix. On a Pi, Wi-Fi power saving is also worth ruling out, until the
 next reboot, with `sudo iw dev wlan0 set power_save off`.
 
-## What the receiver does
+## How it works
+
+```
+server                                         display (Pi)
+plugins > DisplayManager > NetworkMatrix  ==>  PanelReceiver > DisplayManager > panels
+                                 ^   DDP, UDP 4048   |
+                                 +---- status, 5 s --+
+```
+
+| File | Part |
+| --- | --- |
+| `src/frame_stream/settings.py` | Reads and checks `display.output` and `display.receiver` |
+| `src/frame_stream/network_matrix.py` | Stands in for the panel library on the server: paces the render loop, sends frames, reads answers |
+| `src/frame_stream/ddp.py` | The packet format, both ways. Standard library only |
+| `src/frame_stream/receiver.py` | The display's side: timing, scan order, "No signal" |
+| `src/frame_stream/status.py` | What the web interface shows, by way of `/tmp/led_matrix_network_display.json` |
+| `run.py` | Starts the receiver instead of the plugins when `display.receiver` is on |
+| `scripts/panel_receiver.py`, `scripts/stream_test.py` | The stream test |
+
+Because the server's stand-in has the panel library's interface, plugins,
+scrolling and the web preview need no changes. Tests are in
+`test/test_frame_stream_ddp.py` (format, timing) and
+`test/test_network_output.py` (settings, both ends together).
+
+The receiver:
 
 - Uses packets only from the server's address, and ignores malformed ones.
 - Shows a picture only once all of it has arrived.
@@ -159,7 +249,7 @@ reply (flags `0x45`, destination 251) holding JSON:
 `{"ledmatrix": {"width": 192, "height": 48, "refresh_hz": 100.0, ...}}`.
 
 DDP doesn't carry the panel's size, so it is set on both ends. The receiver
-ignores a picture with a different number of pixels, but it can't tell two
+ignores a picture with a different number of pixels, but the format can't tell two
 sizes with the same number apart: 256x32 sent to a 128x64 panel shows
 scrambled, with clean counts.
 
@@ -171,5 +261,6 @@ to keep late packets out of the next picture, or ignore it and show what it has
 at the "show it now" packet. Our Pi receiver needs the numbers: it ignores
 packets sent with sequence number 0, which DDP allows for "not used".
 
-The code is in `src/frame_stream/ddp.py`, which needs only Python's standard
-library.
+**Limits.** The receiver relies on at most 120 frames per second. If 8 or more
+frames in a row are lost, or a packet arrives 8 or more frames late, a few more
+frames can be lost before it is back in step.
