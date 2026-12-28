@@ -155,8 +155,9 @@ class NetworkMatrix:
         if self._target is None:
             return  # not looked up yet, or the lookup failed (already logged)
         image = self._front.image
-        if self._lut is not None:
-            image = image.point(self._lut)
+        lut = self._lut  # read once: the setter runs on another thread
+        if lut is not None:
+            image = image.point(lut)
         try:
             for packet in self._packetizer.packets(image.tobytes()):
                 self._socket.sendto(packet, self._target)
