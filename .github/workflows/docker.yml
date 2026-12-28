@@ -1,0 +1,66 @@
+name: Docker image
+
+# Builds the image and starts it on every change to what goes into it. A
+# release also publishes it to ghcr.io, for amd64 and arm64.
+on:
+  pull_request:
+    paths: ["docker/**", ".dockerignore", "requirements.txt",
+            "web_interface/requirements.txt", ".github/workflows/docker.yml"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: Image builds and starts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: docker build -f docker/Dockerfile -t ledmatrix:test .
+      - name: Start it, then replace it on the same volume
+        run: |
+          for time in first second; do
+            docker run -d --name lm -v lm:/data -p 5000:5000 ledmatrix:test
+            for _ in $(seq 30); do
+              curl -fs -o /dev/null localhost:5000/ && break
+              sleep 2
+            done
+            curl -fs -o /dev/null localhost:5000/ || { docker logs lm; exit 1; }
+            docker exec lm systemctl is-active ledmatrix || { docker logs lm; exit 1; }
+            docker rm -f lm
+          done
+
+  publish:
+    name: Publish to ghcr.io
+    if: github.event_name == 'release'
+    needs: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
+      TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IMAGE: ghcr.io/chuckbuilds/ledmatrix
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # The runner's own docker tools, so no third-party action sees the token.
+      - name: Build and push
+        run: |
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker buildx create --use
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=(-t "$IMAGE:${TAG#v}")
+          if [ "$PRERELEASE" = false ]; then tags+=(-t "$IMAGE:latest"); fi
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -f docker/Dockerfile "${tags[@]}" .

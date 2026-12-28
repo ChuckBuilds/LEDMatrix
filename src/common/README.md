@@ -27,6 +27,7 @@ Rules for the package:
 |---|---|---|---|
 | [`api_helper`](#api_helper) | HTTP GET/POST with caching and rate limiting | Yes | — |
 | [`bdf_font`](#bdf_font) | Load and draw BDF bitmap fonts | Yes, if drawing BDF text directly | 3.5.0 |
+| [`container`](#container) | Whether LEDMatrix runs from the Docker image | No, core-internal | n/a |
 | [`espn_dates`](#espn_dates) | Fetch ESPN scoreboards across a date range | Yes (scoreboards) | 3.5.0 |
 | [`espn_payload`](#espn_payload) | Drop the parts of an ESPN scoreboard payload no scoreboard reads | No, core-internal (used by `BackgroundDataService`) | n/a |
 | [`favorite_team_check`](#favorite_team_check) | Log why a favourite team code shows nothing | Yes (scoreboards) | 3.6.0 |
@@ -112,6 +113,12 @@ and `clear_face_cache()` round it out. Faces are cached per thread (FreeType
 faces are not thread-safe). `DisplayManager`, `FontManager`, `element_style`
 and the plugin test harness all use it. Most plugins get BDF text through
 `display_manager.draw_text()` or `FontManager` and never import this.
+
+### container
+
+`in_container()` is true in the project's own Docker image (`docs/DOCKER.md`).
+The web interface uses it to hide what only a Raspberry Pi has and to point
+updates at the image.
 
 ### espn_dates
 

@@ -14,6 +14,7 @@ from web_interface.blueprints.api_v3 import (
 )
 import threading
 
+from src.common.container import UPDATE_MESSAGE, in_container
 from web_interface import git_index_lock
 from web_interface.cache import get_cached, set_cached
 from web_interface.system_metrics import collect_system_metrics, format_uptime
@@ -150,6 +151,9 @@ def check_for_update():
     response carries ``channel``, ``waiting``, ``newest_release`` and, when
     the update is a release, ``target_version``.
     """
+    if in_container():  # there is no git checkout to compare
+        return jsonify({'update_available': False, 'remote_sha': 'unknown',
+                        'commits_behind': 0})
     now = _pkg.time.time()
     if _update_check_cache['result'] and now - _update_check_cache['ts'] < _UPDATE_CHECK_TTL:
         return jsonify(_update_check_cache['result'])
@@ -279,6 +283,8 @@ def perform_core_update(stash_local_changes=True):
     passes ``stash_local_changes=False``: then local edits make this return
     an error carrying ``local_changes`` (the edited paths) without pulling.
     """
+    if in_container():
+        return {'status': 'error', 'restart_required': False, 'message': UPDATE_MESSAGE}
     # The button and the scheduler can fire together; two pulls racing
     # over one checkout (and one stash) is how local changes get lost.
     if not _core_update_lock.acquire(blocking=False):
