@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.frame_stream.ddp import DDP_PORT, Packetizer  # noqa: E402
+from src.frame_stream.ddp import DDP_PORT, MAX_FPS, Packetizer  # noqa: E402
 
 FONT = Path(__file__).resolve().parent.parent / "assets/fonts/PressStart2P-Regular.ttf"
 PIXELS_PER_SECOND = 60
@@ -44,6 +44,13 @@ def positive(text):
     value = float(text)
     if not 0 < value < float("inf"):
         raise argparse.ArgumentTypeError(f"{text!r} is not more than 0")
+    return value
+
+
+def frame_rate(text):
+    value = positive(text)
+    if value > MAX_FPS:  # the receiver couldn't tell frames apart after a loss
+        raise argparse.ArgumentTypeError(f"{text} is more than {MAX_FPS}")
     return value
 
 
@@ -118,7 +125,8 @@ def main():
     parser.add_argument("--address", required=True, help="the display's address")
     parser.add_argument("--size", type=parse_size, required=True,
                         help="the display's size in pixels, e.g. 128x64")
-    parser.add_argument("--fps", type=positive, default=30, help="default 30")
+    parser.add_argument("--fps", type=frame_rate, default=30,
+                        help=f"up to {MAX_FPS}, default 30")
     parser.add_argument("--duration", type=positive, default=30,
                         help="seconds, default 30")
     parser.add_argument("--port", type=int, default=DDP_PORT,

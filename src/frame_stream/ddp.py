@@ -38,9 +38,13 @@ SEQUENCES = 15  # 1..15; 0 means "not used", and such packets are refused
 
 # Frame numbers come round every 15 frames, so which of two frames is older is
 # only clear while they are at most 7 apart. After this long without a packet
-# more may have been missed, and counting starts afresh. 7 frames at 120 fps,
-# the fastest we send, take 58 ms.
+# more may have been missed, and counting starts afresh. 7 frames at MAX_FPS
+# take 58 ms.
+MAX_FPS = 120
 STALE_SECONDS = 0.055
+# Except that the newest frame may go on after a stall this long: its number
+# comes round after 125 ms at the earliest.
+STALLED_SECONDS = 0.1
 MAX_PARTIALS = 2  # unfinished frames kept; more means packets were lost
 
 
@@ -167,14 +171,20 @@ class FrameAssembler:
         if packet is None:
             self.malformed += 1
             return None
-        if self._last_packet is not None and now - self._last_packet > STALE_SECONDS:
-            self.flush()
+        key = self._key(packet)
+        silence = 0.0 if self._last_packet is None else now - self._last_packet
         self._last_packet = now
-        for old in [n for n, partial in self._partials.items()
-                    if now - partial.touched > STALE_SECONDS]:
-            self._give_up(old)
+        if silence > STALE_SECONDS:
+            stalled = self._goes_on(key, packet.offset)
+            if stalled is None or silence > STALLED_SECONDS:
+                self.flush()
+            else:
+                stalled.touched = now
+        for old in sorted(n for n, partial in self._partials.items()
+                          if now - partial.touched > STALE_SECONDS):
+            self._finish_with(old)
 
-        number = self._count(self._key(packet))
+        number = self._count(key)
         if number <= self._done:
             return None  # a repeat, or too late to matter
         partial = self._partials.setdefault(number, _Partial())
@@ -216,6 +226,13 @@ class FrameAssembler:
         if ahead:
             self._newest = (newest + ahead, key)
         return newest + ahead
+
+    def _goes_on(self, key: int, offset: int) -> Optional[_Partial]:
+        """The newest frame, if it is unfinished and this packet is missing from it."""
+        if self._newest is None or self._newest[1] != key:
+            return None
+        partial = self._partials.get(self._newest[0])
+        return None if partial is None or offset in partial.pieces else partial
 
     def _finish_with(self, number: int) -> None:
         """Take nothing more for this frame or any before it."""

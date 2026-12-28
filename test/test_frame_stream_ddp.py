@@ -1,5 +1,6 @@
 """DDP packets, frame reassembly, and the receiver's frame pacing."""
 
+import argparse
 import importlib.util
 import random
 import struct
@@ -203,6 +204,31 @@ def test_an_old_frame_never_follows_a_newer_one(lost):
     assert feed(assembler, sent[0][:-1], 0.0) == []
     assert feed(assembler, sent[-1], newest) == [picture(size, lost + 1)]
     assert feed(assembler, sent[0][-1:], newest + 1 / 120) == []
+
+
+@pytest.mark.parametrize("stall,survives", [(0.05, True), (0.06, True), (0.095, True), (0.14, False)])
+def test_a_stall_in_the_middle_of_a_frame(stall, survives):
+    size = (192, 48)
+    sender, assembler = Packetizer(*size), FrameAssembler(*size)
+    sent = [sender.packets(picture(size, n)) for n in range(3)]
+    assert feed(assembler, sent[0], 0.0) and feed(assembler, sent[1][:9], 0.01) == []
+    shown = feed(assembler, sent[1][9:], 0.01 + stall)
+    assert shown == ([picture(size, 1)] if survives else [])
+    assert feed(assembler, sent[2], 0.01 + stall) == [picture(size, 2)]
+    if survives:
+        assert (assembler.complete, assembler.incomplete) == (3, 0)
+
+
+def test_an_expired_frame_is_counted_once():
+    size = (192, 48)
+    sender, assembler = Packetizer(*size), FrameAssembler(*size)
+    first, second = sender.packets(picture(size, 1)), sender.packets(picture(size, 2))
+    feed(assembler, first[:-1], 0.0)
+    for number, raw in enumerate(second[:-1]):
+        feed(assembler, [raw], 0.004 * number)
+    feed(assembler, first[-1:], 0.08)  # after it was given up
+    assert feed(assembler, second[-1:], 0.081) == [picture(size, 2)]
+    assert (assembler.complete, assembler.incomplete) == (1, 1)
 
 
 # --- malformed ------------------------------------------------------------
@@ -424,6 +450,13 @@ def test_a_stream_with_no_complete_frame_is_still_reported():
 def test_pattern_fits_every_size(size):
     pattern = stream_test.Pattern(*size)
     assert pattern.frame(0, 30).size == pattern.frame(100000, 30).size == size
+
+
+def test_the_sender_stays_within_what_the_receiver_can_follow():
+    assert stream_test.frame_rate("120") == 120
+    for bad in ("121", "0", "nan"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            stream_test.frame_rate(bad)
 
 
 def test_pattern_moves_at_one_speed():
