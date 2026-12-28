@@ -60,6 +60,7 @@ Going deeper:
 - [FONT_MANAGER.md](FONT_MANAGER.md) — font system
 - [SCROLL_PERFORMANCE.md](SCROLL_PERFORMANCE.md) — how scrolling is paced, and how to make a plugin's marquee smooth
 - [OFFSCREEN_RENDERING.md](OFFSCREEN_RENDERING.md) — rendering plugin content off the render thread
+- [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md) — sending the picture to a panel over the network (stream test), and the frame format
 - [PERMISSIONS.md](PERMISSIONS.md) — file ownership, sudo rules, repair scripts
 - [MQTT bridge](../integrations/mqtt_bridge/README.md) — control the display from Home Assistant over MQTT
 

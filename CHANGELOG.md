@@ -19,6 +19,13 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Added: a network display stream test
+- `scripts/stream_test.py` sends a moving test pattern from any computer and
+  `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late
+  frames. The first step towards running LEDMatrix on a server; the display
+  service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+- New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
+
 ## 3.10.0
 
 Visual editing. The Layout Editor moves, recolours and hides what existing
