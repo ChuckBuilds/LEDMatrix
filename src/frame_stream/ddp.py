@@ -40,6 +40,20 @@ SEQUENCES = 15  # 1..15; 0 means "not used"
 # old belongs to a frame that is never going to be finished, and its key may
 # be about to come round again (15 frames is 250 ms at 60 fps).
 STALE_SECONDS = 0.15
+# Keys remembered as finished, to recognise repeats. Counted in frames, not
+# time: after a stall the network delivers many frames at once, so the 15th
+# frame after this one, which has its key, can arrive right behind it.
+CLOSED_KEYS = 5
+
+
+def _skipped(packets: int) -> int:
+    """Sequence numbers skipped between frames of this many packets.
+
+    So that successive frames start at each of the 15 numbers in turn. Without
+    it a 192x48 picture (20 packets) would reuse a key every third frame, a
+    7200-pixel one every frame. Never more than 2, which no receiver minds.
+    """
+    return next(s for s in range(SEQUENCES) if gcd(packets + s, SEQUENCES) == 1)
 
 
 def packet_count(width: int, height: int) -> int:
@@ -54,13 +68,7 @@ class Packetizer:
         if width < 1 or height < 1:
             raise ValueError(f"not a picture size: {width}x{height}")
         self.frame_bytes = width * height * 3
-        count = packet_count(width, height)
-        # Numbers skipped between frames, so that successive frames start at
-        # each of the 15 numbers in turn. Without it a 192x48 picture (20
-        # packets) would reuse a key every third frame, a 7200-pixel one
-        # every frame. Never more than 2, which no receiver minds.
-        self._skip = next(s for s in range(SEQUENCES)
-                          if gcd(count + s, SEQUENCES) == 1)
+        self._skip = _skipped(packet_count(width, height))
         self._sequence = 0
 
     def packets(self, rgb: bytes) -> List[bytes]:
@@ -90,14 +98,16 @@ def parse_packet(raw: bytes, frame_bytes: int) -> Optional[Packet]:
 
     None for anything else: truncated or oversized packets, queries and
     replies, other pixel formats, and pixels outside the picture or not in
-    480-pixel steps (usually a sender set to a different panel size).
+    480-pixel steps (usually a sender set to a different panel size). Packets
+    without a sequence number too: nothing says which picture they belong to,
+    so a lost one could be filled in from the next picture.
     """
     if len(raw) < HEADER.size:
         return None
     flags, sequence, data_type, dest, offset, length = HEADER.unpack_from(raw)
     if flags & VERSION_MASK != VERSION_1:
         return None
-    if flags & (FLAG_STORAGE | FLAG_REPLY | FLAG_QUERY):
+    if flags & (FLAG_STORAGE | FLAG_REPLY | FLAG_QUERY) or not sequence & 0x0F:
         return None
     if data_type not in (TYPE_RGB24, TYPE_LEGACY) or dest != DEST_DISPLAY:
         return None
@@ -134,7 +144,9 @@ class FrameAssembler:
     def __init__(self, width: int, height: int) -> None:
         self.frame_bytes = width * height * 3
         self._packets = packet_count(width, height)
-        self._partials: Dict[int, _Partial] = {}  # by key, oldest first
+        step = (self._packets + _skipped(self._packets)) % SEQUENCES
+        self._frames_per_key = pow(step, -1, SEQUENCES)
+        self._partials: Dict[int, _Partial] = {}  # by key
         self._closed: List[Tuple[int, float]] = []  # keys done with, and when
         self.complete = 0
         self.incomplete = 0
@@ -151,21 +163,18 @@ class FrameAssembler:
         if any(key == closed for closed, _ in self._closed):
             return None  # a repeat, or too late to matter
         partial = self._partials.get(key)
-        if partial is not None and key < 0 and packet.offset in partial.pieces:
-            self._give_up(key, now)  # unnumbered: a repeated place is a new frame
-            partial = None
         if partial is None:
             if len(self._partials) >= 2:
-                self._give_up(next(iter(self._partials)), now)
+                self._give_up(min(self._partials,
+                                  key=lambda other: self._frames_after(key, other)), now)
             partial = self._partials[key] = _Partial(now)
         partial.pieces.setdefault(packet.offset, packet.data)
         if len(partial.pieces) < self._packets:
             return None
 
-        for older in list(self._partials):
-            if older == key:
-                break
-            self._give_up(older, now)
+        for other in list(self._partials):
+            if self._frames_after(key, other) < 0:
+                self._give_up(other, now)
         del self._partials[key]
         self._close(key, now)
         self.complete += 1
@@ -179,10 +188,18 @@ class FrameAssembler:
 
     @staticmethod
     def _key(packet: Packet) -> int:
-        """The sequence number the packet's frame started at; -1 if unnumbered."""
-        if packet.sequence == 0:
-            return -1
+        """The sequence number the packet's frame started at."""
         return (packet.sequence - 1 - packet.offset // BYTES_PER_PACKET) % SEQUENCES
+
+    def _frames_after(self, key: int, other: int) -> int:
+        """How many frames after ``key``'s frame ``other``'s was sent.
+
+        Negative if it was sent before. Which one arrived first doesn't say:
+        packets can overtake each other. Keys come round after 15 frames, so
+        the nearer way round is taken.
+        """
+        frames = (other - key) * self._frames_per_key % SEQUENCES
+        return frames if frames <= SEQUENCES // 2 else frames - SEQUENCES
 
     def _expire(self, now: float) -> None:
         for key, partial in list(self._partials.items()):
@@ -198,5 +215,4 @@ class FrameAssembler:
         self._close(key, now)
 
     def _close(self, key: int, now: float) -> None:
-        if key >= 0:
-            self._closed.append((key, now))
+        self._closed = [*self._closed[1 - CLOSED_KEYS:], (key, now)]

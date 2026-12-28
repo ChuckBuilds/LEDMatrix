@@ -40,9 +40,10 @@ The pattern moves at the same speed at both rates. The vertical lines should
 glide without hopping, the border should touch all four edges, and the blocks
 should be red, green and blue from the left.
 
-If the motion is slightly uneven even with clean counts, the panel's refresh
-rate may not divide evenly by the frame rate: 100 Hz can't show 30 or 60 frames
-per second evenly. Try `--refresh-hz 120` on the receiver.
+Motion is even only when the panel's refresh rate is the frame rate or a
+multiple of it: 100 Hz can't show 30 or 60 frames per second evenly. The
+receiver prints the rate the panel really reaches; `--refresh-hz` changes its
+limit, for example to 120 for 30, 60 or 120 frames per second.
 
 Moving text also looks slightly soft on any panel, streamed or not, because
 your eye follows it while each frame stands still. Compare with
@@ -68,11 +69,13 @@ next reboot, with `sudo iw dev wlan0 set power_save off`.
 
 ## What the receiver does
 
-- Uses packets only from the server's address, and ignores any that are
-  malformed or belong to another panel size.
+- Uses packets only from the server's address, and ignores malformed ones.
 - Shows a picture only once all of it has arrived.
-- Holds two frames in reserve to even out delays: about 67 ms at 30 frames per
-  second, 33 ms at 60. A still picture is shown within 0.1 s.
+- Holds frames back for 0.08 s to even out delays.
+- Gives every frame the same number of panel refreshes when the frame rate
+  allows it.
+- Corrects moving pictures for the order the panel lights its rows, as the
+  display service does (`display.scan_order_compensation`).
 - Shows "No signal" after five seconds without a frame, and resumes by itself.
 
 The address check stops accidents, not attackers: the format has no password or
@@ -95,14 +98,18 @@ green, blue), split into packets of up to 480 pixels. Numbers are big-endian.
 | 8–9 | Number of bytes that follow: 1440, or less in the last packet |
 | 10– | The pixels |
 
-DDP doesn't carry the panel's size, so it is set on both ends.
+DDP doesn't carry the panel's size, so it is set on both ends. The receiver
+ignores a picture with a different number of pixels, but it can't tell two
+sizes with the same number apart: 256x32 sent to a 128x64 panel shows
+scrambled, with clean counts.
 
 **Telling frames apart.** The sequence number goes up by one per packet, so
 `(sequence - 1 - offset / 1440) mod 15` is the same for every packet of one
 frame. The sender skips up to two numbers between frames, chosen by picture
 size, so that this value differs for 15 frames in a row. A receiver can use it
 to keep late packets out of the next picture, or ignore it and show what it has
-at the "show it now" packet.
+at the "show it now" packet. Our Pi receiver needs the numbers: it ignores
+packets sent with sequence number 0, which DDP allows for "not used".
 
 The code is in `src/frame_stream/ddp.py`, which needs only Python's standard
 library.

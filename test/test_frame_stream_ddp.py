@@ -5,9 +5,11 @@ import random
 import struct
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from src.frame_stream import ddp
 from src.frame_stream.ddp import FrameAssembler, Packetizer, packet_count
@@ -135,15 +137,32 @@ def test_a_reused_key_after_a_long_loss_is_a_new_frame():
     assert feed(assembler, sender.packets(picture(size, 1)), 0.25) == [picture(size, 1)]
 
 
-def test_unnumbered_packets_still_work():
-    size = (128, 32)
+def test_unnumbered_packets_are_refused():
+    """Nothing says which picture they belong to, so two could be mixed."""
+    size = (128, 64)
+    assembler = FrameAssembler(*size)
+    packets = [p[:1] + b"\0" + p[2:] for p in Packetizer(*size).packets(picture(size))]
+    assert feed(assembler, packets) == []
+    assert assembler.malformed == len(packets)
+
+
+@pytest.mark.parametrize("size", [size for size in SIZES if packet_count(*size) > 1])
+def test_a_packet_overtaking_the_frame_before_it(size):
     sender, assembler = Packetizer(*size), FrameAssembler(*size)
-    for number in range(3):
-        packets = [p[:1] + b"\0" + p[2:] for p in sender.packets(picture(size, number))]
-        if number == 1:
-            packets.pop()
-        assert feed(assembler, packets) == ([] if number == 1 else [picture(size, number)])
-    assert assembler.incomplete == 1
+    for number in range(0, 40, 2):  # from every place in the numbering
+        one, two = sender.packets(picture(size, 1)), sender.packets(picture(size, 2))
+        assert feed(assembler, two[:1] + one + two[1:], number / 60) == [
+            picture(size, 1), picture(size, 2)]
+    assert assembler.incomplete == 0
+
+
+@pytest.mark.parametrize("fps", [100, 120])
+def test_a_key_coming_round_again_is_not_a_repeat(fps):
+    size = (128, 64)
+    sender, assembler = Packetizer(*size), FrameAssembler(*size)
+    for number in range(120):  # the same still picture every time
+        packets = sender.packets(picture(size))
+        assert feed(assembler, packets + packets[:3], number / fps) == [picture(size)]
 
 
 # --- malformed ------------------------------------------------------------
@@ -187,22 +206,31 @@ def test_a_sender_set_to_another_size_shows_nothing():
 
 # --- the receiver ---------------------------------------------------------
 
-def simulate(arrivals, size=(64, 32), refresh=1 / 120, until=None):
-    """Play frames arriving at the given times; returns (receiver, show times)."""
-    receiver = panel_receiver.Receiver("10.0.0.1", *size)
+def simulate(arrivals, size=(64, 32), hz=120, until=None):
+    """Play frames arriving at the given times on a panel refreshing at ``hz``.
+
+    Returns (receiver, the refresh number each frame appeared at).
+    """
+    receiver = panel_receiver.Receiver("10.0.0.1", *size, refresh_hz=hz)
     sender = Packetizer(*size)
-    pending = [(at, sender.packets(picture(size, i % 5)))
-               for i, at in enumerate(sorted(arrivals))]
+    pending = deque((at, sender.packets(picture(size, i % 5)))
+                    for i, at in enumerate(sorted(arrivals)))
     until = until or pending[-1][0] + 1
     shown, now = [], 0.0
-    while now < until:
+    while True:
+        events = [at for at in (receiver.playout.due,
+                                pending[0][0] if pending else None) if at is not None]
+        now = max(now, min(events, default=until))
+        if now >= until:
+            return receiver, shown
         while pending and pending[0][0] <= now:
-            for raw in pending.pop(0)[1]:
-                receiver.handle(raw, "10.0.0.1", now)
+            at, packets = pending.popleft()
+            for raw in packets:
+                receiver.handle(raw, "10.0.0.1", at)
         if receiver.next_frame(now) is not None:
-            shown.append(now)
-        now += refresh
-    return receiver, shown
+            shown.append(int(now * hz) + 1)  # a swap waits for the next refresh
+            now = shown[-1] / hz + 1e-6
+            receiver.playout.shown(now)
 
 
 def test_only_the_server_is_listened_to():
@@ -215,15 +243,33 @@ def test_only_the_server_is_listened_to():
     assert "not from 10.0.0.1" in receiver.report()
 
 
-@pytest.mark.parametrize("fps", [30, 60])
-def test_the_reserve_smooths_uneven_arrival(fps):
+@pytest.mark.parametrize("fps,hz", [(30, 120), (60, 120), (100, 100), (120, 120)])
+def test_uneven_arrival_is_shown_evenly(fps, hz):
     rng = random.Random(fps)
-    arrivals = [i / fps + rng.uniform(0, 1.2 / fps) for i in range(fps * 10)]
-    receiver, shown = simulate(arrivals, until=9.9)
+    # The two clocks never agree exactly: this sender is 0.02% slow.
+    arrivals = [i * 1.0002 / fps + rng.uniform(0, 0.01) for i in range(fps * 10)]
+    receiver, shown = simulate(arrivals, hz=hz, until=9.9)
+    assert receiver.assembler.incomplete == 0
     assert receiver.playout.late == receiver.playout.skipped == 0
-    gaps = [b - a for a, b in zip(shown[fps:], shown[fps + 1:])]
-    assert max(gaps) <= 1 / fps + 1.01 / 120
-    assert min(gaps) >= 1 / fps - 1.01 / 120
+    holds = [b - a for a, b in zip(shown[fps:], shown[fps + 1:])]
+    uneven = [hold for hold in holds if hold != hz // fps]
+    assert len(uneven) <= len(holds) * 0.01
+
+
+def test_a_rate_that_does_not_divide_evenly_keeps_up():
+    receiver, shown = simulate([i / 90 for i in range(900)], hz=120)
+    assert receiver.playout.late == receiver.playout.skipped == 0
+    assert len(shown) == 900
+
+
+@pytest.mark.parametrize("fps", [60, 90, 120])
+def test_a_stall_loses_nothing_that_arrives(fps):
+    """After a stall many frames arrive at once; none is taken for a repeat."""
+    arrivals = [max(i / fps, 3.12) if 3.0 <= i / fps else i / fps
+                for i in range(fps * 6)]
+    receiver, _ = simulate(arrivals, hz=120)
+    assert receiver.assembler.complete == len(arrivals)
+    assert receiver.playout.skipped <= fps * 0.12
 
 
 def test_a_stall_is_counted_and_recovered_from():
@@ -238,12 +284,13 @@ def test_a_burst_does_not_build_up_delay():
     arrivals = [max(i / 60, 2.0) if 60 <= i < 120 else i / 60 for i in range(600)]
     receiver, _ = simulate(arrivals, until=9.9)
     assert receiver.playout.skipped > 0
-    assert len(receiver.playout.queue) <= 3
+    playout = receiver.playout
+    assert len(playout.queue) <= playout.reserve + playout.reserve // 2 + 1
 
 
 def test_a_still_picture_is_shown_at_once():
     receiver, shown = simulate([1.0, 2.0, 3.0, 4.0])
-    assert shown == pytest.approx([1.1, 2.1, 3.1, 4.1], abs=0.02)
+    assert [n / 120 for n in shown] == pytest.approx([1.08, 2.08, 3.08, 4.08], abs=0.02)
     assert receiver.playout.late == 0
 
 
@@ -265,6 +312,48 @@ def test_no_signal_after_five_seconds_then_recovery():
     for raw in Packetizer(*size).packets(picture(size)):
         receiver.handle(raw, "10.0.0.1", 9.0)
     assert receiver.next_frame(9.2) == picture(size)
+
+
+@pytest.mark.parametrize("hold", [1, 2, 3])
+def test_moving_pictures_are_corrected_for_scan_order(hold):
+    """On every refresh the lower half shows what the upper did one before."""
+    order = panel_receiver.ScanOrder([(2, 4, 1)])
+    halves = []
+    for number in range(1, 8):
+        image = Image.new("RGB", (4, 4), (number, 0, 0))
+        shown = order.segments(image, hold)
+        shown += [shown[-1]] * (hold - len(shown))
+        assert len(shown) == hold
+        halves += [(i.getpixel((0, 0))[0], i.getpixel((0, 3))[0]) for i in shown]
+    assert halves[0] == (1, 1)
+    assert [low for _, low in halves[hold:]] == [top for top, _ in halves[hold - 1:-1]]
+
+
+def test_the_lagging_half_catches_up_when_motion_stops():
+    order = panel_receiver.ScanOrder([(2, 4, 1)])
+    first, second, third = (Image.new("RGB", (4, 4), (n, 0, 0)) for n in (1, 2, 3))
+    order.segments(first, 1)
+    order.segments(second, 1)
+    assert order.pause() is second
+    assert order.pause() is None
+    assert order.segments(third, 1) == [third]  # nothing of the old picture under it
+
+
+def test_a_panel_needing_no_correction_gets_the_picture_as_it_is():
+    order = panel_receiver.ScanOrder(None)
+    image = Image.new("RGB", (4, 4))
+    assert order.segments(image, 1) == order.segments(image, 3) == [image]
+    assert order.pause() is None
+
+
+def test_a_stream_with_no_complete_frame_is_still_reported():
+    receiver = panel_receiver.Receiver("10.0.0.1", 128, 64)
+    for raw in Packetizer(128, 32).packets(picture((128, 32))):
+        receiver.handle(raw, "10.0.0.1", 1.0)
+    assert not receiver.signal_lost(5.9)
+    assert receiver.signal_lost(6.1)
+    assert not receiver.signal_lost(20.0)
+    assert "is the sender set to 128x64?" in receiver.report()
 
 
 # --- the test pattern -----------------------------------------------------
