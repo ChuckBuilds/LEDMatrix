@@ -5,10 +5,12 @@ over the network. This is being built in steps. So far there is:
 
 - a **network output**: the display service on the server sends its picture
   instead of driving panels;
-- a **receiver** for a Pi with panels, started by hand;
+- a **receiver** for a Pi with panels: its display service shows the server's
+  picture instead of running plugins;
 - a **stream test**, to see how smooth streaming is on your network.
 
-Nothing changes on a normal install until `display.output` is set.
+Nothing changes on a normal install until `display.output` or
+`display.receiver` is set.
 
 ## Run your plugins on a server
 
@@ -25,8 +27,18 @@ Nothing changes on a normal install until `display.output` is set.
 
    Keep `display.hardware` (rows, cols, chain length, orientation) the same as
    on the Pi: the picture's size comes from it on both ends.
-3. On the Pi, stop the display service and start the receiver, as in step 1 of
-   the stream test below.
+3. On the Pi, turn the receiver on in `config/config.json` and restart the
+   display service (`sudo systemctl restart ledmatrix`):
+
+   ```json
+   "display": {
+     "receiver": {"enabled": true, "server": "192.168.1.10", "port": 4048}
+   }
+   ```
+
+   From then on it starts at boot, waits for the server with "No signal" on the
+   panel, and picks the picture up again whenever it returns. The Pi's own
+   plugins and settings are kept; set `enabled` to `false` to go back to them.
 4. On the server, run `python3 run.py`, and `python3 web_interface/start.py`
    for the web interface.
 
@@ -37,6 +49,10 @@ Set it to the refresh rate the receiver prints, or half of it. A low rate looks
 jumpy: a ticker set to 100 pixels per second moves 1 pixel at a time at 100, but
 3 at a time at 30, and at 60 it moves 3 at a time every second frame. A picture
 that isn't changing is sent once a second.
+
+**Size check.** Every five seconds the receiver tells the server its panel's
+size and what has arrived. If the sizes differ, the server's log says so. WLED
+doesn't answer like this, which is not a fault.
 
 **Brightness** is applied on both ends. Set it to 100 on the server to get the
 Pi's own setting; anything lower, including the dim schedule, dims from there.
@@ -133,6 +149,10 @@ green, blue), split into packets of up to 480 pixels. Numbers are big-endian.
 | 4–7 | Where these pixels start in the picture, in bytes |
 | 8–9 | Number of bytes that follow: 1440, or less in the last packet |
 | 10– | The pixels |
+
+**Status.** Our receiver answers the address the picture came from with a DDP
+reply (flags `0x45`, destination 251) holding JSON:
+`{"ledmatrix": {"width": 192, "height": 48, "refresh_hz": 100.0, ...}}`.
 
 DDP doesn't carry the panel's size, so it is set on both ends. The receiver
 ignores a picture with a different number of pixels, but it can't tell two

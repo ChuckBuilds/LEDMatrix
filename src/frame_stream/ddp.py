@@ -12,9 +12,10 @@ gives the number the frame *started* at, the same for every packet of a frame
 key; :class:`FrameAssembler` relies on it to never mix two frames.
 """
 
+import json
 import struct
 from math import gcd
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 DDP_PORT = 4048
 HEADER = struct.Struct(">BBBBIH")  # flags, sequence, type, id, offset, length
@@ -33,6 +34,7 @@ FLAG_PUSH = 0x01
 TYPE_RGB24 = 0x0B
 TYPE_LEGACY = 0x01  # what senders used for RGB before the types were defined
 DEST_DISPLAY = 1
+DEST_STATUS = 251  # JSON about the display
 
 SEQUENCES = 15  # 1..15; 0 means "not used", and such packets are refused
 
@@ -124,6 +126,28 @@ def parse_packet(raw: bytes, frame_bytes: int) -> Optional[Packet]:
     if bool(flags & FLAG_PUSH) != last:
         return None  # the picture ends somewhere else: another panel size
     return Packet(sequence & 0x0F, offset, raw[start:])
+
+
+def status_packet(status: Mapping[str, Any]) -> bytes:
+    """What a display tells the server about itself, as a DDP status reply."""
+    data = json.dumps({'ledmatrix': dict(status)}).encode()
+    return HEADER.pack(VERSION_1 | FLAG_REPLY | FLAG_PUSH, 0, 0, DEST_STATUS,
+                       0, len(data)) + data
+
+
+def parse_status(raw: bytes) -> Optional[Dict[str, Any]]:
+    """The status in a packet from status_packet(), or None for anything else."""
+    if len(raw) < HEADER.size:
+        return None
+    flags, _, _, dest, offset, length = HEADER.unpack_from(raw)
+    if (flags & VERSION_MASK != VERSION_1 or not flags & FLAG_REPLY
+            or dest != DEST_STATUS or offset or len(raw) != HEADER.size + length):
+        return None
+    try:
+        status = json.loads(raw[HEADER.size:])['ledmatrix']
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return status if isinstance(status, dict) else None
 
 
 class _Partial:

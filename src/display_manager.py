@@ -1839,6 +1839,22 @@ class DisplayManager:
                 self._viewer_fresh = False
         return self._viewer_fresh
 
+    def message_image(self, lines: List[str]) -> Image.Image:
+        """A black screen with these lines centred, in a font that fits."""
+        with self.offscreen(self.width, self.height):
+            self._draw_startup_banner(lines, self.width, self.height)
+            return self.image
+
+    def mirror(self, image: Image.Image, moving: bool) -> None:
+        """Show the web preview a picture something else put on the panel.
+
+        For the network display receiver, which times its own swaps.
+        """
+        if self._scrolling_state['is_scrolling'] != moving or moving:
+            self.set_scrolling_state(moving)  # moving: encode in the background
+        self.image = image
+        self._write_snapshot_if_due()
+
     def _write_snapshot_if_due(self, frame_checksum: Optional[int] = None) -> None:
         """Mirror the current frame to the preview snapshot when the policy
         says it's worth it — see src/common/snapshot_policy.py. Unchanged

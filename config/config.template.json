@@ -132,6 +132,11 @@
             "port": 4048,
             "fps": 100
         },
+        "receiver": {
+            "enabled": false,
+            "server": "",
+            "port": 4048
+        },
         "double_sided": {
             "enabled": false,
             "copies": 2,

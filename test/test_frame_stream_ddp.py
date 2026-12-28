@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 from src.frame_stream import ddp
+from src.frame_stream import receiver as panel_receiver
 from src.frame_stream.ddp import FrameAssembler, Packetizer, packet_count
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +27,6 @@ def load_script(name):
     return module
 
 
-panel_receiver = load_script("panel_receiver")
 stream_test = load_script("stream_test")
 
 

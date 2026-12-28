@@ -5,14 +5,17 @@ render loop the way a panel's refresh does, at the configured frame rate, so
 scrolling (whole pixels per frame) needs no special case.
 """
 
+import json
+import os
 import socket
+import tempfile
 import threading
 import time
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image
 
-from src.frame_stream.ddp import Packetizer
+from src.frame_stream.ddp import Packetizer, parse_status
 from src.frame_stream.settings import NetworkOutput
 from src.logging_config import get_logger
 
@@ -23,7 +26,27 @@ logger = get_logger(__name__)
 RESEND_SECONDS = 1.0
 #: How often to look the address up, when that worked and when it didn't.
 LOOKUP_SECONDS = 300.0
+STATUS_WRITE_SECONDS = 2.0
 LOOKUP_RETRY_SECONDS = 5.0
+
+#: What the web interface shows about the display: written here, read there.
+STATUS_PATH = '/tmp/led_matrix_network_display.json'  # nosec B108
+
+
+def write_status(status: Dict[str, Any], path: str = STATUS_PATH) -> None:
+    """Replace the status file; a planted symlink is replaced, not followed."""
+    try:
+        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.led_net_')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                json.dump(status, handle)
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, path)
+        except BaseException:
+            os.unlink(temporary)
+            raise
+    except OSError as exc:
+        logger.debug("Could not write %s: %s", path, exc)
 
 
 class NetworkCanvas:
@@ -74,6 +97,9 @@ class NetworkMatrix:
         self.brightness = brightness
         self._target: Optional[Tuple[str, int]] = None
         self._problem: Optional[str] = None
+        self._answer: Optional[Dict[str, Any]] = None  # the display's last status
+        self._answered_at: Optional[float] = None  # time.time()
+        self._status_written = 0.0
         self._presented = time.monotonic()
         self._last_sent = 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -178,16 +204,58 @@ class NetworkMatrix:
             logger.info("Network display %s: sending again", self._output.address)
         self._problem = problem
 
+    def _read_answers(self) -> None:
+        """Take in what the display says about itself; the caller holds the lock.
+
+        Our own receiver answers every few seconds. WLED doesn't, so silence
+        is not a fault.
+        """
+        for _ in range(20):
+            try:
+                raw, sender = self._socket.recvfrom(2048)
+            except BlockingIOError:
+                return
+            except OSError:
+                continue  # an earlier packet was refused: nothing listens there
+            status = parse_status(raw)
+            if status is None or self._target is None or sender[0] != self._target[0]:
+                continue
+            size = (status.get('width'), status.get('height'))
+            before = self._answer and (self._answer.get('width'), self._answer.get('height'))
+            if size != before:
+                if size == (self.width, self.height):
+                    logger.info("Network display %s answered: %sx%s at %s Hz",
+                                self._output.address, *size, status.get('refresh_hz'))
+                else:
+                    logger.warning(
+                        "Network display %s is %sx%s but the picture is %dx%d: make "
+                        "rows, cols, chain length and orientation the same on both",
+                        self._output.address, *size, self.width, self.height)
+            self._answer, self._answered_at = status, time.time()
+
+    def _write_status(self) -> None:
+        now = time.monotonic()
+        if now - self._status_written < STATUS_WRITE_SECONDS:
+            return
+        self._status_written = now
+        write_status({
+            'address': self._output.address, 'port': self._output.port,
+            'fps': self._output.fps, 'width': self.width, 'height': self.height,
+            'problem': self._problem, 'written_at': time.time(),
+            'answered_at': self._answered_at, 'display': self._answer})
+
     def _keep_alive(self) -> None:
         """Resend a picture that isn't changing."""
         while True:
             with self._lock:
                 if self._closing.is_set():
                     return
+                self._read_answers()
                 wait = self._last_sent + RESEND_SECONDS - time.monotonic()
                 if wait <= 0:
                     self._send()
                     wait = RESEND_SECONDS
+            self._write_status()
             self._closing.wait(wait)
 
     def _keep_looking_up(self) -> None:

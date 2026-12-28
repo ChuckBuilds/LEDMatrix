@@ -26,6 +26,13 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: a Pi that shows another LEDMatrix's picture
+- `display.receiver` in `config.json` makes the display service show the picture
+  a server sends, instead of running plugins: from boot, with "No signal" while
+  there is none, and picking up again by itself. It reports its panel's size and
+  what arrived to the server, which logs a size mismatch. Off by default.
+- `scripts/panel_receiver.py` remains for trying a stream by hand.
+
 ### Added: network output
 - `display.output` in `config.json` makes the display service send its picture
   to a network display instead of driving panels, on a machine that needs no

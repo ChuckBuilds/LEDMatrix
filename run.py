@@ -61,8 +61,33 @@ log_level = logging.DEBUG if debug_mode else logging.INFO
 format_type = 'readable'  # Use 'json' for structured logging in production
 setup_logging(level=log_level, format_type=format_type, include_location=debug_mode)
 
-# Now import the display controller
-from src.display_controller import main
+
+def main():
+    """Run plugins here, or show the picture another LEDMatrix sends.
+
+    Decided before importing either: a device that only shows a picture never
+    loads the plugin system.
+    """
+    from src.config_manager import ConfigManager
+    from src.frame_stream.settings import receiver_settings
+
+    logger = logging.getLogger(__name__)
+    config = {}
+    try:
+        config = ConfigManager().load_config()
+        receives = receiver_settings(config) is not None
+    except ValueError as e:
+        logger.error("Not starting as a network display, running plugins instead: %s", e)
+        receives = False
+    except Exception:  # the display controller reports an unreadable config itself
+        receives = False
+    if receives:
+        from src.frame_stream.receiver import main as run_display
+        run_display(config)
+    else:
+        from src.display_controller import main as run_display
+        run_display()
+
 
 if __name__ == "__main__":
     main() 

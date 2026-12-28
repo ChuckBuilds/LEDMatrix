@@ -145,6 +145,18 @@ size still comes from `display.hardware`. Read by `src/frame_stream/settings.py`
 | `port` | int, `4048` | UDP port, 1–65535 |
 | `fps` | int, `100` | Frames sent per second while something moves, 1–120. Takes the place of `limit_refresh_rate_hz` in scroll speeds |
 
+## `display.receiver`
+
+Makes this device show the picture another LEDMatrix sends, instead of running
+plugins. Takes effect when the display service restarts. See
+[NETWORK_DISPLAY.md](NETWORK_DISPLAY.md); read by `src/frame_stream/settings.py`.
+
+| Key | Type / default | Meaning |
+|---|---|---|
+| `enabled` | bool, `false` | Show the server's picture. `display.output`, `display.double_sided`, plugins and schedules are then not used on this device |
+| `server` | string, `""` | The server's address or host name; pictures from anywhere else are ignored |
+| `port` | int, `4048` | UDP port to listen on, 1–65535 |
+
 ## `display.double_sided`
 
 Drives `_LogicalMatrix` in `src/display_manager.py` — renders the same
