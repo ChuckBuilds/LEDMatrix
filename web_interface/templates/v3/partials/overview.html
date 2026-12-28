@@ -495,7 +495,7 @@
                 Stop Display
             </button>
 
-            <button hx-post="/api/v3/system/action"
+            <button data-pi-only hx-post="/api/v3/system/action"
                     hx-vals='{"action": "git_pull"}'
                     hx-confirm="This will stash any local changes and update the code. Continue?"
                     hx-swap="none"
@@ -505,7 +505,7 @@
                 Update Code
             </button>
 
-            <button hx-post="/api/v3/system/action"
+            <button data-pi-only hx-post="/api/v3/system/action"
                     hx-vals='{"action": "reboot_system"}'
                     hx-confirm="Are you sure you want to reboot the system?"
                     hx-swap="none"
@@ -515,7 +515,7 @@
                 Reboot System
             </button>
 
-            <button hx-post="/api/v3/system/action"
+            <button data-pi-only hx-post="/api/v3/system/action"
                     hx-vals='{"action": "shutdown_system"}'
                     hx-confirm="Are you sure you want to shut down the system? This will power off the Raspberry Pi."
                     hx-swap="none"

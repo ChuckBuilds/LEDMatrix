@@ -172,6 +172,7 @@ def test_the_first_start_sets_up_a_network_display(image):
     config = json.loads((data / "config" / "config.json").read_text())
     assert config["display"]["output"] == {
         "type": "network", "address": "pi", "port": 4048, "fps": 100}
+    assert config["display"]["hardware"]["brightness"] == 100
     assert config["timezone"] == "Europe/Paris"
     # There before the services start, or Python leaves it out of its path.
     assert list((data / "python" / "lib").glob("python3.*/site-packages"))

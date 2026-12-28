@@ -273,6 +273,8 @@ def prepare(app, data, environ):
     output = display.setdefault('output', {})
     output['type'] = 'network'  # a container has no panels
     output['address'] = environ.get('LEDMATRIX_DISPLAY_ADDRESS', '')
+    # The device with the panels dims the picture; not twice.
+    display.setdefault('hardware', {})['brightness'] = 100
     if environ.get('TZ'):
         settings['timezone'] = environ['TZ']
     temporary = config.with_suffix('.new')

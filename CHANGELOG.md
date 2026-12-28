@@ -26,6 +26,13 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: network display settings in the web interface
+- Display tab: choose whether a device runs plugins on its own panels, sends the
+  picture to a network display, or shows another LEDMatrix's picture, and see
+  whether it works, including a panel size mismatch.
+- In Docker, WiFi setup, power buttons and in-place updates are hidden.
+- New: `GET /api/v3/display/network`, module `src.frame_stream.status`.
+
 ### Added: Docker image (beta)
 - `docker/` builds an image that runs the plugins and the web interface on a PC,
   NAS or home server and sends the picture to a network display. Settings,

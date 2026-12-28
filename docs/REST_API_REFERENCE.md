@@ -2361,6 +2361,15 @@ LED matrix initialization result written by the display service at startup.
 Before the service has written it, `data` is
 `{"ok": null, "error": "Display service not yet started"}`.
 
+### Network Display Status
+
+**GET** `/api/v3/display/network`
+
+How sending the picture to a network display, or showing another LEDMatrix's,
+is going: `data` is `{"role", "state", "message"}`. `role` is `panels`,
+`network`, `receiver` or, when the settings are unusable, `unknown`; `state` is
+`off`, `ok`, `waiting` or `problem`; `message` is a sentence to show.
+
 ### Sync Status
 
 **GET** `/api/v3/sync/status`

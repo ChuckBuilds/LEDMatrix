@@ -14,7 +14,9 @@ Nothing changes on a normal install until `display.output` or
 
 ## Run your plugins on a server
 
-The [Docker image](DOCKER.md) is the easiest way to run the server. By hand:
+The [Docker image](DOCKER.md) is the easiest way to run the server. On both
+devices the settings are in the web interface, under Display > Network Display,
+which also says whether the picture arrives. By hand:
 
 1. On the server, check out this repository and install `requirements.txt` in a
    Python environment. The panel library is not needed.

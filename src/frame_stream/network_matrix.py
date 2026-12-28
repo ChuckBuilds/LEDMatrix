@@ -5,10 +5,7 @@ render loop the way a panel's refresh does, at the configured frame rate, so
 scrolling (whole pixels per frame) needs no special case.
 """
 
-import json
-import os
 import socket
-import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,6 +14,7 @@ from PIL import Image
 
 from src.frame_stream.ddp import Packetizer, parse_status
 from src.frame_stream.settings import NetworkOutput
+from src.frame_stream.status import write_status
 from src.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -26,27 +24,8 @@ logger = get_logger(__name__)
 RESEND_SECONDS = 1.0
 #: How often to look the address up, when that worked and when it didn't.
 LOOKUP_SECONDS = 300.0
-STATUS_WRITE_SECONDS = 2.0
+STATUS_WRITE_SECONDS = 5.0
 LOOKUP_RETRY_SECONDS = 5.0
-
-#: What the web interface shows about the display: written here, read there.
-STATUS_PATH = '/tmp/led_matrix_network_display.json'  # nosec B108
-
-
-def write_status(status: Dict[str, Any], path: str = STATUS_PATH) -> None:
-    """Replace the status file; a planted symlink is replaced, not followed."""
-    try:
-        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.led_net_')
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-                json.dump(status, handle)
-            os.chmod(temporary, 0o644)
-            os.replace(temporary, path)
-        except BaseException:
-            os.unlink(temporary)
-            raise
-    except (OSError, ValueError, RecursionError) as exc:  # the last two: json
-        logger.debug("Could not write %s: %s", path, exc)
 
 
 class NetworkCanvas:
@@ -239,9 +218,9 @@ class NetworkMatrix:
             return
         self._status_written = now
         write_status({
-            'address': self._output.address, 'port': self._output.port,
+            'role': 'network', 'address': self._output.address, 'port': self._output.port,
             'fps': self._output.fps, 'width': self.width, 'height': self.height,
-            'problem': self._problem, 'written_at': time.time(),
+            'problem': self._problem,
             'answered_at': self._answered_at, 'display': self._answer})
 
     def _keep_alive(self) -> None:

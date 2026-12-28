@@ -182,3 +182,14 @@ def test_plugin_config_partial_has_filter_and_nested_anchors():
     assert "nested-content" in html, "plugin config: nested section not rendered"
     assert 'id="setting-' in html, "plugin config: no search anchors rendered"
     assert 'class="help-tip"' in html, "plugin config: no tooltips rendered"
+
+
+def test_in_docker_the_picture_always_goes_to_a_network_display(client):
+    body = client.get("/v3/partials/display").get_data(as_text=True)
+    assert '<select id="display_role"' in body
+    client.application.template_context_processors[None].append(
+        lambda: {"in_container": True})
+    body = client.get("/v3/partials/display").get_data(as_text=True)
+    assert '<select id="display_role"' not in body
+    assert 'name="display_role" value="network"' in body
+    assert '<div id="network_output_settings" class="grid grid-cols-1 md:grid-cols-3 gap-4"\n                 >' in body

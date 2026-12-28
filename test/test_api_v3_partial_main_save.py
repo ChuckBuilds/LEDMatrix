@@ -354,3 +354,40 @@ class TestSchedulesAcceptTheirGetShape:
         assert resp.status_code == 200, resp.get_json()
         assert store['config']['dim_schedule']['days']['monday'] == {
             'enabled': True, 'start_time': '19:00', 'end_time': '06:00'}
+
+
+class TestNetworkDisplay:
+    def test_sending_the_picture(self, api_v3_client, saved):
+        resp = _post_json(api_v3_client, {
+            'display_role': 'network', 'network_address': ' 10.0.0.5 ', 'network_port': '4048',
+            'network_fps': '50', 'receiver_server': '', 'receiver_port': ''})
+        assert resp.status_code == 200, resp.get_json()
+        display = saved['config']['display']
+        assert display['output'] == {
+            'type': 'network', 'address': '10.0.0.5', 'port': 4048, 'fps': 50}
+        assert display['receiver']['enabled'] is False
+        assert not {'display_role', 'network_fps', 'receiver_server'} & set(saved['config'])
+
+    def test_showing_a_picture_and_back(self, api_v3_client, saved):
+        body = {'display_role': 'receiver', 'receiver_server': 'srv', 'receiver_port': 4048}
+        assert _post_json(api_v3_client, body).status_code == 200
+        display = saved['config']['display']
+        assert display['receiver'] == {'enabled': True, 'server': 'srv', 'port': 4048}
+        assert display['output']['type'] == 'panels'
+        assert _post_json(api_v3_client, {'display_role': 'panels'}).status_code == 200
+        assert saved['config']['display']['receiver']['enabled'] is False
+
+    @pytest.mark.parametrize('body,named', [
+        ({'display_role': 'network', 'network_address': ''}, 'address'),
+        ({'display_role': 'network', 'network_address': 'a', 'network_port': 70000}, 'port'),
+        ({'display_role': 'network', 'network_address': 'a', 'network_fps': 'x'}, 'fps'),
+        ({'display_role': 'receiver', 'receiver_server': ' '}, 'server'),
+        ({'display_role': 'both'}, 'display_role')])
+    def test_what_would_not_work_is_refused(self, api_v3_client, saved, body, named):
+        resp = _post_json(api_v3_client, body)
+        assert resp.status_code == 400 and named in resp.get_json()['message']
+        assert 'config' not in saved
+
+    def test_other_saves_leave_it_alone(self, api_v3_client, saved):
+        assert _post_json(api_v3_client, {'brightness': 40}).status_code == 200
+        assert 'output' not in saved['config']['display']

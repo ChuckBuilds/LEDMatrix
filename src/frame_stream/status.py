@@ -1,0 +1,82 @@
+"""What the web interface shows about a network display.
+
+The display service writes the file, on both ends; the web interface reads it.
+"""
+import json
+import logging
+import os
+import tempfile
+import time
+from typing import Any, Dict, Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+STATUS_PATH = '/tmp/led_matrix_network_display.json'  # nosec B108
+#: Both ends write every few seconds. Older than this, nothing is running.
+STALE_SECONDS = 15.0
+
+
+def write_status(status: Dict[str, Any], path: str = STATUS_PATH) -> None:
+    """Replace the status file; a planted symlink is replaced, not followed."""
+    try:
+        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.led_net_')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                json.dump({**status, 'written_at': time.time()}, handle)
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, path)
+        except BaseException:
+            os.unlink(temporary)
+            raise
+    except (OSError, ValueError, RecursionError) as exc:  # the last two: json
+        logger.debug("Could not write %s: %s", path, exc)
+
+
+def read_status(path: str = STATUS_PATH) -> Dict[str, Any]:
+    """The last status written, or an empty one."""
+    try:
+        with open(path, encoding='utf-8') as handle:
+            status = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return status if isinstance(status, dict) else {}
+
+
+def _size(status: Mapping[str, Any]) -> str:
+    return f"{status.get('width')}x{status.get('height')}"
+
+
+def _recent(at: Any, now: float) -> bool:
+    return isinstance(at, (int, float)) and abs(now - at) < STALE_SECONDS
+
+
+def describe(role: str, status: Mapping[str, Any],
+             now: Optional[float] = None) -> Dict[str, str]:
+    """``{state, message}`` for a device sending ('network') or showing
+    ('receiver') a picture. States: ok, waiting, problem."""
+    now = time.time() if now is None else now
+    if status.get('role') != role or not _recent(status.get('written_at'), now):
+        return {'state': 'waiting',
+                'message': 'Not running yet. Save, then restart the display.'}
+    if role == 'receiver':
+        server = status.get('server')
+        if _recent(status.get('received_at'), now):
+            return {'state': 'ok', 'message': f'Showing the picture from {server}.'}
+        return {'state': 'waiting', 'message': f'No picture from {server} at the moment.'}
+
+    address = status.get('address')
+    if status.get('problem'):
+        return {'state': 'problem', 'message': f"Can't send to {address}: {status['problem']}"}
+    display = status.get('display')
+    if not isinstance(display, dict) or not _recent(status.get('answered_at'), now):
+        return {'state': 'waiting', 'message':
+                f'Sending to {address}. It has not answered; displays that are not '
+                'LEDMatrix, such as WLED, never do.'}
+    if _size(display) != _size(status):
+        return {'state': 'problem', 'message':
+                f"The display at {address} is {_size(display)} but the picture is "
+                f"{_size(status)}. Make rows, columns, chain length and orientation "
+                "the same on both."}
+    return {'state': 'ok', 'message':
+            f"The display at {address} is showing the picture: {_size(display)} "
+            f"at {display.get('refresh_hz')} Hz."}

@@ -87,6 +87,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ];
   let syncAnswer = { status: 'success', data: { role: 'leader', state: 'no_peer' } };
   let syncMode = 'ok';
+  let networkAnswer = { status: 'success', data: { role: 'network', state: 'problem', message: HOSTILE } };
   let advice = smooth;
   const shortfall = { measured_hz: 110.4, planned_hz: 120, suggested_cap_hz: 100, slow_percent: 8 };
   let refreshAnswer = { status: 'success', data: { planned_hz: 120, measured_hz: 110.4, shortfall } };
@@ -102,6 +103,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     if (url === '/api/v3/plugins/installed') return respond(200, { status: 'success', data: { plugins } });
     if (url.startsWith('/api/v3/config/scroll-speed-advice?')) return respond(200, advice);
     if (url === '/api/v3/config/refresh-rate') return respond(200, refreshAnswer);
+    if (url === '/api/v3/display/network') return respond(200, networkAnswer);
     if (url === '/api/v3/sync/status') {
       if (syncMode === 'network') return Promise.reject(new TypeError('Failed to fetch'));
       if (syncMode === 'login') return respond(401, { status: 'error' }, { 'X-LEDMatrix-Login': '/login' });
@@ -201,6 +203,19 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     ok(`${box} shows and hides its settings`, on === shown && $(settings).style.display === 'none',
        [on, $(settings).style.display]);
   }
+
+  // ── the network display ─────────────────────────────────────────────────
+  for (const [role, output, receiver] of [['network', '', 'none'], ['receiver', 'none', ''],
+                                          ['panels', 'none', 'none']]) {
+    $('display_role').value = role;
+    fire($('display_role'), 'change');
+    ok(`"${role}" shows its own settings only`,
+       $('network_output_settings').style.display === output
+         && $('network_output_note').style.display === output
+         && $('network_receiver_settings').style.display === receiver);
+  }
+  ok('its status is drawn as text', $('network_display_status').textContent === HOSTILE
+     && !$('network_display_status').children.length, $('network_display_status').innerHTML);
 
   root().querySelector('[data-action="toggle-section"]').click();
   ok('the Advanced button toggles its section once', toggled.join() === 'display-section-advanced-hardware', toggled);

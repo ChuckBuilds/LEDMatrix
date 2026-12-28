@@ -15,6 +15,7 @@ from src.common import scroll_config
 from src.frame_stream import network_matrix
 from src.frame_stream.ddp import FrameAssembler, Packetizer, parse_status, status_packet
 from src.frame_stream.network_matrix import NetworkMatrix
+from src.frame_stream import status
 from src.frame_stream.settings import (
     NetworkOutput, ReceiverSettings, is_network, network_fps, network_output,
     receiver_settings)
@@ -78,7 +79,7 @@ def picture(color, size=(64, 32)):
 def status_file(tmp_path, monkeypatch):
     """Never the real one: a display service may be running on this machine."""
     path = tmp_path / "status.json"
-    monkeypatch.setattr(network_matrix.write_status, "__defaults__", (str(path),))
+    monkeypatch.setattr(status.write_status, "__defaults__", (str(path),))
     return path
 
 
@@ -284,6 +285,24 @@ def test_the_displays_answer_is_logged_and_saved(display, make_matrix, monkeypat
     assert caplog.text.count(logged) == 1
 
 
+def test_what_the_web_interface_says():
+    def says(role="network", **changes):
+        return status.describe(role, {
+            "role": role, "address": "pi", "server": "srv", "width": 64, "height": 32,
+            "written_at": 100, "answered_at": 100, "problem": None,
+            "display": {"width": 64, "height": 32, "refresh_hz": 100.0}, **changes}, now=105)
+    assert says()["state"] == "ok"
+    assert says(written_at=10)["state"] == "waiting"
+    assert says(role="receiver")["message"] == "No picture from srv at the moment."
+    assert "WLED" in says(display=None)["message"]
+    assert says(answered_at=10)["state"] == "waiting"
+    assert says(problem="no route")["message"] == "Can't send to pi: no route"
+    wrong = says(display={"width": 128, "height": 32})
+    assert wrong["state"] == "problem" and "is 128x32 but the picture is 64x32" in wrong["message"]
+    assert status.describe("network", {})["state"] == "waiting"
+    assert status.describe("network", {"role": "receiver", "written_at": 100}, 100)["state"] == "waiting"
+
+
 def test_status_packets_are_not_pictures_and_the_reverse():
     raw = status_packet({"width": 1})
     assert parse_status(raw) == {"width": 1}
@@ -441,6 +460,9 @@ def test_server_and_receiver_together(monkeypatch, status_file):
     from src.frame_stream import receiver as receiver_module
 
     monkeypatch.setattr(receiver_module, "NO_SIGNAL_SECONDS", 0.3)
+    monkeypatch.setattr(receiver_module, "STATUS_SECONDS", 0.05)
+    of_receiver = []
+    monkeypatch.setattr(receiver_module, "write_status", of_receiver.append)
     monkeypatch.setattr(network_matrix, "RESEND_SECONDS", 0.05)
     monkeypatch.setattr(network_matrix, "STATUS_WRITE_SECONDS", 0.05)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -464,6 +486,10 @@ def test_server_and_receiver_together(monkeypatch, status_file):
         reds = [r for r, g, _ in display.matrix.shown if g == 0 and r >= 20]
         assert reds == sorted(reds) and len(set(reds)) >= 50
         assert any(moving for _, moving in display.mirrored)
+        assert of_receiver[0]["received_at"] is None
+        assert status.describe("receiver", {**of_receiver[-1], "written_at": time.time()}) == {
+            "state": "ok", "message": "Showing the picture from 127.0.0.1."}
+        assert status.describe("network", status.read_status(str(status_file)))["state"] == "ok"
 
         matrix.close()
         assert wait_for(lambda: any("no signal" in text for text in said))

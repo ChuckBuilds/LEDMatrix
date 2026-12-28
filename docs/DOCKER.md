@@ -16,15 +16,15 @@ The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
    docker compose up -d
    ```
 
-2. On the Pi, turn on `display.receiver` with the server's address and restart
-   its display service, as described in
-   [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#run-your-plugins-on-a-server).
+2. In the Pi's web interface, under Display > Network Display, choose "Shows the
+   picture of another LEDMatrix", enter the server's address, save, and restart
+   the display.
 3. Open `http://<server>:5000`. Under Display, set the same rows, columns, chain
    length and orientation as on the Pi, and restart the display.
 
 To move an existing setup, make a backup on the Pi (Backup & Restore) and
-restore it in the container's web interface. Then set `display.output` again:
-the backup has the Pi's.
+restore it in the container's web interface. Then enter the display's address
+again under Display: the backup has the Pi's settings.
 
 `TZ` and `LEDMATRIX_DISPLAY_ADDRESS` are only used on the very first start.
 After that the settings are in `config/config.json`, as on a Pi.
