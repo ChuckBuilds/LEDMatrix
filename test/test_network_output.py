@@ -493,6 +493,7 @@ def test_server_and_receiver_together(monkeypatch, status_file):
 
         matrix.close()
         assert wait_for(lambda: any("no signal" in text for text in said))
+        assert wait_for(lambda: of_receiver[-1]["received_at"] is None)
         assert wait_for(lambda: display.matrix.shown[-1] == (9, 9, 9))
         # The preview keeps being offered it, or it would count as stale.
         offered = len(display.mirrored)

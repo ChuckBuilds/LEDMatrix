@@ -409,6 +409,7 @@ class PanelReceiver:
             self._swap(owed)
         elif self.receiver.signal_lost(now):
             self.say(f"no signal from {self.receiver.server}\n{self.receiver.report()}")
+            self._received_at, self._next_file = None, 0.0  # say so at once
             self._show_no_signal()
         elif self._idle is not None:
             # The preview is throttled, and its age tells the web interface
