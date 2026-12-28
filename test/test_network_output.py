@@ -3,6 +3,7 @@
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -95,6 +96,8 @@ def test_network_settings():
 
 @pytest.mark.parametrize("bad,named", [
     ({"address": ""}, "address"), ({"address": None}, "address"),
+    ({"address": "pi\0.local"}, "address"), ({"port": 10**400}, "port"),
+    ({"fps": 10**400}, "fps"),
     ({"port": 0}, "port"), ({"port": 70000}, "port"), ({"port": "x"}, "port"),
     ({"fps": 0}, "fps"), ({"fps": 500}, "fps"), ({"fps": 29.97}, "fps"),
     ({"fps": float("nan")}, "fps"), ({"fps": True}, "fps"), ({"type": "wifi"}, "type"),
@@ -107,7 +110,10 @@ def test_unusable_settings_are_named(bad, named):
 def test_scroll_speeds_follow_the_frame_rate():
     assert scroll_config.refresh_hz_from_config(config(type="network", fps=60)) == 60
     assert scroll_config.refresh_hz_from_config(config(type="network", fps="?")) == 100
+    assert scroll_config.refresh_hz_from_config(config(type="network", fps=10**400)) == 100
     assert scroll_config.refresh_hz_from_config(config()) == 100
+    # Panels opened here directly (scripts/scroll_speeds.py) keep their own rate.
+    assert scroll_config.panel_refresh_hz_from_config(config(type="network", fps=60)) == 100
 
 
 # --- sending --------------------------------------------------------------
@@ -202,6 +208,31 @@ def test_an_unknown_address_is_logged_once_and_retried(display, make_matrix,
     assert caplog.text.count("could not look up") == 1
 
 
+def test_a_slow_lookup_does_not_stop_the_resends(display, make_matrix, monkeypatch):
+    calls, release = [], threading.Event()
+
+    def look_up(_name):
+        calls.append(1)
+        if len(calls) > 1:
+            release.wait(10)
+        return "127.0.0.1"
+    monkeypatch.setattr(network_matrix.socket, "gethostbyname", look_up)
+    monkeypatch.setattr(network_matrix, "LOOKUP_SECONDS", 0.05)
+    monkeypatch.setattr(network_matrix, "RESEND_SECONDS", 0.05)
+    make_matrix(address="pi.local")
+    try:
+        ready(display)
+        deadline = time.monotonic() + 5
+        while len(calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(calls) == 2
+        while display.frame(0.01) is not None and time.monotonic() < deadline:
+            pass  # sent before the lookup got stuck
+        assert [display.frame(1) for _ in range(3)] == [(0, 0, 0)] * 3
+    finally:
+        release.set()
+
+
 def test_a_network_failure_never_reaches_the_render_loop(make_matrix, caplog):
     matrix = make_matrix(address="255.255.255.255")  # broadcasting is refused
     time.sleep(0.1)
@@ -269,11 +300,21 @@ dm.update_display()
 
 def test_bad_settings_fall_back_and_say_why():
     done = run_display_manager("""
-dm = DisplayManager(config(address=''), suppress_test_pattern=True)
+dm = DisplayManager(config(address='', fps=60), suppress_test_pattern=True)
 assert dm.matrix is None and (dm.width, dm.height) == (64, 32)
+assert dm.refresh_hz == 100  # nothing is sent, so not the network rate
 """, 4048)
     assert done.returncode == 0, done.stderr
     assert "display.output.address is empty" in done.stdout + done.stderr
+
+
+def test_a_misspelled_type_is_refused_not_taken_for_panels():
+    done = run_display_manager("""
+dm = DisplayManager(config(type='netwrok'), suppress_test_pattern=True)
+assert dm.matrix is None
+""", 4048)
+    assert done.returncode == 0, done.stderr
+    assert "display.output.type 'netwrok' is not" in done.stdout + done.stderr
 
 
 def test_panels_still_need_the_panel_library():

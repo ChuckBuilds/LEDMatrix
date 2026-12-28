@@ -55,7 +55,7 @@ from src.display_geometry import (
     compose_pixel_mapper_config, physical_size, resolve_double_sided,
 )
 from src.frame_stream.network_matrix import NetworkMatrix
-from src.frame_stream.settings import is_network, network_fps, network_output
+from src.frame_stream.settings import network_fps, network_output, wants_panels
 from src.matrix_support import (
     DEFAULT_REFRESH_LIMIT_HZ, MatrixSettingsRefused, library_refusals, refusal_message,
 )
@@ -500,7 +500,8 @@ class DisplayManager:
         # Built again on the same instance (see the module docstring): the old
         # sender would go on resending its last picture.
         self._close_network_matrix()
-        self._network = (is_network(self.config)
+        # An unknown display.output.type goes this way too, and is refused there.
+        self._network = (not wants_panels(self.config)
                          and os.getenv("EMULATOR", "false") != "true")
         if (_RGBMATRIX_ERROR is not None and not self._network
                 and not getattr(self, '_force_fallback', False)):
@@ -1574,7 +1575,7 @@ class DisplayManager:
         With a network display it is the rate frames are sent at.
         """
         fps = network_fps(self.config)
-        if fps:
+        if fps and self._network_matrix is not None:
             return float(fps)
         hardware = (self.config.get('display') or {}).get('hardware') or {}
         try:

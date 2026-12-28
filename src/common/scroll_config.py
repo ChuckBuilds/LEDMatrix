@@ -467,15 +467,19 @@ def configure(
 
 
 def refresh_hz_from_config(global_config: Optional[Dict[str, Any]]) -> float:
-    """The panel's refresh cap from the global config, or the default.
+    """The rate the display service shows frames at.
 
-    With a network display, the rate frames are sent to it.
+    The panel's refresh cap or, with a network display, the rate frames are
+    sent to it.
     """
+    fps = network_fps(global_config)
+    return float(fps) if fps else panel_refresh_hz_from_config(global_config)
+
+
+def panel_refresh_hz_from_config(global_config: Optional[Dict[str, Any]]) -> float:
+    """The refresh cap of panels on this device, or the default."""
     if not isinstance(global_config, dict):
         return DEFAULT_REFRESH_HZ
-    fps = network_fps(global_config)
-    if fps:
-        return float(fps)
     # Each level is checked for being a mapping rather than merely truthy: a
     # malformed config where display or display.hardware is a string or a list
     # raised AttributeError out of what is meant to be a total function with a

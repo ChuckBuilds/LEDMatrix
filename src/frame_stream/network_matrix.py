@@ -84,6 +84,8 @@ class NetworkMatrix:
         self._thread = threading.Thread(
             target=self._keep_alive, name='network-display', daemon=True)
         self._thread.start()
+        threading.Thread(target=self._keep_looking_up,
+                         name='network-display-lookup', daemon=True).start()
 
     @property
     def brightness(self) -> int:
@@ -176,17 +178,8 @@ class NetworkMatrix:
         self._problem = problem
 
     def _keep_alive(self) -> None:
-        """Look the address up, and resend a picture that isn't changing.
-
-        Lookups are here because one can take seconds, which the render loop
-        doesn't have.
-        """
-        next_lookup = 0.0
-        while not self._closing.is_set():
-            if time.monotonic() >= next_lookup:
-                found = self._look_up()
-                next_lookup = time.monotonic() + (
-                    LOOKUP_SECONDS if found else LOOKUP_RETRY_SECONDS)
+        """Resend a picture that isn't changing."""
+        while True:
             with self._lock:
                 if self._closing.is_set():
                     return
@@ -196,15 +189,27 @@ class NetworkMatrix:
                     wait = RESEND_SECONDS
             self._closing.wait(wait)
 
+    def _keep_looking_up(self) -> None:
+        """Keep the address current.
+
+        On a thread of its own because one lookup can take many seconds, and
+        neither the render loop nor the resends can wait for it.
+        """
+        while not self._closing.is_set():
+            found = self._look_up()
+            self._closing.wait(LOOKUP_SECONDS if found else LOOKUP_RETRY_SECONDS)
+
     def _look_up(self) -> bool:
         try:
             address = socket.gethostbyname(self._output.address)
         except (OSError, UnicodeError) as exc:
             with self._lock:
-                if self._target is None:
+                if self._target is None and not self._closing.is_set():
                     self._report(f"could not look up the address: {exc}")
             return False
         with self._lock:
+            if self._closing.is_set():
+                return True
             first, self._target = self._target is None, (address, self._output.port)
             if first:
                 self._send()

@@ -31,7 +31,7 @@ def _whole(value: Any, low: int, high: int) -> Optional[int]:
         return None
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(number) or number != int(number):
         return None
@@ -41,6 +41,14 @@ def _whole(value: Any, low: int, high: int) -> Optional[int]:
 def is_network(config: Any) -> bool:
     """Whether the picture goes to a network display instead of panels here."""
     return _output(config).get('type') == 'network'
+
+
+def wants_panels(config: Any) -> bool:
+    """Whether the picture is meant for panels on this device, the default.
+
+    An unknown type is neither this nor is_network(): network_output() refuses it.
+    """
+    return bool(_output(config).get('type', 'panels') == 'panels')
 
 
 def network_fps(config: Any) -> Optional[int]:
@@ -70,6 +78,8 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     if not isinstance(address, str) or not address.strip():
         raise ValueError("display.output.address is empty: set it to the network "
                          "display's address.")
+    if '\0' in address:
+        raise ValueError(f"display.output.address {address!r} is not an address.")
     port = _whole(output.get('port', DDP_PORT), 1, 65535)
     if port is None:
         raise ValueError(f"display.output.port {output.get('port')!r} is not a "
