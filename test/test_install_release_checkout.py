@@ -314,8 +314,9 @@ def test_the_newest_tag_matches_update_channel(tmp_path, git_env, subset):
 
 def test_every_clone_is_followed_by_the_release_checkout():
     text = ONE_SHOT.read_text(encoding="utf-8")
-    clones = [m.start() for m in re.finditer(r'retry git clone "\$REPO_URL" "\$REPO_DIR"\n', text)]
+    clones = [m.start() for m in re.finditer(r'retry _lm_clone\n', text)]
     assert clones
+    assert 'retry git clone' not in text  # every clone goes through _lm_clone
     for pos in clones:
         following = text[pos:].splitlines()[1]
         assert '_lm_checkout_release_after_clone' in following, following

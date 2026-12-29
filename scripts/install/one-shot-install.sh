@@ -7,6 +7,10 @@
 # A new install runs the newest release (the stable update channel). For the
 # newest code from main instead (the beta channel), set LEDMATRIX_CHANNEL=beta:
 #   curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash
+#
+# For a Pi that only shows the picture of a LEDMatrix on another computer:
+#   curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash -s -- --display-only --server ADDRESS
+# Its other options are those of scripts/install/install_display.sh.
 
 set -Eeuo pipefail
 
@@ -317,8 +321,33 @@ _lm_update_existing_checkout() {
 }
 # --- end release checkout helpers --------------------------------------------
 
+# A display-only install leaves out the logos and the history of files: over
+# 300 MB it never uses, and a long wait on a Pi Zero W.
+_lm_clone() {
+    if [ "$DISPLAY_ONLY" != 1 ]; then
+        git clone "$REPO_URL" "$REPO_DIR"
+        return
+    fi
+    if git clone --filter=blob:none --sparse "$REPO_URL" "$REPO_DIR" &&
+        git -C "$REPO_DIR" sparse-checkout set --no-cone '/*' '!/assets/*' '/assets/fonts/'
+    then
+        return 0
+    fi
+    rm -rf "$REPO_DIR"  # half a checkout: the next attempt starts afresh
+    return 1
+}
+
 # Main installation function
 main() {
+    DISPLAY_ONLY=0
+    if [ "${1:-}" = "--display-only" ]; then DISPLAY_ONLY=1; shift; fi
+    # Before anything is updated: the full installation stays as it is.
+    if [ "$DISPLAY_ONLY" = 1 ] && [ -f /etc/systemd/system/ledmatrix-web.service ]; then
+        print_error "This Pi has the full LEDMatrix. Make it a network display in its web interface instead:"
+        echo "  Display > Network Display > Shows the picture of another LEDMatrix"
+        exit 1
+    fi
+
     print_step "LED Matrix One-Shot Installation"
     
     echo "This script will:"
@@ -437,12 +466,12 @@ main() {
             fi
             rm -rf "$REPO_DIR"
             print_success "Cloning repository..."
-            retry git clone "$REPO_URL" "$REPO_DIR"
+            retry _lm_clone
             (cd "$REPO_DIR" && _lm_checkout_release_after_clone) || print_warning "Could not choose a release; installing the newest code from main"
         fi
     else
         print_success "Cloning repository to $REPO_DIR..."
-        retry git clone "$REPO_URL" "$REPO_DIR"
+        retry _lm_clone
         (cd "$REPO_DIR" && _lm_checkout_release_after_clone) || print_warning "Could not choose a release; installing the newest code from main"
     fi
     
@@ -454,6 +483,22 @@ main() {
     
     print_success "Repository ready at $REPO_DIR"
     
+    if [ "$DISPLAY_ONLY" = 1 ]; then
+        CURRENT_STEP="Display-only installation"
+        if [ ! -f "$REPO_DIR/scripts/install/install_display.sh" ]; then
+            print_error "This version of LEDMatrix has no display-only installation yet"
+            echo "Use the newest code: put LEDMATRIX_CHANNEL=beta before bash in the command."
+            exit 1
+        fi
+        # It says itself what went wrong, so not through on_error.
+        trap - ERR
+        if [ "$EUID" -eq 0 ]; then
+            exec bash "$REPO_DIR/scripts/install/install_display.sh" "$@" </dev/null
+        fi
+        exec sudo env LEDMATRIX_APT_UPDATED=1 \
+            bash "$REPO_DIR/scripts/install/install_display.sh" "$@" </dev/null
+    fi
+
     # Execute main installation script
     CURRENT_STEP="Main installation"
     print_step "Running main installation script..."

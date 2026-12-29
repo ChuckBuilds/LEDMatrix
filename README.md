@@ -140,7 +140,7 @@ The system supports live, recent, and upcoming game information for multiple spo
 | This project can be finnicky! RGB LED Matrix displays are not built the same or to a high-quality standard. We have seen many displays arrive dead or partially working in our discord. Please purchase from a reputable vendor. |
 
 ### Raspberry Pi
-- **Raspberry Pi 3B, 4, or 5** (a Pi Zero 2 W also works, with the limits described under the 1GB/low-memory bullet below; the original Pi Zero / Zero W doesn't have enough processing power for this project)
+- **Raspberry Pi 3B, 4, or 5** (a Pi Zero 2 W also works, with the limits described under the 1GB/low-memory bullet below; the original Pi Zero / Zero W doesn't have enough processing power to run plugins, but it can [show the picture of a LEDMatrix on another computer](docs/NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture))
   [Amazon Affiliate Link – Raspberry Pi 4 4GB RAM](https://amzn.to/4dJixuX)
   [Amazon Affiliate Link – Raspberry Pi 4 8GB RAM](https://amzn.to/4qbqY7F)
   - **Pi 5 users**: the installer automatically detects Pi 5 and builds the `rpi-rgb-led-matrix` library with RP1 support. If you previously installed on a Pi 4 and migrated the SD card, or if you see `mmap` errors in the logs, force a fresh library build:
@@ -240,9 +240,10 @@ These are not required and you can probably rig up something basic with stuff yo
 | --- | --- | --- |
 | **One Pi does everything.** Start here if you are not sure | A Raspberry Pi with panels | [The one-line installer](#one-pi) |
 | **Server + Pi** (beta). Plugins and the web interface run on a PC, NAS or home server; the Pi only shows the picture | The same Pi with panels, and a server with Docker | [The one-line installer on the Pi, Docker on the server](#server-and-pi-beta) |
+| **Server + display-only Pi** (beta). As above, on a Pi that does nothing else. Also for an original Pi Zero W, which is too weak for the other two | A Pi with panels, and a server with Docker | [The display-only installation](docs/NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture) on the Pi, Docker on the server |
 | **Server + ESP32** (not ready yet). As above, with a small ESP32 board instead of the Pi | | Not tested yet, so there is no guide |
 
-The Pi with panels is set up the same way in both. If you want a server, get
+The Pi is set up the same way in the first two. If you want a server, get
 the Pi working on its own first and add the server afterwards: nothing you did
 is lost, and you can go back at any time.
 

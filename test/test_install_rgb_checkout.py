@@ -330,5 +330,5 @@ class TestLibraryPatches:
         for patch in patches:
             stat = git("apply", "--numstat", str(patch), cwd=repo, env=git_env)
             files = {line.split("\t")[2] for line in stat.splitlines()}
-            assert files <= {"lib/framebuffer.cc", "bindings/python/rgbmatrix/core.pyx",
+            assert files <= {"lib/framebuffer.cc", "lib/led-matrix.cc", "bindings/python/rgbmatrix/core.pyx",
                              "bindings/python/rgbmatrix/cppinc.pxd"}, files
