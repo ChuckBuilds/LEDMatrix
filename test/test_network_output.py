@@ -301,6 +301,13 @@ def test_what_the_web_interface_says():
         display={"width": 64, "height": 32, "shown": 0})["message"]
     wrong = says(display={"width": 128, "height": 32})
     assert wrong["state"] == "problem" and "is 128x32 but the picture is 64x32" in wrong["message"]
+    panels = {"rows": 32, "cols": 64, "chain_length": 2, "parallel": 1, "orientation": "normal"}
+    offer = {"width": 128, "height": 32, "panels": panels}
+    assert says(display=offer)["panels"] == panels
+    assert "panels" not in wrong and "panels" not in says()
+    for odd in ({"rows": "<b>"}, {"rows": True}, {"rows": 10**9}, {"cols": 32},
+                {"orientation": "90"}, {"orientation": ["x"]}, {"parallel": 0}):
+        assert "panels" not in says(display={**offer, "panels": {**panels, **odd}})
     assert status.describe("network", {})["state"] == "waiting"
     assert status.describe("network", {"role": "receiver", "written_at": 100}, 100)["state"] == "waiting"
 
@@ -444,13 +451,18 @@ class FakePanel:
 
 
 class FakeDisplay:
+    ip = None
     config = {"display": {"hardware": {"rows": 32}}}
 
     def __init__(self, width=64, height=32):
         self.matrix = FakePanel(width, height)
         self.mirrored = []
 
-    def message_image(self, _lines):
+    def local_ip(self):
+        return self.ip
+
+    def message_image(self, lines):
+        self.said = lines
         return picture((9, 9, 9), (self.matrix.width, self.matrix.height))
 
     def mirror(self, image, moving):
@@ -514,6 +526,32 @@ def test_server_and_receiver_together(monkeypatch, status_file):
         thread.join(5)
         sock.close()
     assert not thread.is_alive()
+
+
+def test_no_signal_shows_the_address(monkeypatch):
+    from src.frame_stream import receiver as receiver_module
+    monkeypatch.setattr(receiver_module, "LOOKUP_SECONDS", 0.0)
+    monkeypatch.setattr(receiver_module.socket, "gethostbyname", lambda _name: "127.0.0.1")
+    display = FakeDisplay()
+    panels = receiver_module.PanelReceiver(
+        display, None, ReceiverSettings("srv", 4048), 100.0, lambda _text: None)
+    panels._show_no_signal()
+    assert display.said == ["No signal"]
+    display.ip = "10.0.0.7"  # Wi-Fi is up now
+    panels._look_up_server()
+    assert display.said == ["No signal", "10.0.0.7"]
+    shown = len(display.matrix.shown)
+    panels._look_up_server()
+    assert len(display.matrix.shown) == shown
+
+
+def test_the_panel_settings_a_display_sends():
+    from src.frame_stream.receiver import panel_layout
+    assert panel_layout({}) == {"rows": 32, "cols": 64, "chain_length": 2, "parallel": 1,
+                                "orientation": "normal"}
+    own = {"rows": 48, "cols": 96, "chain_length": 2, "orientation": "180"}
+    assert panel_layout({"hardware": own}) == {**own, "parallel": 1}
+    assert panel_layout({"hardware": {**own, "pixel_mapper_config": "U-mapper"}}) is None
 
 
 def test_a_status_that_cannot_be_written_is_no_error(tmp_path):

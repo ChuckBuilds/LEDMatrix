@@ -88,7 +88,7 @@
                            value="{{ output.get('fps', 100) }}" min="1" max="120" class="form-control">
                 </div>
             </div>
-            <p id="network_output_note" class="text-sm text-gray-600 mt-3" {% if role != 'network' %}style="display: none;"{% endif %}>Below, set rows, columns, chain length and orientation the same as on the device with the panels.</p>
+            <p id="network_output_note" class="text-sm text-gray-600 mt-3" {% if role != 'network' %}style="display: none;"{% endif %}>The panels are set up on the other device; the settings below must be the same as there. If they differ, a button appears here that copies them.</p>
 
             <div id="network_receiver_settings" class="grid grid-cols-1 md:grid-cols-2 gap-4"
                  {% if role != 'receiver' %}style="display: none;"{% endif %}>
@@ -106,6 +106,7 @@
             </div>
 
             <p id="network_display_status" class="text-sm mt-3" role="status"></p>
+            <p id="network_display_match" class="text-sm mt-1" aria-live="polite"></p>
         </div>
 
         <!-- Hardware Settings -->

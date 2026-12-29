@@ -1839,6 +1839,10 @@ class DisplayManager:
                 self._viewer_fresh = False
         return self._viewer_fresh
 
+    def local_ip(self) -> Optional[str]:
+        """This device's address, to show where someone needs to type it in."""
+        return self._local_ip()
+
     def message_image(self, lines: List[str]) -> Image.Image:
         """A black screen with these lines centred, in a font that fits."""
         with self.offscreen(self.width, self.height):

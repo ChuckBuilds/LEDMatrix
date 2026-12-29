@@ -17,6 +17,9 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple
 from PIL import Image
 
 from src import __version__, display_watchdog, scan_order
+from src.display_geometry import (
+    DEFAULT_CHAIN_LENGTH, DEFAULT_COLS, DEFAULT_PARALLEL, DEFAULT_ROWS,
+)
 from src.frame_stream.ddp import FrameAssembler, status_packet
 from src.frame_stream.settings import ReceiverSettings, receiver_settings
 from src.frame_stream.status import write_status
@@ -300,6 +303,21 @@ def show_frame(image, playout, order, show, clock=time.monotonic):
         order.appeared(clock())
 
 
+def panel_layout(display: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The panel settings a server can copy, or None.
+
+    None with a pixel mapper of its own: the web interface has no field for it.
+    """
+    hardware = display.get('hardware') or {}
+    if hardware.get('pixel_mapper_config'):
+        return None
+    return {'rows': hardware.get('rows', DEFAULT_ROWS),
+            'cols': hardware.get('cols', DEFAULT_COLS),
+            'chain_length': hardware.get('chain_length', DEFAULT_CHAIN_LENGTH),
+            'parallel': hardware.get('parallel', DEFAULT_PARALLEL),
+            'orientation': hardware.get('orientation', 'normal')}
+
+
 class PanelReceiver:
     """The receiver's main loop: socket in, panels out."""
 
@@ -319,6 +337,8 @@ class PanelReceiver:
         self.canvas = self.matrix.CreateFrameCanvas()
         self.stopping = False
         self._idle: Optional[Image.Image] = None  # "No signal", while it is up
+        self._idle_ip: Optional[str] = None  # the address it shows
+        self._panels = panel_layout(config)
         self._next_lookup = 0.0
         self._lookup_failed = False
         self._next_status = 0.0
@@ -349,6 +369,8 @@ class PanelReceiver:
         if now < self._next_lookup:
             return
         self._next_lookup = now + LOOKUP_SECONDS
+        if self._idle is not None and self.display.local_ip() != self._idle_ip:
+            self._show_no_signal()  # at boot Wi-Fi can be later than we are
         try:
             address = socket.gethostbyname(self.settings.server)
         except (OSError, UnicodeError) as exc:
@@ -382,7 +404,8 @@ class PanelReceiver:
 
     def _send_status(self, server: Tuple[str, int]) -> None:
         try:
-            self.sock.sendto(status_packet(self.receiver.status()), server)
+            self.sock.sendto(status_packet(
+                {**self.receiver.status(), 'panels': self._panels}), server)
         except OSError:
             pass  # the server only shows it; the picture matters more
 
@@ -421,7 +444,10 @@ class PanelReceiver:
         self.canvas = self.matrix.SwapOnVSync(self.canvas)
 
     def _show_no_signal(self) -> None:
-        self._idle = image = self.display.message_image(["No signal"])
+        # With the address, because that is what the server needs to be told.
+        self._idle_ip = self.display.local_ip()
+        self._idle = image = self.display.message_image(
+            ["No signal", *([self._idle_ip] if self._idle_ip else [])])
         self._swap(image)
         self.display.mirror(image, False)
 

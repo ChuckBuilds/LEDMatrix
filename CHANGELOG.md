@@ -26,6 +26,11 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: easier pairing of a server and a network display
+- "No signal" on the display also shows its address, for the server's settings.
+- When the panel settings differ, the server's Display tab offers a button that
+  copies the display's.
+
 ### Added: network display settings in the web interface
 - Display tab: choose whether a device runs plugins on its own panels, sends the
   picture to a network display, or shows another LEDMatrix's picture, and see

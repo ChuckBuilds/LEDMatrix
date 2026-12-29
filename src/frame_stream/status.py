@@ -9,6 +9,8 @@ import tempfile
 import time
 from typing import Any, Dict, Mapping, Optional
 
+from src.display_geometry import physical_size
+
 logger = logging.getLogger(__name__)
 
 STATUS_PATH = '/tmp/led_matrix_network_display.json'  # nosec B108
@@ -50,10 +52,26 @@ def _recent(at: Any, now: float) -> bool:
     return isinstance(at, (int, float)) and abs(now - at) < STALE_SECONDS
 
 
+def _panels(display: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The display's panel settings, if they are sound: they came over the network."""
+    panels = display.get('panels')
+    if not isinstance(panels, dict):
+        return None
+    sizes = {key: panels.get(key) for key in ('rows', 'cols', 'chain_length', 'parallel')}
+    orientation = panels.get('orientation')
+    if (not all(type(size) is int and 0 < size < 10000 for size in sizes.values())
+            or orientation not in ('normal', '90', '180', '270')):
+        return None
+    found = {**sizes, 'orientation': orientation}
+    size = physical_size({'display': {'hardware': found}})
+    return found if size == (display.get('width'), display.get('height')) else None
+
+
 def describe(role: str, status: Mapping[str, Any],
-             now: Optional[float] = None) -> Dict[str, str]:
+             now: Optional[float] = None) -> Dict[str, Any]:
     """``{state, message}`` for a device sending ('network') or showing
-    ('receiver') a picture. States: ok, waiting, problem."""
+    ('receiver') a picture. States: ok, waiting, problem. With ``panels``, the
+    display's panel settings, when the ones here don't match."""
     now = time.time() if now is None else now
     if status.get('role') != role or not _recent(status.get('written_at'), now):
         return {'state': 'waiting',
@@ -73,7 +91,8 @@ def describe(role: str, status: Mapping[str, Any],
                 f'Sending to {address}. It has not answered; displays that are not '
                 'LEDMatrix, such as WLED, never do.'}
     if _size(display) != _size(status):
-        return {'state': 'problem', 'message':
+        panels = _panels(display)
+        return {**({'panels': panels} if panels else {}), 'state': 'problem', 'message':
                 f"The display at {address} is {_size(display)} but the picture is "
                 f"{_size(status)}. Make rows, columns, chain length and orientation "
                 "the same on both."}
