@@ -111,7 +111,8 @@ def install_pixlet():
         if not script_path.exists():
             return jsonify({'status': 'error', 'message': 'Installation script not found'}), 404
 
-        os.chmod(script_path, 0o755)
+        if not os.access(script_path, os.X_OK):
+            os.chmod(script_path, 0o755)
 
         result = subprocess.run(
             [str(script_path)],

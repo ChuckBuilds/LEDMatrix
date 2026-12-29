@@ -14,6 +14,8 @@ Nothing changes on a normal install until `display.output` or
 
 ## Run your plugins on a server
 
+The [Docker image](DOCKER.md) is the easiest way to run the server. By hand:
+
 1. On the server, check out this repository and install `requirements.txt` in a
    Python environment. The panel library is not needed.
 2. Put your `config.json`, `config_secrets.json` and plugins in place, and set

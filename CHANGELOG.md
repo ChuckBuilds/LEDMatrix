@@ -26,6 +26,13 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: Docker image (beta)
+- `docker/` builds an image that runs the plugins and the web interface on a PC,
+  NAS or home server and sends the picture to a network display. Settings,
+  plugins and uploads live in one volume. Releases publish it as
+  `ghcr.io/chuckbuilds/ledmatrix`. See [docs/DOCKER.md](docs/DOCKER.md).
+- New module: `src.common.container` (whether we run from that image).
+
 ### Added: a Pi that shows another LEDMatrix's picture
 - `display.receiver` in `config.json` makes the display service show the picture
   a server sends, instead of running plugins: from boot, with "No signal" while

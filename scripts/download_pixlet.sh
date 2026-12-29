@@ -59,9 +59,13 @@ echo ""
 mkdir -p "$BIN_DIR"
 
 # New naming convention: pixlet_v0.50.2_linux-arm64.tar.gz
-# Only download ARM64 Linux binary for Raspberry Pi
+# Only the build this machine runs: ARM64 on a Raspberry Pi, AMD64 on a PC.
+case "$(uname -m)" in
+    x86_64|amd64) PLATFORM="linux-amd64" ;;
+    *) PLATFORM="linux-arm64" ;;
+esac
 declare -A ARCHITECTURES=(
-    ["linux-arm64"]="pixlet_${PIXLET_VERSION}_linux-arm64.tar.gz"
+    ["$PLATFORM"]="pixlet_${PIXLET_VERSION}_${PLATFORM}.tar.gz"
 )
 
 download_binary() {
@@ -82,9 +86,10 @@ download_binary() {
     # Construct download URL
     local url="https://github.com/${REPO}/releases/download/${PIXLET_VERSION}/${archive_name}"
 
-    # Download to temp directory (use project-local temp to avoid /tmp permission issues)
+    # Download next to where it goes: that has to be writable anyway, /tmp and
+    # the project folder may not be
     local temp_dir
-    temp_dir=$(mktemp -d -p "$PROJECT_ROOT" -t pixlet_download.XXXXXXXXXX)
+    temp_dir=$(mktemp -d -p "$BIN_DIR" -t pixlet_download.XXXXXXXXXX)
     local temp_file="$temp_dir/$archive_name"
 
     # -f so an HTTP error is a failure. Without it curl writes the 404 body
@@ -174,4 +179,7 @@ else
     echo "No binaries found"
 fi
 
-exit 0
+if [ "$success_count" -lt "$total_count" ]; then
+    echo "Pixlet was not installed" >&2
+    exit 1
+fi

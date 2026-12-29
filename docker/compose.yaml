@@ -1,0 +1,20 @@
+# docker compose up -d      then open http://<this machine>:5000
+services:
+  ledmatrix:
+    image: ghcr.io/chuckbuilds/ledmatrix:latest
+    # To build it yourself instead, from a checkout:
+    # build: {context: .., dockerfile: docker/Dockerfile}
+    container_name: ledmatrix
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "5000:5000"
+    environment:
+      # Used on the first start only; afterwards change them in the web interface.
+      TZ: America/New_York
+      LEDMATRIX_DISPLAY_ADDRESS: ""   # address of the Pi with the panels
+    volumes:
+      - ledmatrix:/data
+
+volumes:
+  ledmatrix:

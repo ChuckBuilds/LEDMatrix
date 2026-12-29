@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 # service (run.py), so this process's journal lines carry their real syslog
 # priority too (`journalctl -p err -u ledmatrix-web`). LEDMATRIX_DEBUG=true
 # turns on DEBUG, which includes the routine per-request lines.
+from src.common.container import in_container
 from src.logging_config import setup_logging
 setup_logging(format_type=(
     'json' if os.environ.get('LEDMATRIX_JSON_LOGGING', 'false').lower() == 'true'
@@ -1097,6 +1098,8 @@ def start_auto_update_scheduler():
     global _auto_updater
     if _auto_updater is not None:
         return _auto_updater
+    if in_container():
+        return None  # a new image is the update
     from web_interface.auto_update import AutoUpdater
     from web_interface.blueprints.api_v3.system import perform_core_update
     _auto_updater = AutoUpdater(
