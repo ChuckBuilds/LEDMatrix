@@ -54,6 +54,15 @@ def test_a_second_run_changes_only_what_is_given(folder):
     assert display(folder) == before
 
 
+def test_one_core_starts_with_less_colour(folder, monkeypatch):
+    monkeypatch.setattr(settings.os, "cpu_count", lambda: 1)
+    settings.main(["--server", "a"], folder)
+    assert display(folder)["hardware"]["pwm_bits"] == 6
+    settings.main(["--pwm-bits", "8"], folder)
+    settings.main(["--brightness", "40"], folder)
+    assert display(folder)["hardware"]["pwm_bits"] == 8
+
+
 @pytest.mark.parametrize("options", [
     [],  # no server yet
     ["--server", " "],
@@ -69,6 +78,22 @@ def test_wrong_settings_write_nothing(folder, options):
     assert not (folder / "config.json").exists()
 
 
+@pytest.mark.parametrize("receiver", [{"server": " "}, {"server": "a", "port": 0}])
+def test_an_unusable_stored_receiver_is_not_enabled(folder, receiver):
+    stored = json.dumps({"display": {"receiver": receiver}})
+    (folder / "config.json").write_text(stored, encoding="utf-8")
+    with pytest.raises(SystemExit):
+        settings.main(["--brightness", "40"], folder)
+    assert (folder / "config.json").read_text(encoding="utf-8") == stored
+
+
+def test_a_short_config_is_enough(folder, capsys):
+    (folder / "config.json").write_text('{"display": {"receiver": {"server": "a"}}}',
+                                        encoding="utf-8")
+    settings.main(["--brightness", "40"], folder)
+    assert "Panels: 64x32" in capsys.readouterr().out
+
+
 def test_a_damaged_config_is_left_alone(folder):
     (folder / "config.json").write_text("{", encoding="utf-8")
     with pytest.raises(SystemExit):
@@ -80,6 +105,8 @@ def test_one_shot_hands_over_before_the_full_installation():
     text = (INSTALL / "one-shot-install.sh").read_text(encoding="utf-8")
     branch = text.index('CURRENT_STEP="Display-only installation"')
     assert branch < text.index("bash ./first_time_install.sh -y")
+    refusal = text.index("ledmatrix-web.service")
+    assert refusal < text.index("if _lm_update_existing_checkout")
     assert text.count('install_display.sh" "$@"') == 2
 
 

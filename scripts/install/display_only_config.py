@@ -15,15 +15,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from src.frame_stream.settings import receiver_settings  # noqa: E402
 from src.matrix_support import (  # noqa: E402
-    INT_SETTING_LIMITS, MAPPING_OUTPUTS, describe_range, library_refusals, refusal_message)
+    DISPLAY_MANAGER_DEFAULTS, INT_SETTING_LIMITS, MAPPING_OUTPUTS, describe_range,
+    library_refusals, refusal_message)
 from src.pi5_matrix_support import is_raspberry_pi_5  # noqa: E402
 
 NUMBERS = {'rows': 'rows of one panel', 'cols': 'columns of one panel',
            'chain_length': 'panels in a row on one connector',
            'parallel': 'connectors in use',
            'brightness': 'percent',
-           'pwm_bits': 'colour quality; 6 or 5 is less work for a Pi Zero W',
+           'pwm_bits': 'colour quality; less is less work (a Pi Zero W starts with 6)',
            'gpio_slowdown': 'raise it when pixels are wrong or sparkle'}
 
 
@@ -71,9 +73,13 @@ def apply(config, options):
     receiver = display.setdefault('receiver', {})
     if options.server is not None:
         receiver['server'] = options.server.strip()
-    if not receiver.get('server'):
+    if not str(receiver.get('server') or '').strip():
         return "--server is missing: the address of the computer that runs LEDMatrix"
     receiver['enabled'] = True
+    try:
+        receiver_settings(config)
+    except ValueError as exc:
+        return str(exc)
     return refusal_message(library_refusals(hardware, runtime, pi5=is_raspberry_pi_5()))
 
 
@@ -102,11 +108,13 @@ def main(argv=None, folder=ROOT / 'config'):
         config = json.loads(source.read_text(encoding='utf-8'))
     except ValueError as exc:
         sys.exit(f"{source} can't be read: {exc}")
+    if source != path and os.cpu_count() == 1 and options.pwm_bits is None:
+        options.pwm_bits = 6  # with more, the picture flashes now and then
     problem = apply(config, options)
     if problem:
         sys.exit(problem)
     save(path, config, source)
-    hardware = config['display']['hardware']
+    hardware = {**DISPLAY_MANAGER_DEFAULTS, **config['display']['hardware']}
     print("Panels: {cols}x{rows}, {chain_length} in a row, {parallel} connector(s), "
           "wiring {hardware_mapping}".format(**hardware))
     print(f"Picture from: {config['display']['receiver']['server']}")

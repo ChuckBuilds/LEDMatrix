@@ -49,9 +49,19 @@ python3 -B "$ROOT/scripts/install/display_only_config.py" ${ARGS[@]+"${ARGS[@]}"
 
 LIB="$ROOT/rpi-rgb-led-matrix-master"
 OWNER=$(stat -c %U "$ROOT")
-lib_git() { sudo -u "$OWNER" git -C "$LIB" "$@"; }
+# Git refuses to work as root in someone else's checkout.
+as_owner() { if [ "$OWNER" = root ]; then "$@"; else runuser -u "$OWNER" -- "$@"; fi; }
+lib_git() { as_owner git -C "$LIB" "$@"; }
 
-if [ "$REBUILD" = 1 ] || ! python3 -c 'import freetype, rgbmatrix; from PIL import Image; rgbmatrix.RGBMatrix' 2>/dev/null; then
+# What the library is built from. An older one, or one from elsewhere, may lack
+# the patch that a Pi with one core can't do without.
+STAMP=/var/lib/ledmatrix/display-library
+STEP="checking the panel library"
+command -v git >/dev/null || apt-get -o DPkg::Lock::Timeout=180 install -y git
+WANTED=$( { as_owner git -C "$ROOT" ls-tree HEAD rpi-rgb-led-matrix-master
+            cat "$ROOT"/patches/rpi-rgb-led-matrix/*.patch; } | sha256sum | cut -d' ' -f1)
+
+if [ "$REBUILD" = 1 ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$WANTED" ] || ! python3 -c 'import freetype, rgbmatrix; from PIL import Image; rgbmatrix.RGBMatrix' 2>/dev/null; then
     STEP="installing system packages"
     [ "${LEDMATRIX_APT_UPDATED:-0}" = 1 ] || apt-get -o DPkg::Lock::Timeout=180 update
     apt-get -o DPkg::Lock::Timeout=180 install -y git python3-pip python-dev-is-python3 \
@@ -62,7 +72,7 @@ if [ "$REBUILD" = 1 ] || ! python3 -c 'import freetype, rgbmatrix; from PIL impo
         --root-user-action=ignore -r <(grep -E '^(Pillow|freetype-py)[<>=]' "$ROOT/requirements.txt")
 
     STEP="downloading the panel library"
-    sudo -u "$OWNER" git -C "$ROOT" submodule update --init rpi-rgb-led-matrix-master
+    as_owner git -C "$ROOT" submodule update --init rpi-rgb-led-matrix-master
 
     STEP="building the panel library"
     RAM=$(lm_total_ram_mb)
@@ -84,6 +94,8 @@ if [ "$REBUILD" = 1 ] || ! python3 -c 'import freetype, rgbmatrix; from PIL impo
         python3 -m pip install --break-system-packages --root-user-action=ignore \
         --force-reinstall --no-deps "$LIB"
     python3 -c 'from rgbmatrix import RGBMatrix'
+    mkdir -p "$(dirname "$STAMP")"
+    echo "$WANTED" > "$STAMP"
     clean_up
     trap - EXIT
 fi

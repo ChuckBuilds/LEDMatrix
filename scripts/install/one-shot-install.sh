@@ -336,6 +336,12 @@ _lm_clone() {
 main() {
     DISPLAY_ONLY=0
     if [ "${1:-}" = "--display-only" ]; then DISPLAY_ONLY=1; shift; fi
+    # Before anything is updated: the full installation stays as it is.
+    if [ "$DISPLAY_ONLY" = 1 ] && [ -f /etc/systemd/system/ledmatrix-web.service ]; then
+        print_error "This Pi has the full LEDMatrix. Make it a network display in its web interface instead:"
+        echo "  Display > Network Display > Shows the picture of another LEDMatrix"
+        exit 1
+    fi
 
     print_step "LED Matrix One-Shot Installation"
     
