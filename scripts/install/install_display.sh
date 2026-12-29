@@ -116,12 +116,25 @@ sed "s|__PROJECT_ROOT_DIR__|$(sed_escape_replacement "$ROOT")|g; s|__USER__|root
 chmod 644 /etc/systemd/system/ledmatrix.service
 systemctl daemon-reload
 systemctl enable --quiet ledmatrix.service
+STATUS=/tmp/led_matrix_network_display.json  # written once the panels are on
+rm -f "$STATUS"
 systemctl restart ledmatrix.service
 
 echo ""
 if grep -q '^snd_bcm2835 ' /proc/modules; then
     echo "✓ Installed. Restart the Pi once to start the panels: sudo reboot"
 else
+    echo "Starting the display ..."
+    for _ in $(seq 45); do  # a Pi Zero W needs about 40 seconds
+        if [ -e "$STATUS" ]; then break; fi
+        systemctl is-active --quiet ledmatrix.service || break
+        sleep 2
+    done
+    if [ ! -e "$STATUS" ]; then
+        echo "✗ Installed, but the display didn't start. To see why:" >&2
+        echo "  sudo journalctl -u ledmatrix -n 50" >&2
+        exit 1
+    fi
     echo "✓ The display is running, and starts by itself when the Pi does."
 fi
 echo "  This Pi's address, for the other LEDMatrix: $(hostname -I | awk '{print $1}')"
