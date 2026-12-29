@@ -26,6 +26,16 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: display-only installation
+- `one-shot-install.sh --display-only --server ADDRESS` makes a Pi a network
+  display and nothing else: no plugins, no web interface. Small enough for an
+  original Pi Zero W. `scripts/install/install_display.sh` changes its settings
+  later. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture).
+- The panel library no longer spins between refreshes on a Pi with one core,
+  where it left no time for anything else
+  (`patches/rpi-rgb-led-matrix/0002-single-core-sleep.patch`). Other boards are
+  unchanged.
+
 ### Added: network display settings in the web interface
 - Display tab: choose whether a device runs plugins on its own panels, sends the
   picture to a network display, or shows another LEDMatrix's picture, and see

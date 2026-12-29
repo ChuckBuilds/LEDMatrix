@@ -1,0 +1,24 @@
+Sleep between refreshes on a Pi with one core (applied like 0001).
+
+With limit_refresh_rate_hz set, the refresh thread spins until the next refresh
+is due: "We have our dedicated core, so ok to burn cycles". On a Pi Zero W or
+Pi 1 there is no such core. As root the thread also runs at real-time priority
+99, so everything else got next to no time: SSH froze and the board reset.
+Sleeping instead leaves about 40% of a Zero W's core free at 128x32 and 98 Hz.
+Boards with more cores behave as before.
+
+Against hzeller/rpi-rgb-led-matrix 1ee4f76.
+
+diff --git a/lib/led-matrix.cc b/lib/led-matrix.cc
+index ac54438..13c1b80 100644
+--- a/lib/led-matrix.cc
++++ b/lib/led-matrix.cc
+@@ -215,7 +215,7 @@ public:
+       ++low_bit_sequence;
+ 
+       if (target_frame_usec_) {
+-        if (allow_busy_waiting_) {
++        if (allow_busy_waiting_ && sysconf(_SC_NPROCESSORS_ONLN) > 1) {
+           while ((GetMicrosecondCounter() - start_time_us) < target_frame_usec_) {
+             // busy wait. We have our dedicated core, so ok to burn cycles.
+           }

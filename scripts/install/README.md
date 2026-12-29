@@ -9,6 +9,10 @@ This directory contains scripts for installing and configuring the LEDMatrix sys
   `LEDMATRIX_CHANNEL=beta`), checks prerequisites, then runs
   `first_time_install.sh`. Invoked via `curl ... | bash` from the project
   root README. Re-running it never moves a checkout to an older version.
+- **`install_display.sh`** - Display-only installation: a Pi that shows the
+  picture of a LEDMatrix on another computer, without plugins or web interface.
+  Reached with `one-shot-install.sh --display-only`; run it again to change a
+  setting. `display_only_config.py` is its settings part
 - **`install_service.sh`** - Installs, enables and starts the display
   service (`ledmatrix.service`), the web interface service
   (`ledmatrix-web.service`) and the update-verify units (systemd), and

@@ -7,6 +7,10 @@
 # A new install runs the newest release (the stable update channel). For the
 # newest code from main instead (the beta channel), set LEDMATRIX_CHANNEL=beta:
 #   curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash
+#
+# For a Pi that only shows the picture of a LEDMatrix on another computer:
+#   curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash -s -- --display-only --server ADDRESS
+# Its other options are those of scripts/install/install_display.sh.
 
 set -Eeuo pipefail
 
@@ -454,6 +458,23 @@ main() {
     
     print_success "Repository ready at $REPO_DIR"
     
+    if [ "${1:-}" = "--display-only" ]; then
+        CURRENT_STEP="Display-only installation"
+        shift
+        if [ ! -f "$REPO_DIR/scripts/install/install_display.sh" ]; then
+            print_error "This version of LEDMatrix has no display-only installation yet"
+            echo "Use the newest code: put LEDMATRIX_CHANNEL=beta before bash in the command."
+            exit 1
+        fi
+        # It says itself what went wrong, so not through on_error.
+        trap - ERR
+        if [ "$EUID" -eq 0 ]; then
+            exec bash "$REPO_DIR/scripts/install/install_display.sh" "$@" </dev/null
+        fi
+        exec sudo env LEDMATRIX_APT_UPDATED=1 \
+            bash "$REPO_DIR/scripts/install/install_display.sh" "$@" </dev/null
+    fi
+
     # Execute main installation script
     CURRENT_STEP="Main installation"
     print_step "Running main installation script..."

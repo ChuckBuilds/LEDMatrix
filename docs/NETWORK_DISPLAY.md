@@ -10,10 +10,12 @@ the finished picture.
 | One Pi that does everything | The [normal installation](../README.md#installation-steps). Nothing on this page applies, and nothing changes unless you turn it on |
 | Plugins on a PC, NAS or home server, panels on a Pi | This page, with the [Docker image](DOCKER.md) on the server |
 | Plugins on one Pi, panels on another | This page; both have a normal installation |
+| Plugins on another computer, and a Pi that does nothing but show the picture | This page, with the [display-only installation](#a-pi-that-only-shows-the-picture) on the Pi |
 | One scrolling picture across two Pis | Multi-Display Sync on the Display tab, not this |
 
-One server sends to one display. The display needs a normal LEDMatrix
-installation with panels that already work; a Pi 4 has been tested. Pictures
+One server sends to one display. The display is a Pi with either a normal
+LEDMatrix installation whose panels already work (tested on a Pi 4) or the
+display-only one (tested on a Pi Zero W). Pictures
 have only been tested on LEDMatrix displays so far. Other DDP receivers, such as
 WLED, should understand them but have not been tried.
 
@@ -54,6 +56,38 @@ machine, says how it is going:
 
 **Going back.** Choose "Runs plugins on its own panels" on the Pi, save and
 restart the display. Its plugins, schedules and settings were kept.
+
+## A Pi that only shows the picture
+
+The display-only installation has no plugins and no web interface, so it is
+quick and small enough for an original Pi Zero W. Use a Pi without LEDMatrix on
+it, connect over SSH, and run this with your server's address and your panels:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash -s -- --display-only --server 192.168.1.10 --rows 32 --cols 64 --chain-length 2 --hardware-mapping adafruit-hat
+```
+
+(`LEDMATRIX_CHANNEL=beta` is needed until a release after v3.10.0.) It takes a
+few minutes, or up to half an hour on a Pi Zero W, and ends with the Pi's
+address, which the server needs. The display then starts by itself whenever the
+Pi does.
+
+`--hardware-mapping` is `adafruit-hat` for the Adafruit HAT or bonnet,
+`adafruit-hat-pwm` if its jumper is soldered, and `regular` for boards with
+three panel connectors.
+
+To change a setting later, give just that one:
+
+```bash
+sudo ~/LEDMatrix/scripts/install/install_display.sh --gpio-slowdown 3
+```
+
+`--help` lists them all. Raise `--gpio-slowdown` if pixels are wrong or sparkle.
+To update, run the long command again.
+
+**Pi Zero W.** Two 64x32 panels showing still pictures leave about 40% of its
+single core free, with the panel at 98 Hz. Larger panels need more, and
+scrolling has not been tested on it.
 
 ## Troubleshooting
 
