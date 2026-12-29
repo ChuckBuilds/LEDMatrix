@@ -388,6 +388,30 @@ class TestNetworkDisplay:
         assert resp.status_code == 400 and named in resp.get_json()['message']
         assert 'config' not in saved
 
+    @pytest.mark.parametrize('receiver,output,role,state', [
+        ({}, {}, 'panels', 'off'),
+        ({}, {'type': 'network', 'address': 'a'}, 'network', 'waiting'),
+        ({'enabled': True, 'server': 's'}, {'type': 'network', 'address': 'a'}, 'receiver', 'waiting'),
+        ({'enabled': True}, {'type': 'network', 'address': 'a'}, 'network', 'waiting'),
+        ({'enabled': True}, {}, 'unknown', 'problem'),
+        ({}, {'type': 'network'}, 'unknown', 'problem')])
+    def test_the_status_is_for_what_runs(self, api_v3_client, api_v3_module, monkeypatch,
+                                         receiver, output, role, state):
+        """The same choice as run.py makes, when both are set."""
+        from web_interface.blueprints.api_v3 import misc
+        monkeypatch.setattr(misc, 'read_status', dict)
+        load = api_v3_module.api_v3.config_manager.load_config
+        load.side_effect = lambda: {'display': {'receiver': receiver, 'output': output}}
+        data = api_v3_client.get('/api/v3/display/network').get_json()['data']
+        assert (data['role'], data['state']) == (role, state)
+
+    def test_whole_numbers_in_any_form(self, api_v3_client, saved):
+        body = {'display_role': 'panels', 'network_port': '4048.0', 'network_fps': 50.0}
+        assert _post_json(api_v3_client, body).status_code == 200
+        output = saved['config']['display']['output']
+        assert (output['port'], output['fps']) == (4048, 50)
+        assert _post_json(api_v3_client, {'network_fps': '29.97'}).status_code == 400
+
     def test_other_saves_leave_it_alone(self, api_v3_client, saved):
         assert _post_json(api_v3_client, {'brightness': 40}).status_code == 200
         assert 'output' not in saved['config']['display']

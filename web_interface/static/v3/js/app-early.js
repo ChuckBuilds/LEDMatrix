@@ -165,8 +165,9 @@
         // before Alpine, so in practice Alpine calls the full app() directly
         // and this stub never runs.
         (function() {
-            const isAPMode = window.location.hostname === '192.168.4.1' || 
-                           window.location.hostname.startsWith('192.168.4.');
+            const isAPMode = !document.documentElement.hasAttribute('data-container') &&
+                        (window.location.hostname === '192.168.4.1' || 
+                           window.location.hostname.startsWith('192.168.4.'));
             
             // Create the app function - will be enhanced by full implementation later
             window.app = function() {

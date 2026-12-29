@@ -184,6 +184,19 @@ def test_plugin_config_partial_has_filter_and_nested_anchors():
     assert 'class="help-tip"' in html, "plugin config: no tooltips rendered"
 
 
+def test_in_docker_the_search_leaves_out_what_is_hidden(client, monkeypatch):
+    from web_interface.blueprints import pages_v3
+    monkeypatch.setitem(pages_v3._SEARCH_INDEX_CACHE, "fields", None)
+    monkeypatch.setenv("LEDMATRIX_CONTAINER", "1")
+    fields = client.get("/v3/settings/search-index").get_json()["fields"]
+    pages_v3._SEARCH_INDEX_CACHE["fields"] = None
+    found = {f["anchorId"] for f in fields}
+    assert "setting-general-timezone" in found
+    assert not found & {"setting-general-auto_update", "setting-general-web_display_autostart",
+                        "setting-general-auto_update_channel"}
+    assert not any(f["tab"] == "wifi" for f in fields)
+
+
 def test_in_docker_the_picture_always_goes_to_a_network_display(client):
     body = client.get("/v3/partials/display").get_data(as_text=True)
     assert '<select id="display_role"' in body

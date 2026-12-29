@@ -77,6 +77,9 @@ def describe(role: str, status: Mapping[str, Any],
                 f"The display at {address} is {_size(display)} but the picture is "
                 f"{_size(status)}. Make rows, columns, chain length and orientation "
                 "the same on both."}
+    if not display.get('shown'):
+        return {'state': 'waiting', 'message':
+                f'The display at {address} has answered but not shown a picture yet.'}
     return {'state': 'ok', 'message':
             f"The display at {address} is showing the picture: {_size(display)} "
             f"at {display.get('refresh_hz')} Hz."}

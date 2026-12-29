@@ -443,8 +443,9 @@ function markPanelLoadFailed(event) {
             const fullImplementation = {
                 activeTab: (function() {
                     // Auto-open WiFi tab when in AP mode (192.168.4.x)
-                    const isAPMode = window.location.hostname === '192.168.4.1' || 
-                                   window.location.hostname.startsWith('192.168.4.');
+                    const isAPMode = !document.documentElement.hasAttribute('data-container') &&
+                        (window.location.hostname === '192.168.4.1' || 
+                                   window.location.hostname.startsWith('192.168.4.'));
                     return isAPMode ? 'wifi' : 'overview';
                 })(),
                 mobileNavOpen: false,
@@ -807,8 +808,9 @@ function markPanelLoadFailed(event) {
                 requestAnimationFrame(() => {
                     if (window._appEnhanced) return;
                     window._appEnhanced = true;
-                    const isAPMode = window.location.hostname === '192.168.4.1' ||
-                                   window.location.hostname.startsWith('192.168.4.');
+                    const isAPMode = !document.documentElement.hasAttribute('data-container') &&
+                        (window.location.hostname === '192.168.4.1' ||
+                                   window.location.hostname.startsWith('192.168.4.'));
                     const defaultTab = isAPMode ? 'wifi' : 'overview';
                     const existingComponent = window.getApp();
                     if (existingComponent) {

@@ -18,3 +18,4 @@ services:
 
 volumes:
   ledmatrix:
+    name: ledmatrix   # the same whatever this folder is called

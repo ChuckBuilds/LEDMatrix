@@ -303,17 +303,21 @@ function showDisplayRole(root) {
     });
 }
 
+let networkPolls = 0;  // a slow answer must not replace a newer one
+
 function pollNetworkDisplay(root, ctx) {
     const out = root.querySelector('#network_display_status');
     if (!out || ctx.signal.aborted) return;
+    const poll = ++networkPolls;
     ctx.api.get('/api/v3/display/network', { signal: ctx.signal })
         .then(function(body) {
+            if (poll !== networkPolls) return;
             const d = body.data || {};
             out.textContent = d.message || '';
             out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
         })
         .catch(function(error) {
-            if (!quiet(error)) out.textContent = '';
+            if (poll === networkPolls && !quiet(error)) out.textContent = '';
         });
 }
 

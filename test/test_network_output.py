@@ -290,13 +290,15 @@ def test_what_the_web_interface_says():
         return status.describe(role, {
             "role": role, "address": "pi", "server": "srv", "width": 64, "height": 32,
             "written_at": 100, "answered_at": 100, "problem": None,
-            "display": {"width": 64, "height": 32, "refresh_hz": 100.0}, **changes}, now=105)
+            "display": {"width": 64, "height": 32, "refresh_hz": 100.0, "shown": 5}, **changes}, now=105)
     assert says()["state"] == "ok"
     assert says(written_at=10)["state"] == "waiting"
     assert says(role="receiver")["message"] == "No picture from srv at the moment."
     assert "WLED" in says(display=None)["message"]
     assert says(answered_at=10)["state"] == "waiting"
     assert says(problem="no route")["message"] == "Can't send to pi: no route"
+    assert "not shown a picture" in says(
+        display={"width": 64, "height": 32, "shown": 0})["message"]
     wrong = says(display={"width": 128, "height": 32})
     assert wrong["state"] == "problem" and "is 128x32 but the picture is 64x32" in wrong["message"]
     assert status.describe("network", {})["state"] == "waiting"

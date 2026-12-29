@@ -226,17 +226,19 @@ def get_hardware_status():
 def get_network_display_status():
     """How sending the picture to a network display, or showing one, is going."""
     config = api_v3.config_manager.load_config() if api_v3.config_manager else {}
-    try:
-        if network_output(config) is not None:
-            role = 'network'
-        elif receiver_settings(config) is not None:
-            role = 'receiver'
-        else:
-            return jsonify({'status': 'success', 'data': {
-                'role': 'panels', 'state': 'off', 'message': ''}})
-    except ValueError as e:
+    # The receiver first, as in run.py; it, too, goes on when that can't be used.
+    role, problem = None, ''
+    for candidate, settings in (('receiver', receiver_settings), ('network', network_output)):
+        try:
+            if settings(config) is not None:
+                role = candidate
+                break
+        except ValueError as e:  # our own sentence, naming the setting
+            problem = problem or str(e)
+    if role is None:
         return jsonify({'status': 'success', 'data': {
-            'role': 'unknown', 'state': 'problem', 'message': str(e)}})
+            'role': 'unknown' if problem else 'panels',
+            'state': 'problem' if problem else 'off', 'message': problem}})
     return jsonify({'status': 'success', 'data': {'role': role, **describe(role, read_status())}})
 @api_v3.route('/logs', methods=['GET'])
 def get_logs():

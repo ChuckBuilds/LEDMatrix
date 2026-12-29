@@ -61,18 +61,18 @@ To use a folder instead of the named volume, create it first and make it
 writable for user 1000, or set `user: "UID:GID"` to the folder's owner (`99:100`
 on Unraid).
 
-To back everything up, use Backup & Restore in the web interface, or copy the
-volume while the container is stopped:
+Backup & Restore in the web interface saves your settings, fonts, uploads and the
+list of plugins. To keep everything, Starlark apps included, copy the volume
+while the container is stopped:
 
 ```bash
 docker compose stop
-docker run --rm -v ledmatrix_ledmatrix:/data -v "$PWD":/backup debian \
+docker run --rm -v ledmatrix:/data -v "$PWD":/backup debian \
   tar czf /backup/ledmatrix.tar.gz -C /data .
 docker compose start
 ```
 
-The volume's name starts with the folder `compose.yaml` is in; `docker volume ls`
-shows it.
+If you mounted a folder instead, copy that folder.
 
 ## Build it yourself
 

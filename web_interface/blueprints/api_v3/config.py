@@ -12,7 +12,7 @@ from web_interface.blueprints.api_v3 import (
 )
 from src.common.path_safety import resolve_under
 from src.display_geometry import ORIENTATION_ROTATE_DEGREES
-from src.frame_stream.settings import network_output, receiver_settings
+from src.frame_stream.settings import network_output, receiver_settings, whole_number
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -1025,12 +1025,13 @@ def save_main_config():
                     continue
                 value = str(value).strip()
                 if key in ('port', 'fps'):
-                    if not value.isdecimal():
-                        if not value:
-                            continue  # left empty: keep what is stored
+                    if not value:
+                        continue  # left empty: keep what is stored
+                    number = whole_number(value)
+                    if number is None:
                         return jsonify({'status': 'error', 'message':
                                         f'{field} must be a whole number'}), 400
-                    section[key] = int(value)
+                    section[key] = number
                 else:
                     section[key] = value
             # Only what is in use has to be complete, or a half-filled part
