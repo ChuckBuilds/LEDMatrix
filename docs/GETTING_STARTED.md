@@ -6,7 +6,8 @@ This guide will help you set up your LEDMatrix display for the first time and ge
 
 It covers a Raspberry Pi that does everything. To run the plugins on a PC, NAS
 or home server instead, set up the Pi with this guide first, then follow
-[NETWORK_DISPLAY.md](NETWORK_DISPLAY.md). The
+[NETWORK_DISPLAY.md](NETWORK_DISPLAY.md). Until the next release (after v3.10.0)
+that needs the beta channel, described under [Install LEDMatrix](#1-install-ledmatrix). The
 [README](../README.md#choose-your-setup) compares the setups.
 
 ---

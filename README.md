@@ -344,8 +344,9 @@ your SSH session disconnects. It is safe to run again if something goes wrong,
 and it says what failed and how to fix it.
 
 **4. Set it up.** Open `http://ledpi:5000`, or the Pi's IP address with `:5000`.
-Enter your panel size on the Display tab, then install plugins from the Plugin
-Manager. [Getting Started](docs/GETTING_STARTED.md#initial-configuration-15-minutes)
+Enter your panel size on the Display tab, save, and choose **Restart Display
+Service** on the Overview tab. Then install plugins from the Plugin Manager.
+[Getting Started](docs/GETTING_STARTED.md#initial-configuration-15-minutes)
 goes through it step by step.
 
 <details>
@@ -393,8 +394,12 @@ sudo bash ./first_time_install.sh -y --no-reboot-prompt
 3. Point the two at each other and check the picture:
    [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 
-The Docker image is published from the first release that includes it. Until
-then, docs/DOCKER.md explains how to build it yourself.
+**Until the next release** (after v3.10.0), both halves need the beta:
+
+- The Pi: on the General tab, set **Update Channel** to Beta, save, and choose
+  **Update Code** on the Overview tab. For a new Pi, use the
+  [beta install command](docs/GETTING_STARTED.md#1-install-ledmatrix) instead.
+- The server: [build the Docker image yourself](docs/DOCKER.md#build-it-yourself).
 
 
 ## Configuration
