@@ -473,3 +473,30 @@ def test_the_sender_needs_no_panel_library():
             "runpy.run_path('scripts/stream_test.py', run_name='x');"
             "assert 'src.display_manager' not in sys.modules")
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True)
+
+
+@pytest.mark.parametrize("drawing", [0.0005, 0.009, 0.015])
+@pytest.mark.parametrize("fps", [25, 33, 30])
+def test_a_slow_device_shows_every_frame_it_has_time_for(fps, drawing):
+    """A Pi Zero W takes most of a refresh to draw one frame."""
+    hz, now = 99.0, 0.0
+    playout, order = panel_receiver.Playout(hz), panel_receiver.ScanOrder(None)
+
+    def show(_image):
+        nonlocal now
+        now += drawing
+        playout.drawn(now)
+        now = (int(now * hz + 1e-6) + 1) / hz
+
+    arrivals = deque(n / fps for n in range(fps * 20))
+    shown = 0
+    while arrivals or playout.queue:
+        while arrivals and arrivals[0] <= now + 1e-9:
+            playout.push(arrivals[0], arrivals.popleft())
+        if playout.pop(now) is None:
+            now += 0.0002
+            continue
+        shown += 1
+        panel_receiver.show_frame(Image.new("RGB", (4, 4)), playout, order, show,
+                                  clock=lambda: now)
+    assert playout.skipped <= 3 and shown >= fps * 20 - 3

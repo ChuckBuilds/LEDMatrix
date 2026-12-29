@@ -65,6 +65,8 @@ class Playout:
         self.due = None  # when the next frame should be shown
         self.ran_dry = False  # a frame was due and there was none
         self.since_correction = 0
+        self.popped = None  # when the frame being drawn was handed out
+        self.drawing = 0.0  # seconds from there to being ready for the panel
         self.late = 0
         self.skipped = 0
         self.longest_gap = 0.0
@@ -127,7 +129,14 @@ class Playout:
             return None
         frame = self.queue.popleft()
         self.due += self.interval
+        self.popped = now
         return frame
+
+    def drawn(self, now):
+        """The frame from pop() is ready, and waits for the panel's refresh."""
+        if self.popped is not None:
+            self.drawing += 0.1 * (now - self.popped - self.drawing)
+            self.popped = None  # once: it may be shown again for scan order
 
     def shown(self, now):
         """The frame from pop() has just appeared: work out the next one's time.
@@ -160,8 +169,11 @@ class Playout:
             else:
                 self.queue.popleft()
                 self.skipped += 1
-        # Ready part of a refresh early, to be drawn in time for the next one.
-        self.due = now + (whole - 0.75) * self.refresh
+        # Early enough to be drawn in time for its refresh. That takes a fast
+        # Pi next to nothing; a Pi Zero W can need more than a refresh, and
+        # without the time for it every frame would stay up one too long.
+        early = max(0.75, self.drawing / self.refresh + 0.4)
+        self.due = now + max(0.0, whole - early) * self.refresh
 
 
 class ScanOrder:
@@ -450,6 +462,7 @@ class PanelReceiver:
 
     def _swap(self, image: Image.Image) -> None:
         self.canvas.SetImage(image)
+        self.receiver.playout.drawn(time.monotonic())
         self.canvas = self.matrix.SwapOnVSync(self.canvas)
 
     def _show_no_signal(self) -> None:
