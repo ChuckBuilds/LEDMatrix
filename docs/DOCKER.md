@@ -35,8 +35,9 @@ After that the settings are in `config/config.json`, as on a Pi.
 docker compose pull && docker compose up -d
 ```
 
-The web interface's own update buttons don't apply here and say so. Plugins are
-updated in the web interface as usual.
+The web interface's own update buttons don't apply here and say so, and there are
+no weekly automatic updates, for LEDMatrix or for plugins. Update plugins in the
+Plugin Manager.
 
 ## What is kept
 

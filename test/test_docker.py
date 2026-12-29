@@ -78,6 +78,45 @@ def test_a_service_that_ends_is_started_again(tmp_path, monkeypatch):
     service.stop()
 
 
+STARTS_ANOTHER = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, '-c', '''
+import signal, sys, time
+if sys.argv[1] == "stubborn":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print("child", flush=True)
+time.sleep(60)
+''', sys.argv[1]])
+time.sleep(float(sys.argv[2]))
+"""
+
+
+@pytest.mark.parametrize("child", ["willing", "stubborn"])
+def test_what_a_service_started_ends_with_it(tmp_path, monkeypatch, child):
+    """Like pip, installing a plugin's packages when the display is stopped."""
+    monkeypatch.setattr(supervisor, "LEFTOVER_SECONDS", 0.5)
+    service = supervisor.Service(
+        "ledmatrix", [sys.executable, "-c", STARTS_ANOTHER, child, "60"], tmp_path)
+    service.start()
+    assert wait_for(lambda: service.lines)
+    first = service.process
+    service.stop()
+    assert not service.active
+    assert wait_for(lambda: not supervisor.signal_group(first, 0))
+    service.start()
+    assert service.active and service.process is not first
+    service.stop()
+
+
+def test_a_service_restarts_though_what_it_started_goes_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(supervisor, "RESTART_SECONDS", 0.05)
+    service = supervisor.Service(
+        "ledmatrix", [sys.executable, "-c", STARTS_ANOTHER, "willing", "0.3"], tmp_path)
+    service.start()
+    assert wait_for(lambda: sum("ended with code 0" in x for x in service.lines) >= 2)
+    service.stop()
+
+
 def test_logs(services):
     services["ledmatrix"].start()
     assert wait_for(lambda: services["ledmatrix"].lines)
@@ -134,6 +173,8 @@ def test_the_first_start_sets_up_a_network_display(image):
     assert config["display"]["output"] == {
         "type": "network", "address": "pi", "port": 4048, "fps": 100}
     assert config["timezone"] == "Europe/Paris"
+    # There before the services start, or Python leaves it out of its path.
+    assert list((data / "python" / "lib").glob("python3.*/site-packages"))
 
 
 def test_an_update_keeps_what_is_yours(image):

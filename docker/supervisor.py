@@ -31,6 +31,7 @@ COMMANDS = {DISPLAY: ['run.py'], WEB: ['web_interface/start.py']}
 
 RESTART_SECONDS = 10.0  # like the units' RestartSec
 STOP_SECONDS = 15.0
+LEFTOVER_SECONDS = 3.0  # for what a service started and left running
 LOG_LINES = 5000
 
 #: What outlives the container: folder in the volume, and where the code looks.
@@ -38,8 +39,21 @@ KEPT = {'config': 'config', 'plugins': 'plugin-repos', 'fonts': 'assets/fonts',
         'uploads': 'assets/plugins', 'starlark-apps': 'starlark-apps', 'bin': 'bin'}
 
 
+def signal_group(process, number):
+    """Signal a service and all it started; False when none of it is left."""
+    try:
+        os.killpg(process.pid, number)  # its own group: start_new_session
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
 class Service:
-    """One process, restarted when it ends by itself."""
+    """One process, restarted when it ends by itself.
+
+    What it started ends with it, as under systemd. A pip still installing a
+    plugin's packages would otherwise go on, and hold the log open.
+    """
 
     def __init__(self, name, command, cwd):
         self.name, self.command, self.cwd = name, command, cwd
@@ -65,15 +79,30 @@ class Service:
             self.wanted = False
             self.changed.notify_all()
             process = self.process
-        if process is None:
-            return
-        with contextlib.suppress(ProcessLookupError):
-            process.terminate()
+            if process is None:
+                return
+            signal_group(process, signal.SIGTERM)
         try:
             process.wait(STOP_SECONDS)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            signal_group(process, signal.SIGKILL)
+        with self.changed:
+            self.changed.wait_for(lambda: self.process is not process)
+
+    @staticmethod
+    def _end_leftovers(process):
+        """The service has ended: end what it started, too."""
+        deadline = time.monotonic() + LEFTOVER_SECONDS
+        left = signal_group(process, signal.SIGTERM)
+        while left and time.monotonic() < deadline:
+            time.sleep(0.05)
+            left = signal_group(process, 0)
+        if left:
+            signal_group(process, signal.SIGKILL)
+
+    def _read_log(self, process):
+        for raw in process.stdout:
+            self.log(raw.decode('utf-8', 'replace').rstrip('\n'))
 
     def _keep_running(self):
         while True:
@@ -81,12 +110,17 @@ class Service:
                 self.changed.wait_for(lambda: self.wanted)
                 self.process = process = subprocess.Popen(  # nosec B603 - fixed argv, no shell  # nosemgrep
                     self.command, cwd=self.cwd, stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    start_new_session=True)
                 self.changed.notify_all()
-            for raw in process.stdout:
-                self.log(raw.decode('utf-8', 'replace').rstrip('\n'))
+            reader = threading.Thread(target=self._read_log, args=(process,), daemon=True)
+            reader.start()
             code = process.wait()
+            self._end_leftovers(process)
+            reader.join(LEFTOVER_SECONDS)
             with self.changed:
+                self.process = None
+                self.changed.notify_all()
                 if self.wanted:
                     self.log(f'{self.name} ended with code {code}; '
                              f'starting it again in {RESTART_SECONDS:.0f} seconds')
@@ -226,6 +260,10 @@ def prepare(app, data, environ):
                 shutil.copyfile(item, target)
     for name in ('cache', 'home'):
         (data / name).mkdir(exist_ok=True)
+    # Python leaves this folder out of its path if it is missing when a service
+    # starts; packages a plugin needs would then be found only after a restart.
+    version = f'python{sys.version_info.major}.{sys.version_info.minor}'
+    (data / 'python' / 'lib' / version / 'site-packages').mkdir(parents=True, exist_ok=True)
 
     config = data / 'config' / 'config.json'
     if config.exists():

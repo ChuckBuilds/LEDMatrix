@@ -4,10 +4,10 @@
 #   docker build -f docker/Dockerfile -t ledmatrix .
 FROM python:3.13-slim-bookworm
 
-# git: installing a plugin from a repository address.
+# git: installing a plugin from a repository address. curl: installing Pixlet.
 # tini: reaps what plugins leave behind and passes signals on.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git tini tzdata \
+ && apt-get install -y --no-install-recommends curl git tini tzdata \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 1000 --create-home ledmatrix
 
@@ -25,8 +25,8 @@ RUN set -e; mkdir -p docker/bundled /data /var/cache; \
     keep config config; keep plugins plugin-repos; keep fonts assets/fonts; \
     keep uploads assets/plugins; keep starlark-apps starlark-apps; keep bin bin; \
     ln -s /data/cache /var/cache/ledmatrix; \
-    mkdir /run/ledmatrix; chown ledmatrix:ledmatrix /run/ledmatrix; \
-    chmod 755 docker/supervisor.py; \
+    mkdir -m 1777 /run/ledmatrix; \
+    chmod 755 docker/supervisor.py scripts/download_pixlet.sh; \
     for tool in sudo systemctl journalctl; do ln -s /app/docker/supervisor.py "/usr/local/bin/$tool"; done; \
     chown -h ledmatrix:ledmatrix /app /data docker/bundled
 

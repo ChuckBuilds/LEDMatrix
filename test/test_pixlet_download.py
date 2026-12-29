@@ -156,6 +156,7 @@ def test_an_http_error_is_reported_as_a_failed_download(tmp_path):
     assert "Download complete: 0/1 succeeded" in result.stdout
     assert "✓ Downloaded" not in result.stdout
     assert "Failed to download" in result.stdout
+    assert result.returncode == 1 and "not installed" in result.stderr
     assert "Failed to extract" not in result.stdout, (
         "an HTTP error should not surface as an extraction failure")
 
@@ -178,3 +179,17 @@ def test_the_diagnostic_cannot_smuggle_terminal_escapes(tmp_path):
     for forbidden in ("\x1b", "\r", "\x08", "\x00"):
         assert forbidden not in printed.group(1), (
             f"control byte {forbidden!r} reached the terminal")
+
+
+@pytest.mark.parametrize("machine,build", [
+    ("aarch64", "linux-arm64"), ("armv7l", "linux-arm64"), ("x86_64", "linux-amd64")])
+def test_the_build_for_this_machine_is_fetched(tmp_path, monkeypatch, machine, build):
+    real_run = subprocess.run
+
+    def run(command, **kwargs):
+        uname = tmp_path / "stub" / "uname"
+        uname.write_text(f"#!/bin/bash\necho {machine}\n")
+        uname.chmod(0o755)
+        return real_run(command, **kwargs)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert f"_{build}.tar.gz" in run_script(tmp_path, PRETTY).stdout

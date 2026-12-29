@@ -102,9 +102,9 @@ cd /path/to/LEDMatrix
 bash scripts/download_pixlet.sh
 ```
 
-The script downloads only the Linux ARM64 build (Raspberry Pi OS 64-bit),
-from the `tronbyt/pixlet` releases, to `bin/pixlet/pixlet-linux-arm64`. On
-any other platform (32-bit Pi OS, x86_64, macOS), put a `pixlet` binary on
+The script downloads the build for this machine, Linux ARM64 (Raspberry Pi OS
+64-bit) or Linux x86_64, from the `tronbyt/pixlet` releases to `bin/pixlet/`. On
+any other platform (32-bit Pi OS, macOS), put a `pixlet` binary on
 your `PATH`, or set the plugin's `pixlet_path`, or place it in `bin/pixlet/`
 under the name `_find_pixlet_binary()` looks for
 ([`web_interface/blueprints/api_v3/__init__.py`](../web_interface/blueprints/api_v3/__init__.py)).
@@ -284,7 +284,7 @@ LEDMatrix/
 │           └── minute_hand.png
 │
 ├── bin/pixlet/                     # Pixlet binary
-│   └── pixlet-linux-arm64          # the only one download_pixlet.sh fetches
+│   └── pixlet-linux-arm64          # or -amd64; download_pixlet.sh fetches this machine's
 │
 └── scripts/
     └── download_pixlet.sh          # Pixlet installer

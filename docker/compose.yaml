@@ -6,6 +6,7 @@ services:
     # build: {context: .., dockerfile: docker/Dockerfile}
     container_name: ledmatrix
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "5000:5000"
     environment:
