@@ -32,7 +32,8 @@ def _output(config: Any) -> Mapping[str, Any]:
     return output if isinstance(output, Mapping) else {}
 
 
-def _whole(value: Any, low: int, high: int) -> Optional[int]:
+def whole_number(value: Any, low: float = -math.inf, high: float = math.inf) -> Optional[int]:
+    """``value`` as an int, also from ``'60'`` and ``60.0``; None if it isn't one."""
     if isinstance(value, bool):
         return None
     try:
@@ -66,7 +67,7 @@ def network_fps(config: Any) -> Optional[int]:
     """
     if not is_network(config):
         return None
-    return _whole(_output(config).get('fps', DEFAULT_FPS), 1, MAX_FPS) or DEFAULT_FPS
+    return whole_number(_output(config).get('fps', DEFAULT_FPS), 1, MAX_FPS) or DEFAULT_FPS
 
 
 def network_output(config: Any) -> Optional[NetworkOutput]:
@@ -86,11 +87,11 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
                          "display's address.")
     if '\0' in address:
         raise ValueError(f"display.output.address {address!r} is not an address.")
-    port = _whole(output.get('port', DDP_PORT), 1, 65535)
+    port = whole_number(output.get('port', DDP_PORT), 1, 65535)
     if port is None:
         raise ValueError(f"display.output.port {output.get('port')!r} is not a "
                          "whole number from 1 to 65535.")
-    fps = _whole(output.get('fps', DEFAULT_FPS), 1, MAX_FPS)
+    fps = whole_number(output.get('fps', DEFAULT_FPS), 1, MAX_FPS)
     if fps is None:
         raise ValueError(f"display.output.fps {output.get('fps')!r} is not a "
                          f"whole number from 1 to {MAX_FPS}.")
@@ -112,7 +113,7 @@ def receiver_settings(config: Any) -> Optional[ReceiverSettings]:
                          "of the server that sends the picture.")
     if '\0' in server:
         raise ValueError(f"display.receiver.server {server!r} is not an address.")
-    port = _whole(receiver.get('port', DDP_PORT), 1, 65535)
+    port = whole_number(receiver.get('port', DDP_PORT), 1, 65535)
     if port is None:
         raise ValueError(f"display.receiver.port {receiver.get('port')!r} is not a "
                          "whole number from 1 to 65535.")

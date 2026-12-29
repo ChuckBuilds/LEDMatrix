@@ -7,6 +7,7 @@
 
     {{ ui.settings_filter('Filter display settings…') }}
 
+    {% if not in_container %}
     <!-- Hardware status banner: shown when display service is in fallback/simulation mode -->
     <div x-data="{ show: false, errorMsg: '', cause: null }"
          x-init="fetch('/api/v3/hardware/status').then(r => r.json()).then(d => {
@@ -30,6 +31,7 @@
             <a href="#" @click.prevent="activeTab = 'logs'" class="underline font-medium">Logs tab</a> has the full error.
         </p>
     </div>
+    {% endif %}
 
     <form hx-post="/api/v3/config/main"
           hx-ext="json-enc"
@@ -43,6 +45,68 @@
            false. Without it the save endpoint treats absent keys as unchanged
            (FORM_SECTION_FIELD in api_v3/config.py). #}
         <input type="hidden" name="__form_section" value="display">
+
+        <!-- Network display -->
+        {% set output = main_config.display.get('output') or {} %}
+        {% set receiver = main_config.display.get('receiver') or {} %}
+        {% set role = 'network' if in_container else 'receiver' if receiver.get('enabled') else 'network' if output.get('type') == 'network' else 'panels' %}{# receiver first, as run.py #}
+        <div class="bg-gray-50 rounded-lg p-4">
+            <h3 class="text-md font-medium text-gray-900 mb-1">Network Display <span class="text-xs font-normal text-gray-500">beta</span></h3>
+            <p class="text-sm text-gray-600 mb-4">Run the plugins on one device and show the picture on another. Takes effect after a display restart.</p>
+
+            {% if in_container %}
+            {# A container has no panels, so there is nothing to choose. #}
+            <input type="hidden" id="display_role" name="display_role" value="network">
+            {% else %}
+            <div class="form-group mb-4" id="setting-display-display_role" data-setting-key="display.output.type">
+                <label for="display_role" class="block text-sm font-medium text-gray-700">This device{{ ui.help_tip('What this device does.\nIts own panels: the usual setup (default).\nSends the picture: plugins run here, the panels are on another device.\nShows another\'s picture: panels here, plugins on another LEDMatrix. Plugins and schedules on this device are then not used, but kept.', 'This device') }}</label>
+                <select id="display_role" name="display_role" class="form-control">
+                    <option value="panels" {% if role == 'panels' %}selected{% endif %}>Runs plugins on its own panels</option>
+                    <option value="network" {% if role == 'network' %}selected{% endif %}>Runs plugins and sends the picture to a network display</option>
+                    <option value="receiver" {% if role == 'receiver' %}selected{% endif %}>Shows the picture of another LEDMatrix</option>
+                </select>
+            </div>
+            {% endif %}
+
+            <!-- Hidden (not disabled) while unused, so the values are kept. -->
+            <div id="network_output_settings" class="grid grid-cols-1 md:grid-cols-3 gap-4"
+                 {% if role != 'network' %}style="display: none;"{% endif %}>
+                <div class="form-group" id="setting-display-network_address" data-setting-key="display.output.address">
+                    <label for="network_address" class="block text-sm font-medium text-gray-700">Display address{{ ui.help_tip('IP address or host name of the device with the panels.\nExample: 192.168.1.50. Reserve the address in your router so that it doesn\'t change.', 'Display address') }}</label>
+                    <input type="text" id="network_address" name="network_address"
+                           value="{{ output.get('address', '') }}" placeholder="192.168.1.50"
+                           autocomplete="off" class="form-control">
+                </div>
+                <div class="form-group" id="setting-display-network_port" data-setting-key="display.output.port">
+                    <label for="network_port" class="block text-sm font-medium text-gray-700">Port{{ ui.help_tip('UDP port the display listens on, 1 to 65535.\nDefault: 4048, the standard one. Must be the same on both devices.', 'Port') }}</label>
+                    <input type="number" id="network_port" name="network_port"
+                           value="{{ output.get('port', 4048) }}" min="1" max="65535" class="form-control">
+                </div>
+                <div class="form-group" id="setting-display-network_fps" data-setting-key="display.output.fps">
+                    <label for="network_fps" class="block text-sm font-medium text-gray-700">Frames per second{{ ui.help_tip('How often the picture is sent while something moves, 1 to 120.\nDefault: 100, like panels here. Lower values make scrolling look jumpy; try 50 if the network can\'t keep up.', 'Frames per second') }}</label>
+                    <input type="number" id="network_fps" name="network_fps"
+                           value="{{ output.get('fps', 100) }}" min="1" max="120" class="form-control">
+                </div>
+            </div>
+            <p id="network_output_note" class="text-sm text-gray-600 mt-3" {% if role != 'network' %}style="display: none;"{% endif %}>Below, set rows, columns, chain length and orientation the same as on the device with the panels.</p>
+
+            <div id="network_receiver_settings" class="grid grid-cols-1 md:grid-cols-2 gap-4"
+                 {% if role != 'receiver' %}style="display: none;"{% endif %}>
+                <div class="form-group" id="setting-display-receiver_server" data-setting-key="display.receiver.server">
+                    <label for="receiver_server" class="block text-sm font-medium text-gray-700">Server address{{ ui.help_tip('IP address or host name of the LEDMatrix that sends the picture.\nPictures from anywhere else are ignored.', 'Server address') }}</label>
+                    <input type="text" id="receiver_server" name="receiver_server"
+                           value="{{ receiver.get('server', '') }}" placeholder="192.168.1.10"
+                           autocomplete="off" class="form-control">
+                </div>
+                <div class="form-group" id="setting-display-receiver_port" data-setting-key="display.receiver.port">
+                    <label for="receiver_port" class="block text-sm font-medium text-gray-700">Port{{ ui.help_tip('UDP port to listen on, 1 to 65535.\nDefault: 4048. Must be the same on both devices.', 'Port') }}</label>
+                    <input type="number" id="receiver_port" name="receiver_port"
+                           value="{{ receiver.get('port', 4048) }}" min="1" max="65535" class="form-control">
+                </div>
+            </div>
+
+            <p id="network_display_status" class="text-sm mt-3" role="status"></p>
+        </div>
 
         <!-- Hardware Settings -->
         <div class="bg-gray-50 rounded-lg p-4">

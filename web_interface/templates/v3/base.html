@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"{% if in_container %} data-container{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -335,6 +335,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='v3/tailwind.css') }}">
     <!-- Custom v3 styles -->
     <link rel="stylesheet" href="{{ url_for('static', filename='v3/app.css') }}">
+    {% if in_container %}
+    <!-- What only a Raspberry Pi has: WiFi setup, power, updating the code in place. -->
+    <style>[data-pi-only] { display: none !important; }</style>
+    {% endif %}
 </head>
 <body x-data="app()" class="bg-gray-50 min-h-screen">
     <a href="#tab-content" class="skip-link">Skip to main content</a>
@@ -542,7 +546,7 @@
                             class="nav-tab">
                         <i class="fas fa-sliders-h" aria-hidden="true"></i>General
                     </button>
-                    <button @click="activeTab = 'wifi'"
+                    <button data-pi-only @click="activeTab = 'wifi'"
                             :class="activeTab === 'wifi' ? 'nav-tab-active' : ''"
                             class="nav-tab">
                         <i class="fas fa-wifi" aria-hidden="true"></i>WiFi

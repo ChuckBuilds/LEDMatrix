@@ -16,6 +16,8 @@ from web_interface.blueprints.api_v3 import (
 from src.common.path_safety import safe_path_component
 from src import display_watchdog
 from src.common import sync_manager as _sync
+from src.frame_stream.settings import network_output, receiver_settings
+from src.frame_stream.status import describe, read_status
 from src import error_aggregator as _errors
 from web_interface import display_preview, display_state
 from web_interface.auth import request_is_authenticated
@@ -220,6 +222,24 @@ def get_hardware_status():
     except Exception:
         logger.error("Unexpected error reading hardware status", exc_info=True)
         return jsonify({"status": "error", "message": "Unable to read hardware status"}), 500
+@api_v3.route('/display/network', methods=['GET'])
+def get_network_display_status():
+    """How sending the picture to a network display, or showing one, is going."""
+    config = api_v3.config_manager.load_config() if api_v3.config_manager else {}
+    # The receiver first, as in run.py; it, too, goes on when that can't be used.
+    role, problem = None, ''
+    for candidate, settings in (('receiver', receiver_settings), ('network', network_output)):
+        try:
+            if settings(config) is not None:
+                role = candidate
+                break
+        except ValueError as e:  # our own sentence, naming the setting
+            problem = problem or str(e)
+    if role is None:
+        return jsonify({'status': 'success', 'data': {
+            'role': 'unknown' if problem else 'panels',
+            'state': 'problem' if problem else 'off', 'message': problem}})
+    return jsonify({'status': 'success', 'data': {'role': role, **describe(role, read_status())}})
 @api_v3.route('/logs', methods=['GET'])
 def get_logs():
     """Get system logs from journalctl"""

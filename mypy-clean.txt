@@ -65,6 +65,7 @@ src/frame_stream/ddp.py
 src/frame_stream/network_matrix.py
 src/frame_stream/receiver.py
 src/frame_stream/settings.py
+src/frame_stream/status.py
 src/ipc/__init__.py
 src/ipc/client.py
 src/ipc/contract.py

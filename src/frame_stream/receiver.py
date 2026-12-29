@@ -19,6 +19,7 @@ from PIL import Image
 from src import __version__, display_watchdog, scan_order
 from src.frame_stream.ddp import FrameAssembler, status_packet
 from src.frame_stream.settings import ReceiverSettings, receiver_settings
+from src.frame_stream.status import write_status
 from src.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -321,6 +322,8 @@ class PanelReceiver:
         self._next_lookup = 0.0
         self._lookup_failed = False
         self._next_status = 0.0
+        self._next_file = 0.0
+        self._received_at: Optional[float] = None  # time.time()
 
     def stop(self, *_args: Any) -> None:
         self.stopping = True
@@ -335,6 +338,7 @@ class PanelReceiver:
                 self._look_up_server()
             self._receive()
             self._present()
+            self._write_status()
 
     def _look_up_server(self) -> None:
         """Find the server's address; again now and then, as it can change.
@@ -382,11 +386,20 @@ class PanelReceiver:
         except OSError:
             pass  # the server only shows it; the picture matters more
 
+    def _write_status(self) -> None:
+        now = time.monotonic()
+        if now < self._next_file:
+            return
+        self._next_file = now + STATUS_SECONDS
+        write_status({'role': 'receiver', 'server': self.settings.server,
+                      'received_at': self._received_at, **self.receiver.status()})
+
     def _present(self) -> None:
         now = time.monotonic()
         playout = self.receiver.playout
         frame = self.receiver.next_frame(now)
         if frame is not None:
+            self._received_at = time.time()
             image = Image.frombytes('RGB', self.receiver.size, frame)
             self._idle = None
             moving = len(playout.arrivals) >= playout.MIN_ARRIVALS
@@ -396,6 +409,7 @@ class PanelReceiver:
             self._swap(owed)
         elif self.receiver.signal_lost(now):
             self.say(f"no signal from {self.receiver.server}\n{self.receiver.report()}")
+            self._received_at, self._next_file = None, 0.0  # say so at once
             self._show_no_signal()
         elif self._idle is not None:
             # The preview is throttled, and its age tells the web interface

@@ -407,6 +407,11 @@ def is_ap_mode_active():
     return (_unit_is_active('hostapd', _AP_MODE_CACHE_TTL)
             or _nmcli_ap_is_active(_AP_MODE_CACHE_TTL))
 
+@app.context_processor
+def _where_we_run():
+    """``in_container`` for the templates: hides what only a Pi has."""
+    return {'in_container': in_container()}
+
 # Captive portal detection endpoints
 # When AP mode is active, return responses that TRIGGER the captive portal popup.
 # When not in AP mode, return normal "success" responses so connectivity checks pass.

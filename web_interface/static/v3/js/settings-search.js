@@ -393,9 +393,11 @@
         var terms = q ? q.split(/\s+/) : [];
         var fields = scope.querySelectorAll('.form-group[id^="setting-"]');
         var anyVisible = false;
+        var inContainer = document.documentElement.hasAttribute('data-container');
 
         fields.forEach(function (fg) {
-            var show = !terms.length || termsMatch(fieldHay(fg), terms);
+            var show = !(inContainer && fg.hasAttribute('data-pi-only')) &&
+                (!terms.length || termsMatch(fieldHay(fg), terms));
             fg.style.display = show ? '' : 'none';
             if (show) {
                 anyVisible = true;

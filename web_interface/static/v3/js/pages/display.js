@@ -289,6 +289,38 @@ function changeSyncRole(root, ctx) {
     if (showSyncRole(root) !== 'standalone') pollSyncStatus(root, ctx);
 }
 
+// ── network display ──────────────────────────────────────────────────────────
+const NETWORK_COLORS = { ok: 'text-green-600', waiting: 'text-yellow-700', problem: 'text-red-600' };
+
+function showDisplayRole(root) {
+    const select = root.querySelector('#display_role');
+    if (!select) return;
+    const shown = { network_output_settings: 'network', network_output_note: 'network',
+                    network_receiver_settings: 'receiver' };
+    Object.entries(shown).forEach(function([id, role]) {
+        const el = root.querySelector('#' + id);
+        if (el) el.style.display = select.value === role ? '' : 'none';
+    });
+}
+
+let networkPolls = 0;  // a slow answer must not replace a newer one
+
+function pollNetworkDisplay(root, ctx) {
+    const out = root.querySelector('#network_display_status');
+    if (!out || ctx.signal.aborted) return;
+    const poll = ++networkPolls;
+    ctx.api.get('/api/v3/display/network', { signal: ctx.signal })
+        .then(function(body) {
+            if (poll !== networkPolls) return;
+            const d = body.data || {};
+            out.textContent = d.message || '';
+            out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
+        })
+        .catch(function(error) {
+            if (poll === networkPolls && !quiet(error)) out.textContent = '';
+        });
+}
+
 // ── lifecycle ────────────────────────────────────────────────────────────────
 export function init(root, ctx) {
     const win = root.ownerDocument.defaultView;
@@ -335,12 +367,19 @@ export function init(root, ctx) {
         if (typeof win.toggleSection === 'function') win.toggleSection(button.getAttribute('data-section'));
     }, on);
 
+    const displayRole = $('display_role');
+    if (displayRole) displayRole.addEventListener('change', function() { showDisplayRole(root); }, on);
+    showDisplayRole(root);
+
     const role = $('sync_role');
     if (role) role.addEventListener('change', function() { changeSyncRole(root, ctx); }, on);
     showSyncRole(root);
     // The first request goes out as soon as the tab is on screen (at once,
     // when it already is), then every 5 s while it stays there.
-    ctx.visibility.every(SYNC_POLL_MS, function() { pollSyncStatus(root, ctx); });
+    ctx.visibility.every(SYNC_POLL_MS, function() {
+        pollSyncStatus(root, ctx);
+        pollNetworkDisplay(root, ctx);
+    });
 
     showRefreshRateHint(root, ctx);
     startPluginOrder(root, ctx);

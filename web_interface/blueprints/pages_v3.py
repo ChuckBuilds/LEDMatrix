@@ -14,6 +14,7 @@ _SAFE_WIDGET_NAME_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 _SAFE_WIDGET_SCRIPT_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}\.js$')
 from src.web_interface.secret_helpers import mask_all_secret_values, mask_secret_fields
 from src.plugin_system.schema_manager import plugin_config_defaults, prepare_plugin_config
+from src.common.container import in_container
 from src.common.path_safety import resolve_under, safe_path_component
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface import widget_bundle
@@ -83,7 +84,8 @@ class _SettingsIndexParser(HTMLParser):
             self._heading_parts = []
         if tag == 'div':
             fid = a.get('id', '')
-            if self._field is None and 'form-group' in classes and fid.startswith('setting-'):
+            if (self._field is None and 'form-group' in classes and fid.startswith('setting-')
+                    and not ('data-pi-only' in a and in_container())):
                 self._field = {
                     'anchorId': fid,
                     'key': a.get('data-setting-key', '') or fid[len('setting-'):],
@@ -199,8 +201,9 @@ def settings_search_index():
         ('display', 'Display', _load_display_partial),
         ('durations', 'Durations', _load_durations_partial),
         ('schedule', 'Schedule', _load_schedule_partial),
-        ('wifi', 'WiFi', _load_wifi_partial),
     ]
+    if not in_container():  # the tab is hidden there
+        core_tabs.append(('wifi', 'WiFi', _load_wifi_partial))
     try:
         plugin_ids = []
         if pages_v3.plugin_catalog:

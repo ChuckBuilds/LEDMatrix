@@ -264,6 +264,15 @@
     ]
   ],
   [
+    "/api/v3/display/network",
+    "api_v3.get_network_display_status",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
     "/api/v3/display/on-demand/start",
     "api_v3.start_on_demand_display",
     [

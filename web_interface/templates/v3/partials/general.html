@@ -40,7 +40,7 @@
         <input type="hidden" name="__form_section" value="general">
 
         <!-- Web Display Autostart -->
-        <div class="form-group" id="setting-general-web_display_autostart" data-setting-key="web_display_autostart">
+        <div data-pi-only class="form-group" id="setting-general-web_display_autostart" data-setting-key="web_display_autostart">
             <label class="flex items-center">
                 <input type="checkbox"
                        name="web_display_autostart"
@@ -53,7 +53,7 @@
         </div>
 
         <!-- Weekly Automatic Updates -->
-        <div class="form-group" id="setting-general-auto_update" data-setting-key="auto_update.enabled">
+        <div data-pi-only class="form-group" id="setting-general-auto_update" data-setting-key="auto_update.enabled">
             <label class="flex items-center">
                 <input type="checkbox"
                        name="auto_update_enabled"
@@ -92,7 +92,7 @@
 
         <!-- Update channel: which code Update Code and the weekly update move to -->
         {% set configured_channel = (main_config.auto_update or {}).channel if (main_config.auto_update or {}).channel in ('stable', 'beta') else 'stable' %}
-        <div class="form-group" id="setting-general-auto_update_channel" data-setting-key="auto_update.channel">
+        <div data-pi-only class="form-group" id="setting-general-auto_update_channel" data-setting-key="auto_update.channel">
             <label for="auto_update_channel" class="block text-sm font-medium text-gray-700">Update Channel{{ ui.help_tip('Which LEDMatrix version updates install, both Update Code on the Overview tab and the weekly automatic update.\nStable: the newest release. Recommended.\nBeta: the newest code on main, before it is released. Gets fixes sooner, and problems too.\nSwitching to Stable never installs an older version than the one running: a device that is ahead of the newest release keeps following main until a release includes its version, then moves to releases.\nDefault: Stable.', 'Update Channel') }}</label>
             <select id="auto_update_channel" name="auto_update_channel" class="form-control mt-1">
                 <option value="stable" {% if configured_channel == 'stable' %}selected{% endif %}>Stable (releases)</option>

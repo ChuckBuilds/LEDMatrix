@@ -232,6 +232,13 @@ These are not required and you can probably rig up something basic with stuff yo
 </details>
 
 -----------------------------------------------------------------------------------
+## Running on a Server (beta)
+
+Everything normally runs on the Pi. You can also run the plugins and the web
+interface on a PC, NAS or home server with Docker, and use the Pi only to show
+the picture. See [docs/DOCKER.md](docs/DOCKER.md) and
+[docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+
 ## Installation Steps
 
 <details>
