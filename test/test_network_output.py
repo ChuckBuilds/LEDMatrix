@@ -1,5 +1,6 @@
 """display.output: the display service sending to a network display."""
 
+import json
 import socket
 import subprocess
 import sys
@@ -12,10 +13,11 @@ from PIL import Image
 
 from src.common import scroll_config
 from src.frame_stream import network_matrix
-from src.frame_stream.ddp import FrameAssembler
+from src.frame_stream.ddp import FrameAssembler, Packetizer, parse_status, status_packet
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream.settings import (
-    NetworkOutput, is_network, network_fps, network_output)
+    NetworkOutput, ReceiverSettings, is_network, network_fps, network_output,
+    receiver_settings)
 
 ROOT = Path(__file__).resolve().parent.parent
 RED = (255, 0, 0)
@@ -70,6 +72,14 @@ def ready(display):
 
 def picture(color, size=(64, 32)):
     return Image.new("RGB", size, color)
+
+
+@pytest.fixture(autouse=True)
+def status_file(tmp_path, monkeypatch):
+    """Never the real one: a display service may be running on this machine."""
+    path = tmp_path / "status.json"
+    monkeypatch.setattr(network_matrix.write_status, "__defaults__", (str(path),))
+    return path
 
 
 # --- settings -------------------------------------------------------------
@@ -242,6 +252,49 @@ def test_a_network_failure_never_reaches_the_render_loop(make_matrix, caplog):
     assert caplog.text.count("could not send") == 1
 
 
+def wait_for(condition, seconds=3.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def answer(display, matrix_address, **status):
+    display.sock.sendto(status_packet({"width": 64, "height": 32, "refresh_hz": 100.0,
+                                       **status}), matrix_address)
+
+
+@pytest.mark.parametrize("width,logged", [(64, "answered: 64x32"), (128, "is 128x32 but")])
+def test_the_displays_answer_is_logged_and_saved(display, make_matrix, monkeypatch,
+                                                 caplog, status_file, width, logged):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(network_matrix, "RESEND_SECONDS", 0.05)
+    monkeypatch.setattr(network_matrix, "STATUS_WRITE_SECONDS", 0.05)
+    make_matrix()
+    _, server = display.sock.recvfrom(2048)
+    for _ in range(3):
+        answer(display, server, width=width)
+    assert wait_for(lambda: status_file.exists()
+                    and json.loads(status_file.read_text())["display"])
+    saved = json.loads(status_file.read_text())
+    assert saved["display"]["width"] == width
+    assert (saved["width"], saved["height"], saved["problem"]) == (64, 32, None)
+    assert caplog.text.count(logged) == 1
+
+
+def test_status_packets_are_not_pictures_and_the_reverse():
+    raw = status_packet({"width": 1})
+    assert parse_status(raw) == {"width": 1}
+    assembler = FrameAssembler(64, 32)
+    assert assembler.add(raw, 0.0) is None and assembler.malformed == 1
+    for bad in (b"", raw[:-1], raw + b" ", raw[:10] + b"x" * (len(raw) - 10),
+                Packetizer(64, 32).packets(bytes(6144))[0],
+                raw[:9] + b"\x02" + b"[]"):
+        assert parse_status(bad) is None
+
+
 # --- the display service --------------------------------------------------
 
 def run_display_manager(body, port):
@@ -252,6 +305,8 @@ os.environ.pop('EMULATOR', None)
 sys.modules['rgbmatrix'] = None
 from PIL import Image
 from src.display_manager import DisplayManager
+from src.frame_stream import network_matrix
+network_matrix.write_status = lambda status: None
 def config(**output):
     return {{'display': {{'hardware': {{'rows': 32, 'cols': 64, 'chain_length': 1,
                                      'brightness': 100}},
@@ -329,3 +384,163 @@ for name in ('RGBMatrix', 'RGBMatrixOptions'):
 DisplayManager(config(type='panels'))
 """, 4048)
     assert done.returncode == 1 and "ModuleNotFoundError" in done.stderr
+
+
+# --- a device that shows the picture --------------------------------------
+
+@pytest.mark.parametrize("receiver", [
+    None, "yes", {}, {"enabled": False, "server": "a"}, {"enabled": "true", "server": "a"}])
+def test_devices_run_plugins_by_default(receiver):
+    assert receiver_settings({"display": {"receiver": receiver}}) is None
+
+
+def test_receiver_settings():
+    def read(**receiver):
+        return receiver_settings({"display": {"receiver": {"enabled": True, **receiver}}})
+    assert read(server=" srv ") == ReceiverSettings("srv", 4048)
+    for bad, named in (({}, "server"), ({"server": "a", "port": 0}, "port"),
+                       ({"server": "a\0b"}, "server")):
+        with pytest.raises(ValueError, match=f"display.receiver.{named}"):
+            read(**bad)
+
+
+class FakePanel:
+    """Panels refreshing at 100 Hz that remember what they showed."""
+
+    def __init__(self, width, height):
+        self.width, self.height, self.shown = width, height, []
+
+    def CreateFrameCanvas(self):
+        return self
+
+    def SetImage(self, image):
+        self.image = image
+
+    def SwapOnVSync(self, canvas):
+        time.sleep(0.01 - time.monotonic() % 0.01)
+        self.shown.append(self.image.getpixel((0, 0)))
+        return canvas
+
+
+class FakeDisplay:
+    config = {"display": {"hardware": {"rows": 32}}}
+
+    def __init__(self, width=64, height=32):
+        self.matrix = FakePanel(width, height)
+        self.mirrored = []
+
+    def message_image(self, _lines):
+        return picture((9, 9, 9), (self.matrix.width, self.matrix.height))
+
+    def mirror(self, image, moving):
+        self.mirrored.append((image.getpixel((0, 0)), moving))
+
+
+def test_server_and_receiver_together(monkeypatch, status_file):
+    """The whole way: drawn on the server, shown on the panel, status back."""
+    from src.frame_stream import receiver as receiver_module
+
+    monkeypatch.setattr(receiver_module, "NO_SIGNAL_SECONDS", 0.3)
+    monkeypatch.setattr(network_matrix, "RESEND_SECONDS", 0.05)
+    monkeypatch.setattr(network_matrix, "STATUS_WRITE_SECONDS", 0.05)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.setblocking(False)
+    port = sock.getsockname()[1]
+    display, said = FakeDisplay(), []
+    panels = receiver_module.PanelReceiver(
+        display, sock, ReceiverSettings("127.0.0.1", port), 100.0, said.append)
+    thread = threading.Thread(target=panels.run)
+    thread.start()
+    matrix = NetworkMatrix(64, 32, NetworkOutput("127.0.0.1", port, 100))
+    try:
+        canvas = matrix.CreateFrameCanvas()
+        for number in range(60):
+            canvas.SetImage(picture((number + 20, 0, 0)))
+            canvas = matrix.SwapOnVSync(canvas)
+        assert wait_for(lambda: (79, 0, 0) in display.matrix.shown)
+        assert wait_for(lambda: status_file.exists()
+                        and json.loads(status_file.read_text())["display"])
+        reds = [r for r, g, _ in display.matrix.shown if g == 0 and r >= 20]
+        assert reds == sorted(reds) and len(set(reds)) >= 50
+        assert any(moving for _, moving in display.mirrored)
+
+        matrix.close()
+        assert wait_for(lambda: any("no signal" in text for text in said))
+        assert wait_for(lambda: display.matrix.shown[-1] == (9, 9, 9))
+        # The preview keeps being offered it, or it would count as stale.
+        offered = len(display.mirrored)
+        assert wait_for(lambda: len(display.mirrored) >= offered + 2)
+        assert display.mirrored[-1] == ((9, 9, 9), False)
+
+        matrix = NetworkMatrix(64, 32, NetworkOutput("127.0.0.1", port, 100))
+        canvas = matrix.CreateFrameCanvas()
+        canvas.SetImage(picture(RED))
+        matrix.SwapOnVSync(canvas)
+        assert wait_for(lambda: display.matrix.shown[-1] == RED)
+    finally:
+        matrix.close()
+        matrix._thread.join(5)  # or it writes to the real status file
+        panels.stop()
+        thread.join(5)
+        sock.close()
+    assert not thread.is_alive()
+
+
+def test_a_status_that_cannot_be_written_is_no_error(tmp_path):
+    nested = []
+    for _ in range(100_000):
+        nested = [nested]
+    target = tmp_path / "status.json"
+    network_matrix.write_status({"display": nested}, str(target))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_without_panels_the_script_stops_and_the_service_waits():
+    body = """
+from src.frame_stream.receiver import run_receiver
+from src.frame_stream.settings import ReceiverSettings
+import src.display_manager, signal
+src.display_manager.DisplayManager._open_panel_matrix = lambda self: 1 / 0
+src.display_manager._RGBMATRIX_ERROR = None
+signal.setitimer(signal.ITIMER_REAL, 2)
+signal.signal(signal.SIGALRM, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+print("returned", run_receiver(config(), ReceiverSettings("127.0.0.1", 0), fail_without_panel=FAIL))
+"""
+    script = run_display_manager(body.replace("FAIL", "True"), 4048)
+    assert script.returncode == 1 and "could not open the panels" in script.stderr
+    service = run_display_manager(body.replace("FAIL", "False"), 4048)
+    assert service.returncode == 0 and "returned None" in service.stdout, service.stderr
+
+
+def test_the_receiver_drives_all_its_panels():
+    from src.frame_stream.receiver import panel_config
+    config = {"timezone": "UTC", "display": {
+        "output": {"type": "network"}, "double_sided": {"enabled": True},
+        "hardware": {"rows": 32}}}
+    changed = panel_config(config, refresh_hz=120, software_timing=True)
+    assert changed == {"timezone": "UTC", "display": {"hardware": {
+        "rows": 32, "limit_refresh_rate_hz": 120, "disable_hardware_pulsing": True}}}
+    assert config["display"]["hardware"] == {"rows": 32}
+
+
+@pytest.mark.parametrize("receiver,expected", [
+    ({"enabled": True, "server": "a"}, "receiver"),
+    ({"enabled": True, "server": ""}, "controller"),
+    ({"enabled": False}, "controller")])
+def test_run_py_starts_the_right_one(receiver, expected):
+    code = f"""
+import runpy, sys, types
+sys.argv = ['run.py']
+import src.config_manager as cm
+cm.ConfigManager.load_config = lambda self: {{'display': {{'receiver': {receiver!r}}}}}
+for name, label in (('src.frame_stream.receiver', 'receiver'),
+                    ('src.display_controller', 'controller')):
+    module = types.ModuleType(name)
+    module.main = lambda *a, label=label: print('started', label)
+    sys.modules[name] = module
+runpy.run_path('run.py', run_name='__main__')
+"""
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, text=True,
+                          capture_output=True, timeout=60)
+    assert f"started {expected}" in done.stdout, done.stderr
