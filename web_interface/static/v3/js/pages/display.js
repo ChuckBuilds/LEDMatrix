@@ -303,6 +303,36 @@ function showDisplayRole(root) {
     });
 }
 
+/** Offer the display's own panel settings when the ones here don't match. */
+function offerPanels(root, panels) {
+    const out = root.querySelector('#network_display_match');
+    if (!out) return;
+    // Drawn once per offer: the poll must not take the button, or what it said
+    // when it was used, away every few seconds.
+    const offer = panels ? JSON.stringify(panels) : '';
+    if (out.dataset.offer === offer) return;
+    out.dataset.offer = offer;
+    out.textContent = '';
+    if (!panels) return;
+    const doc = root.ownerDocument;
+    const win = doc.defaultView;
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'underline font-medium';
+    button.textContent = 'Use the display\'s panel settings';
+    button.addEventListener('click', function() {
+        Object.entries(panels).forEach(function([id, value]) {
+            const el = root.querySelector('#' + id);
+            if (!el) return;
+            el.value = value;
+            el.dispatchEvent(new win.Event('input', { bubbles: true }));
+            el.dispatchEvent(new win.Event('change', { bubbles: true }));
+        });
+        out.textContent = 'Copied below. Save, then restart the display.';
+    });
+    out.appendChild(button);
+}
+
 let networkPolls = 0;  // a slow answer must not replace a newer one
 
 function pollNetworkDisplay(root, ctx) {
@@ -315,6 +345,7 @@ function pollNetworkDisplay(root, ctx) {
             const d = body.data || {};
             out.textContent = d.message || '';
             out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
+            offerPanels(root, d.panels);
         })
         .catch(function(error) {
             if (poll === networkPolls && !quiet(error)) out.textContent = '';

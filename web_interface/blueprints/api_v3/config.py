@@ -12,7 +12,7 @@ from web_interface.blueprints.api_v3 import (
 )
 from src.common.path_safety import resolve_under
 from src.display_geometry import ORIENTATION_ROTATE_DEGREES
-from src.frame_stream.settings import network_output, receiver_settings, whole_number
+from src.frame_stream.settings import is_network, network_output, receiver_settings, whole_number
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -877,8 +877,11 @@ def save_main_config():
             # and on a Pi 5 its narrower RP1 support. Reported only when this
             # request sets one of the settings involved, so a problem already
             # stored doesn't block unrelated saves.
+            # Nor when the picture goes to a network display: no panels here.
             combination_fields = ('hardware_mapping', 'parallel', 'row_address_type')
-            if any(k in data for k in combination_fields):
+            sends = (data['display_role'] == 'network' if data.get('display_role')
+                     else is_network(current_config))
+            if not sends and any(k in data for k in combination_fields):
                 effective = dict(current_config['display']['hardware'])
                 effective.update({k: v for k, v in data.items()
                                   if k in combination_fields or k in INT_SETTING_LIMITS})
