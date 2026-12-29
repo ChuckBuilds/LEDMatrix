@@ -368,6 +368,24 @@ class TestNetworkDisplay:
         assert display['receiver']['enabled'] is False
         assert not {'display_role', 'network_fps', 'receiver_server'} & set(saved['config'])
 
+    def test_several_displays(self, api_v3_client, saved):
+        body = {'display_role': 'network', 'network_address': 'a', 'rows': 32, 'cols': 64,
+                'chain_length': 4, 'network_arrangement': 'side_by_side',
+                'network_more_displays': 'b 30\n'}
+        resp = _post_json(api_v3_client, body)
+        assert resp.status_code == 200, resp.get_json()
+        output = saved['config']['display']['output']
+        assert output['more_displays'] == [{'address': 'b', 'port': 4048, 'fps': 30}]
+        assert output['arrangement'] == 'side_by_side'
+        assert 'network_more_displays' not in saved['config']
+        # Three can't share 256 pixels equally.
+        resp = _post_json(api_v3_client, {**body, 'network_more_displays': 'b\nc'})
+        assert resp.status_code == 400 and 'equally' in resp.get_json()['message']
+        resp = _post_json(api_v3_client, {**body, 'network_more_displays': 'b fast'})
+        assert resp.status_code == 400 and "b fast" in resp.get_json()['message']
+        assert _post_json(api_v3_client, {**body, 'network_more_displays': ''}).status_code == 200
+        assert saved['config']['display']['output']['more_displays'] == []
+
     def test_showing_a_picture_and_back(self, api_v3_client, saved):
         body = {'display_role': 'receiver', 'receiver_server': 'srv', 'receiver_port': 4048}
         assert _post_json(api_v3_client, body).status_code == 200

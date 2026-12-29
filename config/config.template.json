@@ -130,7 +130,9 @@
             "type": "panels",
             "address": "",
             "port": 4048,
-            "fps": 100
+            "fps": 100,
+            "arrangement": "same",
+            "more_displays": []
         },
         "receiver": {
             "enabled": false,

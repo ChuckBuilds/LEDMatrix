@@ -87,6 +87,21 @@
                     <input type="number" id="network_fps" name="network_fps"
                            value="{{ output.get('fps', 100) }}" min="1" max="120" class="form-control">
                 </div>
+                <div class="form-group" id="setting-display-network_more_displays" data-setting-key="display.output.more_displays">
+                    <label for="network_more_displays" class="block text-sm font-medium text-gray-700">More displays{{ ui.help_tip('Other displays that get the picture too, one on each line: the address, then frames per second if it is not 100.\nExample: 192.168.1.51 30. Use 30 for a Pi Zero W. Add a port as 192.168.1.51:4049.', 'More displays') }}</label>
+                    <textarea id="network_more_displays" name="network_more_displays" rows="3"
+                              placeholder="192.168.1.51 30" autocomplete="off" class="form-control">
+{%- for other in output.get('more_displays') or [] %}
+{{ other.get('address', '') }}{% if other.get('port', 4048) != 4048 %}:{{ other.port }}{% endif %} {{ other.get('fps', 100) }}
+{%- endfor %}</textarea>
+                </div>
+                <div class="form-group" id="setting-display-network_arrangement" data-setting-key="display.output.arrangement">
+                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same picture (default): all of them must be the same size.\nOne wide picture: the displays stand side by side, the first one on the left. The size below is that of all of them together.', 'With more than one') }}</label>
+                    <select id="network_arrangement" name="network_arrangement" class="form-control">
+                        <option value="same" {% if output.get('arrangement') != 'side_by_side' %}selected{% endif %}>All show the same picture</option>
+                        <option value="side_by_side" {% if output.get('arrangement') == 'side_by_side' %}selected{% endif %}>One wide picture, side by side</option>
+                    </select>
+                </div>
             </div>
             <p id="network_output_note" class="text-sm text-gray-600 mt-3" {% if role != 'network' %}style="display: none;"{% endif %}>The panels are set up on the other device; the settings below must be the same as there. If the size differs, a button to copy them usually appears here.</p>
 
@@ -105,7 +120,7 @@
                 </div>
             </div>
 
-            <p id="network_display_status" class="text-sm mt-3" role="status"></p>
+            <p id="network_display_status" class="text-sm mt-3" style="white-space: pre-line;" role="status"></p>
             <p id="network_display_match" class="text-sm mt-1" aria-live="polite"></p>
         </div>
 
