@@ -232,14 +232,24 @@ These are not required and you can probably rig up something basic with stuff yo
 </details>
 
 -----------------------------------------------------------------------------------
-## Running on a Server (beta)
-
-Everything normally runs on the Pi. You can also run the plugins and the web
-interface on a PC, NAS or home server with Docker, and use the Pi only to show
-the picture. See [docs/DOCKER.md](docs/DOCKER.md) and
-[docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
-
 ## Installation Steps
+
+### Choose your setup
+
+| Setup | What you need | What you install |
+| --- | --- | --- |
+| **One Pi does everything.** Start here if you are not sure | A Raspberry Pi with panels | [The one-line installer](#one-pi) |
+| **Server + Pi** (beta). Plugins and the web interface run on a PC, NAS or home server; the Pi only shows the picture | The same Pi with panels, and a server with Docker | [The one-line installer on the Pi, Docker on the server](#server-and-pi-beta) |
+| **Server + ESP32** (not ready yet). As above, with a small ESP32 board instead of the Pi | | Not tested yet, so there is no guide |
+
+The Pi with panels is set up the same way in both. If you want a server, get
+the Pi working on its own first and add the server afterwards: nothing you did
+is lost, and you can go back at any time.
+
+### One Pi
+
+**1. Prepare the Pi.** Put Raspberry Pi OS Lite on a Micro-SD card with SSH
+turned on. New to this? Open the pictures below.
 
 <details>
 
@@ -308,46 +318,35 @@ the picture. See [docs/DOCKER.md](docs/DOCKER.md) and
 You're done with preparing the Operating System. Once the Raspberry Pi Imager has finished writing to the micro-sd card it will let you know it is safe to eject. Eject the micro-sd card and plug it into the Raspberry Pi and turn it on.
 </details>
 
-<details>
+**2. Connect to it.** Give the Pi a few minutes after plugging it in. Then open
+PowerShell on Windows, or Terminal on MacOS or Linux, and connect over SSH with
+the username and hostname you chose:
 
-<summary>System Setup & Installation</summary>
-
-# System Setup & Installation
-
-Once your Raspberry Pi has turned on and connected to your wifi (check your router's dhcp leases) or just give it a few minutes after plugging it in. We will connect via ssh.
-
-Secure Shell (SSH) is a way to connect to the device and execute commands. On Windows, I recommend using Powershell. On MacOS or Linux, I recommend using Terminal.
-
-1. SSH into your Raspberry Pi:
 ```bash
 ssh ledpi@ledpi
 ```
-The format "username@hostname" is coincidentally the same for this project (which is fine) but if you changed the username, hostname, or your router's DNS doesn't recognize the hostname you would use "username@ipaddress". You can skip the username and just enter "ssh hostname" or "ssh ipaddress" and it will prompt you for a username.
 
-## Quick Install (Recommended)
+If the name isn't found, use the Pi's IP address from your router instead:
+`ssh ledpi@192.168.1.50`.
 
-Paste this single command into SSH using <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> on Windows or <kbd>Shift</kbd>+<kbd>Command</kbd>+<kbd>V</kbd> on Mac.
-
-> [!TIP]
-> Terminal can be funky about pasting with just <kbd>Ctrl</kbd>+<kbd>V</kbd>, by right click -> paste  or using <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> you will be able to paste without additional unwanted characters.
+**3. Run the installer.** Paste this one command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash
 ```
 
-This one-shot installer will automatically:
-- Check system prerequisites (network, disk space, memory, sudo access)
-- Install required system packages (git, python3, build tools, etc.)
-- Clone or update the LEDMatrix repository
-- Run the complete first-time installation script
-- Print the web interface address, then **reboot the Pi automatically** (your SSH session will disconnect; give it a few minutes to come back)
+> [!TIP]
+> Paste with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> on Windows, <kbd>Command</kbd>+<kbd>V</kbd> on Mac, or right click. Plain <kbd>Ctrl</kbd>+<kbd>V</kbd> can add unwanted characters.
 
-The installation process typically takes 10-30 minutes depending on your internet connection and Pi model. Pi 3B/3B+ and other 1GB boards land at the top of that range, because the C++ library is compiled serially to stay within available memory. All errors are reported explicitly with actionable fixes.
+It takes 10 to 30 minutes, longest on a Pi 3 and other boards with 1GB or less.
+At the end it prints the address of the web interface and **reboots the Pi**, so
+your SSH session disconnects. It is safe to run again if something goes wrong,
+and it says what failed and how to fix it.
 
-**Note:** The script is safe to run multiple times and will handle existing installations gracefully.
-
-
-
+**4. Set it up.** Open `http://ledpi:5000`, or the Pi's IP address with `:5000`.
+Enter your panel size on the Display tab, then install plugins from the Plugin
+Manager. [Getting Started](docs/GETTING_STARTED.md#initial-configuration-15-minutes)
+goes through it step by step.
 
 <details>
 <summary>Manual Installation (Alternative)</summary>
@@ -387,7 +386,15 @@ sudo bash ./first_time_install.sh -y --no-reboot-prompt
 
 </details>
 
-</details>
+### Server and Pi (beta)
+
+1. Set up the Pi as [above](#one-pi) and check that its panels work.
+2. Start LEDMatrix on the server with Docker: [docs/DOCKER.md](docs/DOCKER.md).
+3. Point the two at each other and check the picture:
+   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+
+The Docker image is published from the first release that includes it. Until
+then, docs/DOCKER.md explains how to build it yourself.
 
 
 ## Configuration

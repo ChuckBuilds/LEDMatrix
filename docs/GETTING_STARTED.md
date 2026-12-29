@@ -2,7 +2,12 @@
 
 ## Welcome
 
-This guide will help you set up your LEDMatrix display for the first time and get it running in under 30 minutes.
+This guide will help you set up your LEDMatrix display for the first time and get it running in about an hour, most of it waiting for the installer.
+
+It covers a Raspberry Pi that does everything. To run the plugins on a PC, NAS
+or home server instead, set up the Pi with this guide first, then follow
+[NETWORK_DISPLAY.md](NETWORK_DISPLAY.md). The
+[README](../README.md#choose-your-setup) compares the setups.
 
 ---
 
