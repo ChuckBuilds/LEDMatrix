@@ -49,7 +49,7 @@
         <!-- Network display -->
         {% set output = main_config.display.get('output') or {} %}
         {% set receiver = main_config.display.get('receiver') or {} %}
-        {% set role = 'network' if in_container or output.get('type') == 'network' else 'receiver' if receiver.get('enabled') else 'panels' %}
+        {% set role = 'network' if in_container else 'receiver' if receiver.get('enabled') else 'network' if output.get('type') == 'network' else 'panels' %}{# receiver first, as run.py #}
         <div class="bg-gray-50 rounded-lg p-4">
             <h3 class="text-md font-medium text-gray-900 mb-1">Network Display <span class="text-xs font-normal text-gray-500">beta</span></h3>
             <p class="text-sm text-gray-600 mb-4">Run the plugins on one device and show the picture on another. Takes effect after a display restart.</p>

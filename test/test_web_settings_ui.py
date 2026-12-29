@@ -206,3 +206,15 @@ def test_in_docker_the_picture_always_goes_to_a_network_display(client):
     assert '<select id="display_role"' not in body
     assert 'name="display_role" value="network"' in body
     assert '<div id="network_output_settings" class="grid grid-cols-1 md:grid-cols-3 gap-4"\n                 >' in body
+
+
+def test_the_form_starts_with_the_role_that_runs(client, monkeypatch):
+    """With both set, run.py shows the other device's picture; a save must keep that."""
+    from web_interface.blueprints import pages_v3 as pv
+    config = {**REALISTIC_CONFIG, "display": {
+        **REALISTIC_CONFIG["display"], "output": {"type": "network", "address": "a"},
+        "receiver": {"enabled": True, "server": "s"}}}
+    monkeypatch.setattr(pv.pages_v3.config_manager.load_config, "return_value", config)
+    body = client.get("/v3/partials/display").get_data(as_text=True)
+    assert '<option value="receiver" selected>' in body
+    assert '<option value="network" selected>' not in body
