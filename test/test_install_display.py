@@ -78,7 +78,7 @@ def test_a_damaged_config_is_left_alone(folder):
 
 def test_one_shot_hands_over_before_the_full_installation():
     text = (INSTALL / "one-shot-install.sh").read_text(encoding="utf-8")
-    branch = text.index('if [ "${1:-}" = "--display-only" ]')
+    branch = text.index('CURRENT_STEP="Display-only installation"')
     assert branch < text.index("bash ./first_time_install.sh -y")
     assert text.count('install_display.sh" "$@"') == 2
 

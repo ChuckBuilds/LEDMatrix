@@ -23,6 +23,7 @@ NUMBERS = {'rows': 'rows of one panel', 'cols': 'columns of one panel',
            'chain_length': 'panels in a row on one connector',
            'parallel': 'connectors in use',
            'brightness': 'percent',
+           'pwm_bits': 'colour quality; 6 or 5 is less work for a Pi Zero W',
            'gpio_slowdown': 'raise it when pixels are wrong or sparkle'}
 
 

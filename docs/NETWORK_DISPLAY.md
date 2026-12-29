@@ -86,7 +86,8 @@ sudo ~/LEDMatrix/scripts/install/install_display.sh --gpio-slowdown 3
 To update, run the long command again.
 
 **Pi Zero W.** Two 64x32 panels showing still pictures leave about 40% of its
-single core free, with the panel at 98 Hz. Larger panels need more, and
+single core free, with the panel at 98 Hz. If the picture flashes now and then,
+`--pwm-bits 6` lowers the colour quality a little and frees another 10%. Larger panels need more, and
 scrolling has not been tested on it.
 
 ## Troubleshooting

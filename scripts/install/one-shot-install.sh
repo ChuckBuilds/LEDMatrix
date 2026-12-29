@@ -321,8 +321,22 @@ _lm_update_existing_checkout() {
 }
 # --- end release checkout helpers --------------------------------------------
 
+# A display-only install leaves out the logos and the history of files: over
+# 300 MB it never uses, and a long wait on a Pi Zero W.
+_lm_clone() {
+    if [ "$DISPLAY_ONLY" != 1 ]; then
+        git clone "$REPO_URL" "$REPO_DIR"
+        return
+    fi
+    git clone --filter=blob:none --sparse "$REPO_URL" "$REPO_DIR" &&
+        git -C "$REPO_DIR" sparse-checkout set --no-cone '/*' '!/assets/*' '/assets/fonts/'
+}
+
 # Main installation function
 main() {
+    DISPLAY_ONLY=0
+    if [ "${1:-}" = "--display-only" ]; then DISPLAY_ONLY=1; shift; fi
+
     print_step "LED Matrix One-Shot Installation"
     
     echo "This script will:"
@@ -441,12 +455,12 @@ main() {
             fi
             rm -rf "$REPO_DIR"
             print_success "Cloning repository..."
-            retry git clone "$REPO_URL" "$REPO_DIR"
+            retry _lm_clone
             (cd "$REPO_DIR" && _lm_checkout_release_after_clone) || print_warning "Could not choose a release; installing the newest code from main"
         fi
     else
         print_success "Cloning repository to $REPO_DIR..."
-        retry git clone "$REPO_URL" "$REPO_DIR"
+        retry _lm_clone
         (cd "$REPO_DIR" && _lm_checkout_release_after_clone) || print_warning "Could not choose a release; installing the newest code from main"
     fi
     
@@ -458,9 +472,8 @@ main() {
     
     print_success "Repository ready at $REPO_DIR"
     
-    if [ "${1:-}" = "--display-only" ]; then
+    if [ "$DISPLAY_ONLY" = 1 ]; then
         CURRENT_STEP="Display-only installation"
-        shift
         if [ ! -f "$REPO_DIR/scripts/install/install_display.sh" ]; then
             print_error "This version of LEDMatrix has no display-only installation yet"
             echo "Use the newest code: put LEDMATRIX_CHANNEL=beta before bash in the command."
