@@ -45,7 +45,7 @@ def write_status(status: Dict[str, Any], path: str = STATUS_PATH) -> None:
         except BaseException:
             os.unlink(temporary)
             raise
-    except OSError as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # the last two: json
         logger.debug("Could not write %s: %s", path, exc)
 
 

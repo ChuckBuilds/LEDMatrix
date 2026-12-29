@@ -398,7 +398,8 @@ def test_receiver_settings():
     def read(**receiver):
         return receiver_settings({"display": {"receiver": {"enabled": True, **receiver}}})
     assert read(server=" srv ") == ReceiverSettings("srv", 4048)
-    for bad, named in (({}, "server"), ({"server": "a", "port": 0}, "port")):
+    for bad, named in (({}, "server"), ({"server": "a", "port": 0}, "port"),
+                       ({"server": "a\0b"}, "server")):
         with pytest.raises(ValueError, match=f"display.receiver.{named}"):
             read(**bad)
 
@@ -451,8 +452,8 @@ def test_server_and_receiver_together(monkeypatch, status_file):
         display, sock, ReceiverSettings("127.0.0.1", port), 100.0, said.append)
     thread = threading.Thread(target=panels.run)
     thread.start()
+    matrix = NetworkMatrix(64, 32, NetworkOutput("127.0.0.1", port, 100))
     try:
-        matrix = NetworkMatrix(64, 32, NetworkOutput("127.0.0.1", port, 100))
         canvas = matrix.CreateFrameCanvas()
         for number in range(60):
             canvas.SetImage(picture((number + 20, 0, 0)))
@@ -467,18 +468,49 @@ def test_server_and_receiver_together(monkeypatch, status_file):
         matrix.close()
         assert wait_for(lambda: any("no signal" in text for text in said))
         assert wait_for(lambda: display.matrix.shown[-1] == (9, 9, 9))
+        # The preview keeps being offered it, or it would count as stale.
+        offered = len(display.mirrored)
+        assert wait_for(lambda: len(display.mirrored) >= offered + 2)
+        assert display.mirrored[-1] == ((9, 9, 9), False)
 
         matrix = NetworkMatrix(64, 32, NetworkOutput("127.0.0.1", port, 100))
         canvas = matrix.CreateFrameCanvas()
         canvas.SetImage(picture(RED))
         matrix.SwapOnVSync(canvas)
         assert wait_for(lambda: display.matrix.shown[-1] == RED)
-        matrix.close()
     finally:
+        matrix.close()
+        matrix._thread.join(5)  # or it writes to the real status file
         panels.stop()
         thread.join(5)
         sock.close()
     assert not thread.is_alive()
+
+
+def test_a_status_that_cannot_be_written_is_no_error(tmp_path):
+    nested = []
+    for _ in range(100_000):
+        nested = [nested]
+    target = tmp_path / "status.json"
+    network_matrix.write_status({"display": nested}, str(target))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_without_panels_the_script_stops_and_the_service_waits():
+    body = """
+from src.frame_stream.receiver import run_receiver
+from src.frame_stream.settings import ReceiverSettings
+import src.display_manager, signal
+src.display_manager.DisplayManager._open_panel_matrix = lambda self: 1 / 0
+src.display_manager._RGBMATRIX_ERROR = None
+signal.setitimer(signal.ITIMER_REAL, 2)
+signal.signal(signal.SIGALRM, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+print("returned", run_receiver(config(), ReceiverSettings("127.0.0.1", 0), fail_without_panel=FAIL))
+"""
+    script = run_display_manager(body.replace("FAIL", "True"), 4048)
+    assert script.returncode == 1 and "could not open the panels" in script.stderr
+    service = run_display_manager(body.replace("FAIL", "False"), 4048)
+    assert service.returncode == 0 and "returned None" in service.stdout, service.stderr
 
 
 def test_the_receiver_drives_all_its_panels():

@@ -65,10 +65,12 @@ def main():
         report = run_receiver(
             load_config(args.config), ReceiverSettings(args.server, args.port),
             say=lambda text: print(text, flush=True),
-            refresh_hz=args.refresh_hz, software_timing=software_timing)
+            fail_without_panel=True, refresh_hz=args.refresh_hz, software_timing=software_timing)
     except ImportError as exc:
         sys.exit(f"could not load the display stack ({exc}); is rgbmatrix "
                  "installed on this machine?")
+    except RuntimeError as exc:
+        sys.exit(str(exc))
     except OSError as exc:
         sys.exit(f"could not listen on port {args.port}: {exc}\nIf the display "
                  "service is running, stop it first:\n    sudo systemctl stop ledmatrix")

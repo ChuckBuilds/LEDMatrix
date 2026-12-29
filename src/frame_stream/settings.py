@@ -110,6 +110,8 @@ def receiver_settings(config: Any) -> Optional[ReceiverSettings]:
     if not isinstance(server, str) or not server.strip():
         raise ValueError("display.receiver.server is empty: set it to the address "
                          "of the server that sends the picture.")
+    if '\0' in server:
+        raise ValueError(f"display.receiver.server {server!r} is not an address.")
     port = _whole(receiver.get('port', DDP_PORT), 1, 65535)
     if port is None:
         raise ValueError(f"display.receiver.port {receiver.get('port')!r} is not a "

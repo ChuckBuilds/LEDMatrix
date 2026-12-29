@@ -317,6 +317,7 @@ class PanelReceiver:
         self.order = ScanOrder(bands)
         self.canvas = self.matrix.CreateFrameCanvas()
         self.stopping = False
+        self._idle: Optional[Image.Image] = None  # "No signal", while it is up
         self._next_lookup = 0.0
         self._lookup_failed = False
         self._next_status = 0.0
@@ -387,6 +388,7 @@ class PanelReceiver:
         frame = self.receiver.next_frame(now)
         if frame is not None:
             image = Image.frombytes('RGB', self.receiver.size, frame)
+            self._idle = None
             moving = len(playout.arrivals) >= playout.MIN_ARRIVALS
             show_frame(image, playout, self.order, self._swap)
             self.display.mirror(image, moving)
@@ -395,13 +397,17 @@ class PanelReceiver:
         elif self.receiver.signal_lost(now):
             self.say(f"no signal from {self.receiver.server}\n{self.receiver.report()}")
             self._show_no_signal()
+        elif self._idle is not None:
+            # The preview is throttled, and its age tells the web interface
+            # that the display is alive: keep offering it the picture.
+            self.display.mirror(self._idle, False)
 
     def _swap(self, image: Image.Image) -> None:
         self.canvas.SetImage(image)
         self.canvas = self.matrix.SwapOnVSync(self.canvas)
 
     def _show_no_signal(self) -> None:
-        image = self.display.message_image(["No signal"])
+        self._idle = image = self.display.message_image(["No signal"])
         self._swap(image)
         self.display.mirror(image, False)
 
@@ -426,10 +432,12 @@ def panel_config(config: Mapping[str, Any], *, refresh_hz: Optional[int] = None,
 
 def run_receiver(config: Mapping[str, Any], settings: ReceiverSettings,
                  say: Callable[[str], None] = logger.info,
-                 **overrides: Any) -> Optional[str]:
+                 fail_without_panel: bool = False, **overrides: Any) -> Optional[str]:
     """Show the server's picture until SIGINT or SIGTERM.
 
-    Returns the closing counts, or None when nothing arrived.
+    Returns the closing counts, or None when nothing arrived. When the panels
+    can't be opened it waits to be stopped, or with ``fail_without_panel``
+    raises RuntimeError.
     """
     from src.common.frame_timing import measure_refresh_hz
     from src.display_manager import DisplayManager
@@ -445,6 +453,8 @@ def run_receiver(config: Mapping[str, Any], settings: ReceiverSettings,
             signal.signal(name, lambda *_: stopped.append(True))
         try:
             if display.matrix is None:
+                if fail_without_panel:
+                    raise RuntimeError("could not open the panels; the reason is above")
                 # Already logged, and shown in the web interface. Exiting would
                 # have systemd start us into the same failure every 10 seconds.
                 display_watchdog.watchdog.bind_render_thread()
