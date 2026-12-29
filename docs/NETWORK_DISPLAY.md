@@ -28,7 +28,8 @@ the server's address. Save, then choose **Restart Display Service** on the
 Overview tab.
 
 The panel says "No signal" and shows the Pi's own address, which the server
-needs next. From now on this starts by itself at boot and picks up again
+needs next. (No address there? Use the one you opened the Pi's web interface
+with.) From now on this starts by itself at boot and picks up again
 whenever the server returns.
 
 **2. The server.** Follow [DOCKER.md](DOCKER.md), or use another machine with
@@ -38,11 +39,15 @@ LEDMatrix installed. In its web interface, on the **Display** tab:
   network display" (Docker has only this) and enter the display's address;
 - set **Brightness** to 100, so that the display's own setting decides.
 
-Save and restart the display here too. If the panel settings differ from the
-Pi's, **Use the display's panel settings** appears under **Network Display**
-within a few seconds. Choose it, save, and restart once more. (If it doesn't
-appear, enter the same rows, columns, chain length, parallel and orientation as
-on the Pi under **Hardware Configuration**.)
+Save and restart the display here too. If the picture arrives, you are done.
+
+If the status line says that the sizes differ, choose **Use the display's panel
+settings** below it, save, and restart once more. No button? Then enter the same
+rows, columns, chain length, parallel and orientation as on the Pi under
+**Hardware Configuration**, save, and restart. The button is missing with an
+older version on the Pi, and when either device has a `pixel_mapper_config`
+under `display.hardware` in `config/config.json`. The web interface has no field
+for that one: make it the same in both files.
 
 **3. Check it.** The line at the bottom of **Network Display**, on either
 machine, says how it is going:
@@ -50,7 +55,7 @@ machine, says how it is going:
 | Message | Meaning |
 | --- | --- |
 | The display at ... is showing the picture | It works |
-| The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or make them the same yourself |
+| The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
 | Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |

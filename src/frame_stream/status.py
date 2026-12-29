@@ -10,6 +10,7 @@ import time
 from typing import Any, Dict, Mapping, Optional
 
 from src.display_geometry import physical_size
+from src.matrix_support import INT_SETTING_LIMITS
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +58,16 @@ def _panels(display: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     panels = display.get('panels')
     if not isinstance(panels, dict):
         return None
-    sizes = {key: panels.get(key) for key in ('rows', 'cols', 'chain_length', 'parallel')}
-    orientation = panels.get('orientation')
-    if (not all(type(size) is int and 0 < size < 10000 for size in sizes.values())
-            or orientation not in ('normal', '90', '180', '270')):
+    found: Dict[str, Any] = {}
+    for key in ('rows', 'cols', 'chain_length', 'parallel'):
+        _, low, high, even = INT_SETTING_LIMITS[key]
+        value = panels.get(key)
+        if type(value) is not int or not low <= value <= high or (even and value % 2):
+            return None
+        found[key] = value
+    if panels.get('orientation') not in ('normal', '90', '180', '270'):
         return None
-    found = {**sizes, 'orientation': orientation}
+    found['orientation'] = panels['orientation']
     size = physical_size({'display': {'hardware': found}})
     return found if size == (display.get('width'), display.get('height')) else None
 

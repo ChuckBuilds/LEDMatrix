@@ -306,8 +306,11 @@ def test_what_the_web_interface_says():
     assert says(display=offer)["panels"] == panels
     assert "panels" not in wrong and "panels" not in says()
     for odd in ({"rows": "<b>"}, {"rows": True}, {"rows": 10**9}, {"cols": 32},
+                {"rows": 16, "parallel": 2, "orientation": 0}, {"rows": 8, "parallel": 4},
                 {"orientation": "90"}, {"orientation": ["x"]}, {"parallel": 0}):
         assert "panels" not in says(display={**offer, "panels": {**panels, **odd}})
+    odd_rows = {**panels, "rows": 9}
+    assert "panels" not in says(display={"width": 128, "height": 9, "panels": odd_rows})
     assert status.describe("network", {})["state"] == "waiting"
     assert status.describe("network", {"role": "receiver", "written_at": 100}, 100)["state"] == "waiting"
 
@@ -458,7 +461,8 @@ class FakeDisplay:
         self.matrix = FakePanel(width, height)
         self.mirrored = []
 
-    def local_ip(self):
+    def local_ip(self, server=""):
+        self.asked_about = server
         return self.ip
 
     def message_image(self, lines):
@@ -539,9 +543,12 @@ def test_no_signal_shows_the_address(monkeypatch):
     assert display.said == ["No signal"]
     display.ip = "10.0.0.7"  # Wi-Fi is up now
     panels._look_up_server()
+    panels.receiver.last_packet = 1.0  # packets of the wrong size: no lookups now
+    panels._refresh_address()
     assert display.said == ["No signal", "10.0.0.7"]
+    assert display.asked_about == "127.0.0.1"
     shown = len(display.matrix.shown)
-    panels._look_up_server()
+    panels._refresh_address()
     assert len(display.matrix.shown) == shown
 
 
@@ -611,3 +618,13 @@ runpy.run_path('run.py', run_name='__main__')
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, text=True,
                           capture_output=True, timeout=60)
     assert f"started {expected}" in done.stdout, done.stderr
+
+
+def test_the_address_is_found_without_a_way_to_the_internet(monkeypatch):
+    from src.display_manager import DisplayManager
+    routes = {"10.0.0.1": "10.0.0.7"}
+    monkeypatch.setattr(DisplayManager, "_local_ip",
+                        staticmethod(lambda towards="8.8.8.8": routes.get(towards)))
+    display = DisplayManager.__new__(DisplayManager)
+    assert display.local_ip("10.0.0.1") == "10.0.0.7"
+    assert display.local_ip() is None

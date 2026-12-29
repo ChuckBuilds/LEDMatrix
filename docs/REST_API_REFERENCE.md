@@ -2369,8 +2369,9 @@ How sending the picture to a network display, or showing another LEDMatrix's,
 is going: `data` is `{"role", "state", "message"}`. `role` is `panels`,
 `network`, `receiver` or, when the settings are unusable, `unknown`; `state` is
 `off`, `ok`, `waiting` or `problem`; `message` is a sentence to show.
-When the panel settings of the two devices differ, `panels` holds the display's:
-`rows`, `cols`, `chain_length`, `parallel` and `orientation`.
+`panels` is optional: the display's `rows`, `cols`, `chain_length`, `parallel` and
+`orientation`, for copying. It is there only when the two sizes differ, the
+display has sent valid settings, and neither device uses a pixel mapper.
 
 ### Sync Status
 

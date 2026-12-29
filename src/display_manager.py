@@ -709,7 +709,7 @@ class DisplayManager:
             return -1
 
     @staticmethod
-    def _local_ip() -> Optional[str]:
+    def _local_ip(towards: str = "8.8.8.8") -> Optional[str]:
         """This device's address on the network it routes through, or None.
 
         Deliberately not `hostname -I` or a systemctl probe for AP mode, which
@@ -724,7 +724,7 @@ class DisplayManager:
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.settimeout(0.2)
-            sock.connect(("8.8.8.8", 80))  # nosec B104 - no traffic; selects a route
+            sock.connect((towards, 80))  # nosec B104 - no traffic; selects a route
             ip = sock.getsockname()[0]
             return ip if ip and not ip.startswith("127.") else None
         except OSError:
@@ -1839,9 +1839,12 @@ class DisplayManager:
                 self._viewer_fresh = False
         return self._viewer_fresh
 
-    def local_ip(self) -> Optional[str]:
-        """This device's address, to show where someone needs to type it in."""
-        return self._local_ip()
+    def local_ip(self, server: str = '') -> Optional[str]:
+        """This device's address as ``server`` (an IP address) sees it, or None.
+
+        Asking about the server first also works without a way to the internet.
+        """
+        return (self._local_ip(server) if server else None) or self._local_ip()
 
     def message_image(self, lines: List[str]) -> Image.Image:
         """A black screen with these lines centred, in a font that fits."""

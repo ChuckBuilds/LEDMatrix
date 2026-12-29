@@ -239,7 +239,11 @@ def get_network_display_status():
         return jsonify({'status': 'success', 'data': {
             'role': 'unknown' if problem else 'panels',
             'state': 'problem' if problem else 'off', 'message': problem}})
-    return jsonify({'status': 'success', 'data': {'role': role, **describe(role, read_status())}})
+    data = {'role': role, **describe(role, read_status())}
+    hardware = (config.get('display') or {}).get('hardware') or {}
+    if hardware.get('pixel_mapper_config'):
+        data.pop('panels', None)  # with a mapper here, copying them would not be enough
+    return jsonify({'status': 'success', 'data': data})
 @api_v3.route('/logs', methods=['GET'])
 def get_logs():
     """Get system logs from journalctl"""

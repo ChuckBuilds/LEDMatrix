@@ -338,6 +338,7 @@ class PanelReceiver:
         self.stopping = False
         self._idle: Optional[Image.Image] = None  # "No signal", while it is up
         self._idle_ip: Optional[str] = None  # the address it shows
+        self._next_address = 0.0
         self._panels = panel_layout(config)
         self._next_lookup = 0.0
         self._lookup_failed = False
@@ -356,9 +357,19 @@ class PanelReceiver:
             watchdog.loop_pass()
             if self.receiver.last_packet is None:
                 self._look_up_server()
+            self._refresh_address()
             self._receive()
             self._present()
             self._write_status()
+
+    def _refresh_address(self) -> None:
+        """Keep the address under "No signal" right: at boot Wi-Fi is often later."""
+        now = time.monotonic()
+        if self._idle is None or now < self._next_address:
+            return
+        self._next_address = now + LOOKUP_SECONDS
+        if self.display.local_ip(self.receiver.server) != self._idle_ip:
+            self._show_no_signal()
 
     def _look_up_server(self) -> None:
         """Find the server's address; again now and then, as it can change.
@@ -369,8 +380,6 @@ class PanelReceiver:
         if now < self._next_lookup:
             return
         self._next_lookup = now + LOOKUP_SECONDS
-        if self._idle is not None and self.display.local_ip() != self._idle_ip:
-            self._show_no_signal()  # at boot Wi-Fi can be later than we are
         try:
             address = socket.gethostbyname(self.settings.server)
         except (OSError, UnicodeError) as exc:
@@ -445,7 +454,7 @@ class PanelReceiver:
 
     def _show_no_signal(self) -> None:
         # With the address, because that is what the server needs to be told.
-        self._idle_ip = self.display.local_ip()
+        self._idle_ip = self.display.local_ip(self.receiver.server)
         self._idle = image = self.display.message_image(
             ["No signal", *([self._idle_ip] if self._idle_ip else [])])
         self._swap(image)

@@ -25,11 +25,11 @@ its panels working.
    docker compose up -d
    ```
 
-3. Open `http://<server>:5000`. On the Display tab, choose **Use the display's
-   panel settings** under Network Display, save, and choose Restart Display
-   Service on the Overview tab. The status line under Network Display then says
-   whether the picture arrives. If not, see
-   [Troubleshooting](NETWORK_DISPLAY.md#troubleshooting).
+3. Open `http://<server>:5000`. On the Display tab, the status line under Network
+   Display says whether the picture arrives. If it says that the sizes differ,
+   choose **Use the display's panel settings** below it, save, and choose Restart
+   Display Service on the Overview tab. Without that button, or for anything
+   else, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#set-it-up).
 4. Install and set up plugins in this web interface, not on the Pi.
 
 To move an existing setup, make a backup on the Pi (Backup & Restore) and

@@ -405,6 +405,24 @@ class TestNetworkDisplay:
         data = api_v3_client.get('/api/v3/display/network').get_json()['data']
         assert (data['role'], data['state']) == (role, state)
 
+    def test_the_offer_to_copy_panels_needs_no_mapper_here(self, api_v3_client, api_v3_module,
+                                                           monkeypatch):
+        from web_interface.blueprints.api_v3 import misc
+        monkeypatch.setattr(misc, 'describe', lambda *_: {'state': 'problem', 'panels': {'rows': 32}})
+        load = api_v3_module.api_v3.config_manager.load_config
+        for mapper, offered in (('', True), ('U-mapper', False)):
+            load.side_effect = lambda m=mapper: {'display': {
+                'output': {'type': 'network', 'address': 'a'}, 'hardware': {'pixel_mapper_config': m}}}
+            data = api_v3_client.get('/api/v3/display/network').get_json()['data']
+            assert ('panels' in data) == offered
+
+    def test_a_sender_can_have_any_layout(self, api_v3_client, saved):
+        """A display's layout, whatever this device's own hardware mapping has."""
+        layout = {'parallel': 3, 'hardware_mapping': 'adafruit-hat', 'network_address': 'a'}
+        assert _post_json(api_v3_client, {**layout, 'display_role': 'network'}).status_code == 200
+        assert saved['config']['display']['hardware']['parallel'] == 3
+        assert _post_json(api_v3_client, {**layout, 'display_role': 'panels'}).status_code == 400
+
     def test_whole_numbers_in_any_form(self, api_v3_client, saved):
         body = {'display_role': 'panels', 'network_port': '4048.0', 'network_fps': 50.0}
         assert _post_json(api_v3_client, body).status_code == 200
