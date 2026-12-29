@@ -229,6 +229,21 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('a slow answer does not replace a newer one', $('network_display_status').textContent === 'newer',
      $('network_display_status').textContent);
   slowNetwork = null;
+  networkAnswer = { status: 'success', data: { role: 'network', state: 'problem', message: 'differs',
+    panels: { rows: 48, cols: 96, chain_length: 2, parallel: 1, orientation: '180' } } };
+  fireIntervals(); await tick(20);
+  const match = $('network_display_match');
+  const copy = match.querySelector('button');
+  fireIntervals(); await tick(20);
+  ok('panel settings that differ offer one button, which stays', copy && match.querySelector('button') === copy);
+  copy.click();
+  ok('...it copies them all', ['rows', 'cols', 'chain_length', 'parallel', 'orientation']
+     .map(id => $(id).value).join() === '48,96,2,1,180');
+  fireIntervals(); await tick(20);
+  ok('...and says to save', /Save, then restart/.test(match.textContent) && !match.querySelector('button'), match.textContent);
+  networkAnswer = { status: 'success', data: { role: 'network', state: 'ok', message: 'fine' } };
+  fireIntervals(); await tick(20);
+  ok('the offer goes once they match', match.textContent === '', match.textContent);
 
   root().querySelector('[data-action="toggle-section"]').click();
   ok('the Advanced button toggles its section once', toggled.join() === 'display-section-advanced-hardware', toggled);

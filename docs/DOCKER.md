@@ -15,21 +15,21 @@ The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
 You need Docker with Compose on the server, and a Pi with LEDMatrix installed and
 its panels working.
 
-1. On the server, save [`docker/compose.yaml`](../docker/compose.yaml), set your
-   time zone and the address of the Pi in it, and start it:
+1. In the Pi's web interface, under Display > Network Display, choose "Shows the
+   picture of another LEDMatrix", enter the server's address, save, and restart
+   the display. The panel now says "No signal" and shows the Pi's address.
+2. On the server, save [`docker/compose.yaml`](../docker/compose.yaml), set your
+   time zone and the Pi's address in it, and start it:
 
    ```bash
    docker compose up -d
    ```
 
-2. In the Pi's web interface, under Display > Network Display, choose "Shows the
-   picture of another LEDMatrix", enter the server's address, save, and restart
-   the display.
-3. Open `http://<server>:5000`. Under Display, set the same rows, columns, chain
-   length, parallel and orientation as on the Pi, save, and choose
-   Restart Display Service on the Overview tab. The status line under Network Display then says
-   whether the picture arrives. If not, see
-   [Troubleshooting](NETWORK_DISPLAY.md#troubleshooting).
+3. Open `http://<server>:5000`. On the Display tab, the status line under Network
+   Display says whether the picture arrives. If it says that the sizes differ,
+   choose **Use the display's panel settings** below it, save, and choose Restart
+   Display Service on the Overview tab. Without that button, or for anything
+   else, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#set-it-up).
 4. Install and set up plugins in this web interface, not on the Pi.
 
 To move an existing setup, make a backup on the Pi (Backup & Restore) and

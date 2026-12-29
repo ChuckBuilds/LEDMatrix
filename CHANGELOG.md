@@ -36,6 +36,13 @@ accepts both, but the store flags the old spelling as deprecated
   (`patches/rpi-rgb-led-matrix/0002-single-core-sleep.patch`). Other boards are
   unchanged.
 
+### Added: easier pairing of a server and a network display
+- "No signal" on the display also shows its address, for the server's settings.
+- When the sizes differ, the server's Display tab offers to copy the display's
+  panel settings, unless either device uses a pixel mapper.
+- A device that sends its picture can save any panel layout; the limits of its
+  own hardware mapping no longer apply to it.
+
 ### Added: network display settings in the web interface
 - Display tab: choose whether a device runs plugins on its own panels, sends the
   picture to a network display, or shows another LEDMatrix's picture, and see

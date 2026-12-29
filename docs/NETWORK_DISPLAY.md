@@ -15,32 +15,43 @@ the finished picture.
 
 One server sends to one display. The display is a Pi with either a normal
 LEDMatrix installation whose panels already work (tested on a Pi 4) or the
-display-only one (tested on a Pi Zero W). Pictures
-have only been tested on LEDMatrix displays so far. Other DDP receivers, such as
-WLED, should understand them but have not been tried.
+display-only one (tested on a Pi Zero W). Pictures have only been tested on
+LEDMatrix displays so far. Other DDP receivers, such as WLED, should understand
+them but have not been tried.
 
 ## Set it up
 
-You need the addresses of both machines. Reserve them in your router so that
+Each machine needs the other's address. Reserve both in your router so that
 they don't change.
 
-**1. The server.** Follow [DOCKER.md](DOCKER.md), or use another machine with
+**1. The display.** (A Pi with the
+[display-only installation](#a-pi-that-only-shows-the-picture) has no web
+interface and is ready after installing: go on with step 2.) In the Pi's web interface, on the **Display** tab, under
+**Network Display**, choose "Shows the picture of another LEDMatrix" and enter
+the server's address. Save, then choose **Restart Display Service** on the
+Overview tab.
+
+The panel says "No signal" and shows the Pi's own address, which the server
+needs next. (No address there? Use the one you opened the Pi's web interface
+with.) From now on this starts by itself at boot and picks up again
+whenever the server returns.
+
+**2. The server.** Follow [DOCKER.md](DOCKER.md), or use another machine with
 LEDMatrix installed. In its web interface, on the **Display** tab:
 
 - under **Network Display**, choose "Runs plugins and sends the picture to a
   network display" (Docker has only this) and enter the display's address;
-- under **Hardware Configuration**, enter the same rows, columns, chain length,
-  parallel and orientation as on the display;
 - set **Brightness** to 100, so that the display's own setting decides.
 
-Save, then choose **Restart Display Service** on the Overview tab.
+Save and restart the display here too. If the picture arrives, you are done.
 
-**2. The display.** In the Pi's web interface, on the **Display** tab, under
-**Network Display**, choose "Shows the picture of another LEDMatrix" and enter
-the server's address. Save, then restart the display there too.
-
-The panel says "No signal" until the picture arrives. From then on this starts
-by itself at boot and picks up again whenever the server returns.
+If the status line says that the sizes differ, choose **Use the display's panel
+settings** below it, save, and restart once more. No button? Then enter the same
+rows, columns, chain length, parallel and orientation as on the Pi under
+**Hardware Configuration**, save, and restart. The button is missing with an
+older version on the Pi, and when either device has a `pixel_mapper_config`
+under `display.hardware` in `config/config.json`. The web interface has no field
+for that one: make it the same in both files.
 
 **3. Check it.** The line at the bottom of **Network Display**, on either
 machine, says how it is going:
@@ -48,7 +59,7 @@ machine, says how it is going:
 | Message | Meaning |
 | --- | --- |
 | The display at ... is showing the picture | It works |
-| The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Make them the same |
+| The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
 | Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
@@ -281,7 +292,9 @@ green, blue), split into packets of up to 480 pixels. Numbers are big-endian.
 
 **Status.** Our receiver answers the address the picture came from with a DDP
 reply (flags `0x45`, destination 251) holding JSON:
-`{"ledmatrix": {"width": 192, "height": 48, "refresh_hz": 100.0, ...}}`.
+`{"ledmatrix": {"width": 192, "height": 48, "refresh_hz": 100.0, ...}}`. Its
+`panels` holds the display's rows, columns, chain length, parallel and
+orientation, for the server to copy; it is `null` with a custom pixel mapper.
 
 DDP doesn't carry the panel's size, so it is set on both ends. The receiver
 ignores a picture with a different number of pixels, but the format can't tell two

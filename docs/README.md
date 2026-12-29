@@ -7,6 +7,8 @@ the one-shot installer. The pages here go deeper.
 
 ## I'm a new user
 
+Not sure which setup you want? The README [compares them](../README.md#choose-your-setup).
+
 1. [GETTING_STARTED.md](GETTING_STARTED.md) — first-time setup walkthrough
 2. [WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md) — using the web UI
 3. [PLUGIN_STORE_GUIDE.md](PLUGIN_STORE_GUIDE.md) — installing and managing plugins
