@@ -119,3 +119,21 @@ def test_help_needs_no_root_and_installs_nothing():
     shown = subprocess.run(["bash", str(INSTALL / "install_display.sh"), "--help"],
                            capture_output=True, text=True, check=True)
     assert "--server" in shown.stdout
+
+
+def test_a_clone_that_breaks_off_halfway_starts_afresh(tmp_path):
+    text = (INSTALL / "one-shot-install.sh").read_text(encoding="utf-8")
+    clone = text[text.index("_lm_clone() {"):]
+    clone = clone[:clone.index("\n}\n") + 3]
+    script = clone + """
+git() {
+    if [ "$1" = clone ]; then [ ! -e "$REPO_DIR" ] && mkdir "$REPO_DIR"; return; fi
+    tries=$((tries + 1)); [ "$tries" -ge 2 ]
+}
+tries=0; DISPLAY_ONLY=1; REPO_URL=x; REPO_DIR="$1"
+_lm_clone && echo "worked at once"
+_lm_clone && echo "worked again"
+"""
+    done = subprocess.run(["bash", "-c", script, "bash", str(tmp_path / "repo")],
+                          capture_output=True, text=True, check=False)
+    assert done.stdout == "worked again\n", done.stderr

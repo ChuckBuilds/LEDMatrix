@@ -60,8 +60,13 @@ STEP="checking the panel library"
 command -v git >/dev/null || apt-get -o DPkg::Lock::Timeout=180 install -y git
 WANTED=$( { as_owner git -C "$ROOT" ls-tree HEAD rpi-rgb-led-matrix-master
             cat "$ROOT"/patches/rpi-rgb-led-matrix/*.patch; } | sha256sum | cut -d' ' -f1)
+# With the installed file itself, in case something else has replaced it since.
+built() {
+    echo "$WANTED"
+    python3 -c 'import rgbmatrix.core as c; print(c.__file__)' | xargs sha256sum
+}
 
-if [ "$REBUILD" = 1 ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$WANTED" ] || ! python3 -c 'import freetype, rgbmatrix; from PIL import Image; rgbmatrix.RGBMatrix' 2>/dev/null; then
+if [ "$REBUILD" = 1 ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$(built 2>/dev/null || true)" ] || ! python3 -c 'import freetype, rgbmatrix; from PIL import Image; rgbmatrix.RGBMatrix' 2>/dev/null; then
     STEP="installing system packages"
     [ "${LEDMATRIX_APT_UPDATED:-0}" = 1 ] || apt-get -o DPkg::Lock::Timeout=180 update
     apt-get -o DPkg::Lock::Timeout=180 install -y git python3-pip python-dev-is-python3 \
@@ -95,7 +100,7 @@ if [ "$REBUILD" = 1 ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$WANTED" ] || ! pyt
         --force-reinstall --no-deps "$LIB"
     python3 -c 'from rgbmatrix import RGBMatrix'
     mkdir -p "$(dirname "$STAMP")"
-    echo "$WANTED" > "$STAMP"
+    built > "$STAMP"
     clean_up
     trap - EXIT
 fi

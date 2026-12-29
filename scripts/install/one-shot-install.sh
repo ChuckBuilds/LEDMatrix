@@ -328,8 +328,13 @@ _lm_clone() {
         git clone "$REPO_URL" "$REPO_DIR"
         return
     fi
-    git clone --filter=blob:none --sparse "$REPO_URL" "$REPO_DIR" &&
+    if git clone --filter=blob:none --sparse "$REPO_URL" "$REPO_DIR" &&
         git -C "$REPO_DIR" sparse-checkout set --no-cone '/*' '!/assets/*' '/assets/fonts/'
+    then
+        return 0
+    fi
+    rm -rf "$REPO_DIR"  # half a checkout: the next attempt starts afresh
+    return 1
 }
 
 # Main installation function
