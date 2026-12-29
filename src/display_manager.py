@@ -30,10 +30,20 @@ import json
 import os
 import socket
 import tempfile
+from typing import Dict, Any, List, Optional, Tuple, TYPE_CHECKING
 if os.getenv("EMULATOR", "false") == "true":
+    _RGBMATRIX_ERROR = None
     from RGBMatrixEmulator import RGBMatrix, RGBMatrixOptions
 else:
-    from rgbmatrix import RGBMatrix, RGBMatrixOptions
+    try:
+        from rgbmatrix import RGBMatrix, RGBMatrixOptions
+    except ImportError as _exc:
+        # A server sending to a network display has no panel library. Panels on
+        # this device still need it: _setup_matrix() raises this when it is
+        # missing, and so does importing the names from here (__getattr__).
+        _RGBMATRIX_ERROR: Optional[ImportError] = _exc
+    else:
+        _RGBMATRIX_ERROR = None
 from contextlib import contextmanager
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -44,6 +54,8 @@ from src.display_geometry import (
     DEFAULT_CHAIN_LENGTH, DEFAULT_COLS, DEFAULT_PARALLEL, DEFAULT_ROWS,
     compose_pixel_mapper_config, physical_size, resolve_double_sided,
 )
+from src.frame_stream.network_matrix import NetworkMatrix
+from src.frame_stream.settings import network_fps, network_output, wants_panels
 from src.matrix_support import (
     DEFAULT_REFRESH_LIMIT_HZ, MatrixSettingsRefused, library_refusals, refusal_message,
 )
@@ -51,7 +63,6 @@ from src.pi5_matrix_support import is_raspberry_pi_5
 import threading
 import time
 from collections import OrderedDict, deque
-from typing import Dict, Any, List, Optional, Tuple, TYPE_CHECKING
 import zlib
 import freetype
 
@@ -71,6 +82,12 @@ from src.common.permission_utils import (
 )
 
 logger = get_logger(__name__)
+
+
+def __getattr__(name: str) -> Any:
+    if name in ('RGBMatrix', 'RGBMatrixOptions') and _RGBMATRIX_ERROR is not None:
+        raise ImportError(str(_RGBMATRIX_ERROR)) from _RGBMATRIX_ERROR
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 #: The strike 5x7.bdf is drawn at. FreeType renders a BDF at its own fixed
 #: size regardless, but a Face needs an active size before its metrics --
@@ -127,7 +144,7 @@ class _LogicalMatrix:
 
     __slots__ = ("_logical_height", "_logical_width", "_matrix")
 
-    def __init__(self, matrix: RGBMatrix, logical_width: int, logical_height: int) -> None:
+    def __init__(self, matrix: "RGBMatrix", logical_width: int, logical_height: int) -> None:
         object.__setattr__(self, "_matrix", matrix)
         object.__setattr__(self, "_logical_width", logical_width)
         object.__setattr__(self, "_logical_height", logical_height)
@@ -238,6 +255,10 @@ def _per_thread_canvas_attr(name: str) -> property:
 _SPLIT_BLIT_FRACTION = 0.5
 
 
+class _OutputSettingsRefused(MatrixSettingsRefused):
+    """display.output can't be used as it is."""
+
+
 class DisplayManager:
     """
     Singleton hardware abstraction layer for the RGB LED matrix.
@@ -263,6 +284,9 @@ class DisplayManager:
     # without __init__ (tests, doubles) have them too.
     _update_error_logged_at: Optional[float] = None
     _update_errors_suppressed = 0
+    # Likewise: whether frames go to a network display (display.output).
+    _network = False
+    _network_matrix: Optional[NetworkMatrix] = None
 
     def __new__(cls, *args, **kwargs):
         if cls._instance is None:
@@ -395,8 +419,8 @@ class DisplayManager:
         logger.info("Matrix setup completed in %.3f seconds", time.time() - start_time)
         # Only a real panel's swaps wait on its refresh: the emulator and the
         # fallback canvas pace themselves, so "slower than the cap" would be
-        # noise there.
-        if self.matrix is not None and os.environ.get('EMULATOR', 'false') != 'true':
+        # noise there. A network display's rate is the sender's own.
+        if self.matrix is not None and not self._network and os.environ.get('EMULATOR', 'false') != 'true':
             self.frame_timing.plan_refresh(self.refresh_hz)
         self._setup_scan_order_compensation()
         
@@ -422,6 +446,9 @@ class DisplayManager:
         or GPIO timing sends someone whose settings were refused the wrong way.
         """
         if cause == "settings":
+            if isinstance(error, _OutputSettingsRefused):
+                return (f"{error} Change it in config.json and restart the "
+                        "display service.")
             return (f"{error} Change these in the web interface's Display tab "
                     "(or display.hardware / display.runtime in config.json) "
                     "and restart the display service.")
@@ -435,16 +462,54 @@ class DisplayManager:
                        "./first_time_install.sh")
         return advice
 
+    def _open_panel_matrix(self) -> Any:
+        """The panels wired to this device (or the emulator's window)."""
+        # Every option comes from display.hardware / display.runtime, in
+        # one place that scripts/scroll_speeds.py shares.
+        options = self.apply_matrix_options(RGBMatrixOptions(), self.config)
+        logger.info(f"Initializing RGB Matrix with settings: rows={options.rows}, cols={options.cols}, chain_length={options.chain_length}, parallel={options.parallel}, hardware_mapping={options.hardware_mapping}")
+        matrix = RGBMatrix(options=options)
+        logger.info("RGB Matrix initialized successfully")
+        return matrix
+
+    def _open_network_matrix(self) -> NetworkMatrix:
+        """A network display standing in for the panels (display.output)."""
+        try:
+            output = network_output(self.config)
+            width, height = physical_size(self.config)
+        except (TypeError, ValueError) as e:
+            raise _OutputSettingsRefused(str(e)) from e
+        assert output is not None  # nosec B101 - _network is only set for one
+        hardware = self.config['display'].get('hardware') or {}
+        logger.info("Sending the picture to the network display at %s:%d: %dx%d, "
+                    "%d frames per second", output.address, output.port,
+                    width, height, output.fps)
+        self._network_matrix = NetworkMatrix(
+            width, height, output, hardware.get('brightness', 90))
+        return self._network_matrix
+
+    def _close_network_matrix(self) -> None:
+        if self._network_matrix is not None:
+            self._network_matrix.close()
+            self._network_matrix = None
+
     def _setup_matrix(self):
         """Initialize the RGB matrix with configuration settings."""
         _init_error_str = None
         _init_cause = None
+        # Built again on the same instance (see the module docstring): the old
+        # sender would go on resending its last picture.
+        self._close_network_matrix()
+        # An unknown display.output.type goes this way too, and is refused there.
+        self._network = (not wants_panels(self.config)
+                         and os.getenv("EMULATOR", "false") != "true")
+        if (_RGBMATRIX_ERROR is not None and not self._network
+                and not getattr(self, '_force_fallback', False)):
+            raise _RGBMATRIX_ERROR
         try:
             # Allow callers (e.g., web UI) to force non-hardware fallback mode
             if getattr(self, '_force_fallback', False):
                 raise RuntimeError('Forced fallback mode requested')
-            options = RGBMatrixOptions()
-            
             # Hardware configuration
             hardware_config = self.config.get('display', {}).get('hardware', {})
             runtime_config = self.config.get('display', {}).get('runtime', {})
@@ -454,22 +519,17 @@ class DisplayManager:
             # process crashes on its next call) or calls abort(), and systemd
             # restarts the service into the same crash. Refuse those first so
             # they become a logged, reported fallback (src/matrix_support.py).
-            refused = refusal_message(library_refusals(
+            refused = None if self._network else refusal_message(library_refusals(
                 hardware_config, runtime_config, pi5=is_raspberry_pi_5()))
             if refused:
                 if os.getenv("EMULATOR", "false") != "true":
                     raise MatrixSettingsRefused(refused)
                 logger.warning("Emulator mode: continuing, but on a real panel the display would not start. %s", refused)
             
-            # Every option comes from display.hardware / display.runtime, in
-            # one place that scripts/scroll_speeds.py shares.
-            self.apply_matrix_options(options, self.config)
-            
-            logger.info(f"Initializing RGB Matrix with settings: rows={options.rows}, cols={options.cols}, chain_length={options.chain_length}, parallel={options.parallel}, hardware_mapping={options.hardware_mapping}")
-            
-            # Initialize the matrix
-            self.matrix = RGBMatrix(options=options)
-            logger.info("RGB Matrix initialized successfully")
+            if self._network:
+                self.matrix = self._open_network_matrix()
+            else:
+                self.matrix = self._open_panel_matrix()
 
             # Create double buffer for smooth updates. The canvases are always
             # full physical size — they back the real chain regardless of mode.
@@ -1072,11 +1132,12 @@ class DisplayManager:
         """Work out which rows to show a refresh behind while scrolling.
 
         See src/scan_order.py. Only on real hardware: the emulator has no scan
-        order, so there the lag would add the very step it removes elsewhere.
+        order, so there the lag would add the very step it removes elsewhere,
+        and a network display's refreshes aren't in step with our frames.
         """
         self._scan_lag_bands = None
         self._scan_history = deque(maxlen=1)
-        if (self.matrix is None or self._double_sided is not None
+        if (self.matrix is None or self._network or self._double_sided is not None
                 or os.environ.get('EMULATOR', 'false') == 'true'):
             return
         display = self.config.get('display') or {}
@@ -1409,6 +1470,7 @@ class DisplayManager:
                 self.matrix.Clear()
             except Exception as e:
                 logger.warning(f"Error clearing matrix during cleanup: {e}")
+        self._close_network_matrix()
         # Ensure image/draw are reset to a blank state
         if hasattr(self, 'image') and hasattr(self, 'draw'):
             try:
@@ -1509,7 +1571,12 @@ class DisplayManager:
         achieves -- scripts/scroll_speeds.py --measure reports the real rate,
         and the frame-timing recorder logs a warning, with a cap the panel can
         hold, once it has measured a panel that falls short of this.
+
+        With a network display it is the rate frames are sent at.
         """
+        fps = network_fps(self.config)
+        if fps and self._network_matrix is not None:
+            return float(fps)
         hardware = (self.config.get('display') or {}).get('hardware') or {}
         try:
             value = float(hardware.get('limit_refresh_rate_hz') or 0)

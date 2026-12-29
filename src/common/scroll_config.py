@@ -51,6 +51,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, cast
 
+from src.frame_stream.settings import network_fps
 from src.matrix_support import DEFAULT_REFRESH_LIMIT_HZ
 
 logger = logging.getLogger(__name__)
@@ -466,7 +467,17 @@ def configure(
 
 
 def refresh_hz_from_config(global_config: Optional[Dict[str, Any]]) -> float:
-    """The panel's refresh cap from the global config, or the default."""
+    """The rate the display service shows frames at.
+
+    The panel's refresh cap or, with a network display, the rate frames are
+    sent to it.
+    """
+    fps = network_fps(global_config)
+    return float(fps) if fps else panel_refresh_hz_from_config(global_config)
+
+
+def panel_refresh_hz_from_config(global_config: Optional[Dict[str, Any]]) -> float:
+    """The refresh cap of panels on this device, or the default."""
     if not isinstance(global_config, dict):
         return DEFAULT_REFRESH_HZ
     # Each level is checked for being a mapping rather than merely truthy: a

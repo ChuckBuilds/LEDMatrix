@@ -116,7 +116,8 @@ def demo(config, target, seconds):
 
     from src.common.font_layout import load_truetype
 
-    hz = scroll_config.refresh_hz_from_config(config)
+    # This opens the panels here, even if the service sends to a network display.
+    hz = scroll_config.panel_refresh_hz_from_config(config)
     choice = scroll_config.solve_crisp(target, hz)
     print("asked for {:.0f} px/s -> {}".format(target, choice.describe()))
 
