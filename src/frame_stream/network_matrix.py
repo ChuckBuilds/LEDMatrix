@@ -221,19 +221,19 @@ class NetworkMatrix:
         now = time.monotonic()
         for display in displays:
             display.last_sent, display.passed, display.behind = now, 0, False
-        displays = [d for d in displays if d.target is not None]  # looked up
-        if not displays:
+        targets = [(d, d.target) for d in displays if d.target is not None]  # looked up
+        if not targets:
             return
         image = self._front.image
         lut = self._lut  # read once: the setter runs on another thread
         if lut is not None:
             image = image.point(lut)
         whole = image.tobytes()
-        for display in displays:
+        for display, target in targets:
             pixels = whole if display.whole else image.crop(display.box).tobytes()
             try:
                 for packet in display.packetizer.packets(pixels):
-                    self._socket.sendto(packet, display.target)
+                    self._socket.sendto(packet, target)
             except BlockingIOError:
                 continue
             except OSError as exc:
