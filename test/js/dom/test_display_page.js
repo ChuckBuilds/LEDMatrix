@@ -304,7 +304,8 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   noteFor(roleBefore); zero.remove();
 
   // ── the board's usual GPIO slowdown ─────────────────────────────────────
-  const slowdown = $('gpio_slowdown'), rio = $('rp1_rio');
+  const slowdown = $('gpio_slowdown'), rio = $('rp1_rio'), rioBefore = rio.value;
+  rio.value = '0';
   const hint = doc.createElement('p');  // the server draws it only on a Pi
   hint.id = 'slowdown_hint';
   Object.assign(hint.dataset, { board: 'pi-5', model: HOSTILE, low: '1', high: '3' });
@@ -319,7 +320,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...nothing typed is no warning', /usual\.$/.test(slow('')));
   rio.value = '1'; fire(rio, 'input');
   ok('...and RIO mode, which reverses it, says nothing', hint.textContent === '');
-  rio.value = '0'; hint.remove();
+  rio.value = rioBefore; hint.remove();
 
   // ── finding displays ────────────────────────────────────────────────────
   const search = $('find_displays'), results = $('found_displays');
