@@ -23,7 +23,6 @@ Typical plugin usage::
         self.cache_manager.save_cache('my_key', data)
 """
 
-import json
 import os
 import sys
 import time

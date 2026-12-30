@@ -88,6 +88,8 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   let syncAnswer = { status: 'success', data: { role: 'leader', state: 'no_peer' } };
   let syncMode = 'ok';
   let networkAnswer = { status: 'success', data: { role: 'network', state: 'problem', message: HOSTILE } };
+  let wledDisplays = [];
+  const posted = [];
   let slowNetwork = null;  // a list: hold the answers back in it
   let advice = smooth;
   const shortfall = { measured_hz: 110.4, planned_hz: 120, suggested_cap_hz: 100, slow_percent: 8 };
@@ -104,6 +106,10 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     if (url === '/api/v3/plugins/installed') return respond(200, { status: 'success', data: { plugins } });
     if (url.startsWith('/api/v3/config/scroll-speed-advice?')) return respond(200, advice);
     if (url === '/api/v3/config/refresh-rate') return respond(200, refreshAnswer);
+    if (url === '/api/v3/display/wled') {
+      if (init.method === 'POST') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success', message: 'done' }); }
+      return respond(200, { status: 'success', data: { displays: wledDisplays } });
+    }
     if (url === '/api/v3/display/network') {
       if (!slowNetwork) return respond(200, networkAnswer);
       return new Promise(done => slowNetwork.push(answer => respond(200, answer).then(done)));
@@ -209,15 +215,22 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   }
 
   // ── the network display ─────────────────────────────────────────────────
+  let filtered = 0;
+  root().querySelector('.settings-filter').addEventListener('input', () => { filtered++; });
   for (const [role, output, receiver] of [['network', '', 'none'], ['receiver', 'none', ''],
+                                          ['panels_and_network', '', 'none'],
                                           ['panels', 'none', 'none']]) {
     $('display_role').value = role;
     fire($('display_role'), 'change');
     ok(`"${role}" shows its own settings only`,
        $('network_output_settings').style.display === output
-         && $('network_output_note').style.display === output
+         && $('network_output_note').style.display === (role === 'network' ? '' : 'none')
+         && $('network_both_note').style.display === (role === 'panels_and_network' ? '' : 'none')
          && $('network_receiver_settings').style.display === receiver);
+    ok(`"${role}" ${role === 'network' ? 'hides' : 'shows'} the settings of panels here`,
+       root().hasAttribute('data-no-panels') === (role === 'network'));
   }
+  ok('a new role applies the filter box again', filtered > 0, filtered);
   ok('its status is drawn as text', $('network_display_status').textContent === HOSTILE
      && !$('network_display_status').children.length, $('network_display_status').innerHTML);
   slowNetwork = [];
@@ -244,6 +257,34 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   networkAnswer = { status: 'success', data: { role: 'network', state: 'ok', message: 'fine' } };
   fireIntervals(); await tick(20);
   ok('the offer goes once they match', match.textContent === '', match.textContent);
+
+  // ── displays that run WLED ──────────────────────────────────────────────
+  wledDisplays = [{ address: 'a', name: HOSTILE, version: '16.1.0', width: 128, height: 32, signal: 98,
+                    free_memory: 180676, uptime: 7200, receiving: true, brightness: 60, can_set_up: true,
+                    problems: [HOSTILE, 'two'] }, { address: 'b', error: 'b is off' }];
+  for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
+  const cards = $('wled_displays').children;
+  ok('a card for each WLED display', cards.length === 2 && /98%.*176 KB.*2 h/.test(cards[0].textContent)
+     && /b is off/.test(cards[1].textContent), $('wled_displays').textContent);
+  ok('...drawn as text', !$('wled_displays').querySelector('img'));
+  cards[0].querySelector('button').click();
+  const slider = cards[0].querySelector('input[type="range"]');
+  ok('...its slider is not part of the form', !slider.name && slider.value === '60');
+  slider.value = '90'; fire(slider, 'change'); await tick(20);
+  ok('...the button and the slider say what to change', JSON.stringify(posted)
+     === '[{"address":"a","action":"set_up"},{"address":"a","brightness":90}]', posted);
+  slider.focus();
+  wledDisplays = [{ address: 'c', error: 'c is off' }, Object.assign({}, wledDisplays[0], { signal: 55, problems: [] }),
+                  { address: 'b', error: 'b is back' }];
+  for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
+  ok('...a slider in use stays while the rest is updated', window.document.activeElement === slider && slider.value === '90'
+     && cards.length === 3 && /c is off/.test(cards[0].textContent) && cards[1].contains(slider)
+     && /55%/.test(cards[1].textContent) && !cards[1].querySelector('ul') && /b is back/.test(cards[2].textContent),
+     $('wled_displays').textContent);
+  slider.blur();
+  wledDisplays = [];
+  for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
+  ok('...and no card without one', !$('wled_displays').children.length);
 
   root().querySelector('[data-action="toggle-section"]').click();
   ok('the Advanced button toggles its section once', toggled.join() === 'display-section-advanced-hardware', toggled);

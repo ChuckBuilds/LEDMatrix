@@ -79,9 +79,9 @@ class _Display:
         self.answer: Optional[Dict[str, Any]] = None  # its last status
         self.answered_at: Optional[float] = None  # time.time()
 
-    def wants(self, now: float) -> bool:
-        """Whether to send it the next frame."""
-        self.passed += 1
+    def wants(self, now: float, frames: int = 1) -> bool:
+        """Whether to send it the next frame, ``frames`` after the one before."""
+        self.passed += frames
         self.behind = (self.passed < self.every
                        and now - self.last_sent < 1.5 * self.period)
         return not self.behind
@@ -127,12 +127,14 @@ class NetworkMatrix:
 
     # pylint: disable=invalid-name
     def __init__(self, width: int, height: int, output: NetworkOutput,
-                 brightness: int = 100) -> None:
+                 brightness: int = 100, pace: Optional[int] = None) -> None:
+        """``pace`` is for show(): how often a second the caller's panels refresh."""
         self.width = width
         self.height = height
-        self._period = 1.0 / output.pace
+        pace = pace or output.pace
+        self._period = 1.0 / pace
         self._displays = [
-            _Display(display, output.pace, (left, 0, left + part, height),
+            _Display(display, pace, (left, 0, left + part, height),
                      not output.side_by_side)
             for display, (left, part) in zip(output.displays, output.parts(width))]
         self._front = NetworkCanvas(width, height)
@@ -188,6 +190,16 @@ class NetworkMatrix:
             now = time.monotonic()
             self._send([d for d in self._displays if d.wants(now)])
         return previous
+
+    def show(self, image: Image.Image, refreshes: int = 1) -> None:
+        """Send ``image`` without waiting: panels here set the pace.
+
+        ``refreshes`` is how many of theirs it stays on for.
+        """
+        with self._lock:
+            self._front.SetImage(image)
+            now = time.monotonic()
+            self._send([d for d in self._displays if d.wants(now, refreshes)])
 
     # Drawing straight on the panel. Shown at the next resend, unless a frame
     # is swapped in first: DisplayManager.clear() is always followed by one,

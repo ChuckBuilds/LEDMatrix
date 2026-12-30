@@ -6,6 +6,7 @@ without loading the display stack.
 """
 
 import math
+import os
 from typing import Any, List, Mapping, NamedTuple, Optional, Tuple
 
 from src.display_geometry import physical_size
@@ -15,6 +16,9 @@ from src.frame_stream.ddp import DDP_PORT
 DEFAULT_FPS = 100
 MAX_FPS = 120
 MAX_DISPLAYS = 16
+MAX_WIDTH = 4096  # added next to the panels here; far more than anyone has
+#: display.output.type for panels here and network displays at the same time.
+BOTH = 'panels_and_network'
 
 
 class NetworkOutput(NamedTuple):
@@ -96,7 +100,7 @@ def wants_panels(config: Any) -> bool:
 
     An unknown type is neither this nor is_network(): network_output() refuses it.
     """
-    return bool(_output(config).get('type', 'panels') == 'panels')
+    return _output(config).get('type', 'panels') in ('panels', BOTH)
 
 
 def network_fps(config: Any) -> Optional[int]:
@@ -124,8 +128,9 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     kind = output.get('type', 'panels')
     if kind == 'panels':
         return None
-    if kind != 'network':
-        raise ValueError(f"display.output.type {kind!r} is not 'panels' or 'network'.")
+    if kind not in ('network', BOTH):
+        raise ValueError(f"display.output.type {kind!r} is not 'panels', 'network' or "
+                         f"'{BOTH}'.")
     first = _one_display(output, 'display.output')
     more = output.get('more_displays') or []
     if (not isinstance(more, list) or len(more) >= MAX_DISPLAYS
@@ -148,8 +153,38 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
             width, _ = physical_size(config)
         except TypeError as e:
             raise ValueError(f"display.hardware can't be used: {e}") from e
-        result.parts(width)  # refuses displays that don't add up
+        if kind == BOTH:
+            if (config['display'].get('double_sided') or {}).get('enabled'):
+                raise ValueError("One wide picture across these panels and network displays "
+                                 "doesn't work with the double-sided display. Turn one of "
+                                 "them off.")
+            # One without a width is as wide as the panels here.
+            displays = [display if display.width else display._replace(width=width)
+                        for display in result.displays]
+            if sum(display.width or 0 for display in displays) > MAX_WIDTH:
+                raise ValueError(f"The network displays are more than {MAX_WIDTH} pixels wide "
+                                 "together.")
+            result = displays[0]._replace(more=tuple(displays[1:]), side_by_side=True)
+        else:
+            result.parts(width)  # refuses displays that don't add up
     return result
+
+
+def added_width(config: Any) -> int:
+    """How much wider the picture is than the panels here, because it goes on
+    across network displays to their right. 0 without any, or when their
+    settings can't be used. Never raises."""
+    if _output(config).get('type') != BOTH:
+        return 0
+    if os.getenv('EMULATOR', 'false') == 'true':
+        return 0  # the emulator shows this device's panels only
+    try:
+        output = network_output(config)
+    except ValueError:
+        return 0
+    if output is None or not output.side_by_side:
+        return 0
+    return sum(display.width or 0 for display in output.displays)
 
 
 def check_layout(config: Any) -> None:

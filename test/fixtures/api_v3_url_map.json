@@ -298,6 +298,23 @@
     ]
   ],
   [
+    "/api/v3/display/wled",
+    "api_v3.get_wled_displays",
+    [
+      "GET",
+      "HEAD",
+      "OPTIONS"
+    ]
+  ],
+  [
+    "/api/v3/display/wled",
+    "api_v3.set_wled_display",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/api/v3/errors/clear",
     "api_v3.clear_old_errors",
     [
