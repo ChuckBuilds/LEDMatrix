@@ -24,23 +24,28 @@ improvements, and code changes.
    git clone --recurse-submodules https://github.com/ChuckBuilds/LEDMatrix.git
    cd LEDMatrix
    ```
-2. For development without hardware, run the dev preview server:
+2. Install the dependencies in a virtual environment:
+   ```bash
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt -r web_interface/requirements.txt \
+               -r requirements-emulator.txt -r requirements-test.txt
+   ```
+3. For development without hardware, run the dev preview server:
    ```bash
    python3 scripts/dev_server.py
    # then open http://localhost:5001
    ```
    See [`docs/DEV_PREVIEW.md`](docs/DEV_PREVIEW.md) for details.
-3. To run the full display in emulator mode:
+4. To run the full display in emulator mode:
    ```bash
    EMULATOR=true python3 run.py
    ```
-4. To target real hardware on a Raspberry Pi, follow the install
+5. To target real hardware on a Raspberry Pi, follow the install
    instructions in the root [`README.md`](README.md).
 
 ## Running the tests
 
 ```bash
-pip install -r requirements.txt -r requirements-test.txt
 pytest
 ```
 
@@ -100,9 +105,9 @@ LEDMatrix plugins live in their own repository:
 [`ledmatrix-plugins`](https://github.com/ChuckBuilds/ledmatrix-plugins).
 Plugin contributions go through that repo's
 [`SUBMISSION.md`](https://github.com/ChuckBuilds/ledmatrix-plugins/blob/main/SUBMISSION.md)
-process. The
-[`hello-world` plugin](https://github.com/ChuckBuilds/ledmatrix-plugins/tree/main/plugins/hello-world)
-is the canonical starter template.
+process. Its
+[plugin development docs](https://github.com/ChuckBuilds/ledmatrix-plugins/tree/main/docs/plugin-development)
+start with a template and a script that fills it in.
 
 ## Reviewing pull requests
 

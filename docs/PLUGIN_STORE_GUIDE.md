@@ -70,7 +70,8 @@ The official plugin store contains curated, verified plugins that have been revi
 3. Browse or search for plugins
 4. Click "Install" on the desired plugin
 5. Wait for installation to complete
-6. Restart the display to activate the plugin
+6. Switch the plugin on in **Installed Plugins**. It appears within a few seconds,
+   without a restart; when one is needed, the page says so
 
 **Via REST API:**
 ```bash
@@ -104,10 +105,11 @@ Install any plugin directly from a GitHub repository, even if it's not in the of
 4. Paste the GitHub repository URL (e.g., `https://github.com/user/ledmatrix-my-plugin`)
    and optionally a branch
 5. Click "Install"
-6. Review the warning about unverified plugins
-7. Confirm installation
-8. Wait for installation to complete
-9. Restart the display
+6. Wait for installation to complete
+7. Switch the plugin on in **Installed Plugins**
+
+> The plugin runs on your device with full access to it, and nobody has reviewed it.
+> There is no further warning: look at the code first, or trust its author.
 
 **Via REST API:**
 ```bash
@@ -136,7 +138,7 @@ else:
 **Via Web Interface:**
 - Use the search bar to search by name, description, or author
 - Filter by category (sports, weather, time, finance, etc.)
-- Click on tags to filter by specific tags
+- Type a tag, such as `hockey`, into the search
 
 **Via REST API:**
 ```bash
@@ -194,8 +196,8 @@ for plugin_id in store.list_installed_plugins():
 
 **Via Web Interface:**
 1. Navigate to the "Plugin Manager" tab
-2. Use the toggle switch next to each plugin
-3. Restart the display to apply changes
+2. Use the toggle switch next to each plugin. The display follows within a few
+   seconds
 
 **Via REST API:**
 ```bash
@@ -209,8 +211,8 @@ curl -X POST http://your-pi-ip:5000/api/v3/plugins/toggle \
 **Via Web Interface:**
 1. Navigate to the "Plugin Manager" tab
 2. Click the "Update" button next to the plugin
-3. Wait for the update to complete
-4. Restart the display
+3. Wait for the update to complete. If the running display can't take over the new
+   version, the page asks for a restart
 
 **Via REST API:**
 ```bash
@@ -233,7 +235,6 @@ success = store.update_plugin('clock-simple')
 1. Navigate to the "Plugin Manager" tab
 2. Click the "Uninstall" button next to the plugin
 3. Confirm removal
-4. Restart the display
 
 **Via REST API:**
 ```bash
@@ -264,10 +265,10 @@ Each plugin can have its own configuration in `config/config.json`:
     "color": [255, 255, 255],
     "time_format": "12h"
   },
-  "nhl-scores": {
+  "ledmatrix-weather": {
     "enabled": true,
-    "favorite_teams": ["TBL", "FLA"],
-    "show_favorite_teams_only": true
+    "location_city": "Tampa",
+    "location_state": "FL"
   }
 }
 ```
@@ -276,8 +277,11 @@ Each plugin can have its own configuration in `config/config.json`:
 1. Navigate to the "Plugin Manager" tab
 2. Click the Configure (⚙️) button next to the plugin
 3. Edit the configuration in the form
-4. Save changes
-5. Restart the display to apply changes
+4. Save changes. The running plugin gets them without a restart
+
+The name of a plugin's section is its installed id. For a few plugins it differs from
+the store's: `weather`, `stocks`, `music` and `leaderboard` install as
+`ledmatrix-weather`, `ledmatrix-stocks` and so on.
 
 ---
 
@@ -288,12 +292,12 @@ Each plugin can have its own configuration in `config/config.json`:
 - **Verified Plugins**: Reviewed by maintainers, follow best practices, no known security issues
 - **Unverified Plugins**: User-contributed, not reviewed, install at your own risk
 
-When installing from a custom GitHub URL, you'll see a warning about installing an unverified plugin. The plugin will have access to your display manager, cache manager, configuration files, and network access.
+Anything you install from a GitHub URL is unverified. Like every plugin, it has access to your display manager, cache manager, configuration files, and network access.
 
 ### Best Practices
 
 1. Only install plugins from trusted sources
-2. Review plugin code before installing (click "View on GitHub")
+2. Review plugin code before installing (click "View")
 3. Keep plugins updated for security patches
 4. Report suspicious plugins to maintainers
 
@@ -331,7 +335,7 @@ When installing from a custom GitHub URL, you'll see a warning about installing 
 
 **Solutions:**
 - Check that pip3 is installed
-- Manually install: `pip3 install --break-system-packages -r plugins/plugin-id/requirements.txt`
+- Manually install: `pip3 install --break-system-packages -r plugin-repos/<plugin-id>/requirements.txt`
 - Check for conflicting package versions
 
 ### Plugin Shows Errors
@@ -392,8 +396,6 @@ curl -X POST http://192.168.1.100:5000/api/v3/plugins/install \
   }
 }
 
-# Restart display
-sudo systemctl restart ledmatrix
 ```
 
 ### Example 2: Install Custom Plugin from GitHub
@@ -409,8 +411,6 @@ curl -X POST http://192.168.1.100:5000/api/v3/plugins/toggle \
   -H "Content-Type: application/json" \
   -d '{"plugin_id": "my-custom-plugin", "enabled": true}'
 
-# Restart
-sudo systemctl restart ledmatrix
 ```
 
 ### Example 3: Share Plugin with Others
@@ -469,10 +469,11 @@ store.uninstall_plugin('clock-simple')
 ## FAQ
 
 **Q: Do I need to restart the display after installing a plugin?**
-A: Yes, plugins are loaded when the display controller starts.
+A: No. Switch the plugin on, and the running display loads it. If a restart is needed,
+such as after reinstalling a plugin that is in use, the page says so.
 
 **Q: Can I install plugins while the display is running?**
-A: Yes, you can install anytime, but you must restart the display to load them.
+A: Yes.
 
 **Q: What happens if I install a plugin with the same ID as an existing one?**
 A: The existing copy will be replaced with the latest code from the repository.

@@ -46,6 +46,7 @@ cd LEDMatrix
 Install the emulator-specific requirements:
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate   # once
 pip install -r requirements-emulator.txt
 ```
 
@@ -76,7 +77,6 @@ A typical file looks like this:
     "allow_adapter_fallback": true,
     "icon_path": null,
     "emulator_title": null,
-    "suppress_font_warnings": false,
     "browser": {
         "_comment": "For use with the browser adapter only.",
         "port": 8888,
@@ -103,7 +103,6 @@ A typical file looks like this:
 | `display_adapter` | Display backend | "browser" | "browser", "pygame" |
 | `allow_adapter_fallback` | Fall back to another adapter if the configured one fails to load | true | true/false |
 | `emulator_title` | Window title | null | Any string |
-| `suppress_font_warnings` | Hide font warnings | false | true/false |
 
 ### 3. Browser Adapter Configuration
 
@@ -166,12 +165,12 @@ When running in emulator mode, you should see:
 
 ## Display Adapters
 
-LEDMatrix supports two display adapters for the emulator:
+The two adapters most useful with LEDMatrix (RGBMatrixEmulator has a few more):
 
 ### 1. Browser Adapter (Default)
 
 The browser adapter runs a web server and displays the matrix as a web
-page at `http://localhost:8888`. This is the adapter the shipped
+page at `http://localhost:8888`. This is what a new
 `emulator_config.json` uses.
 
 **Features:**
@@ -203,8 +202,6 @@ The pygame adapter provides a native desktop window with real-time display.
 
 **Features:**
 - Real-time rendering
-- Keyboard controls
-- Window resizing
 - High performance
 
 **Configuration:**
@@ -216,11 +213,8 @@ The pygame adapter provides a native desktop window with real-time display.
 }
 ```
 
-**Keyboard Controls:**
-- `ESC` - Exit emulator
-- `F11` - Toggle fullscreen
-- `+/-` - Zoom in/out
-- `R` - Reset zoom
+Close the window, or press Ctrl+C in the terminal, to stop. To change the size of
+the window, change `pixel_size`.
 
 ## Troubleshooting
 
@@ -282,8 +276,7 @@ Enable debug logging:
 
 ```json
 {
-    "log_level": "debug",
-    "suppress_font_warnings": false
+    "log_level": "debug"
 }
 ```
 
@@ -385,7 +378,7 @@ python3 run.py -e
 
 ### 3. Configuration Management
 
-- Keep `emulator_config.json` in version control
+- `emulator_config.json` is yours and is ignored by git
 - Use different configs for different environments
 - Document custom configurations
 
