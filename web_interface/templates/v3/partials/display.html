@@ -182,10 +182,16 @@
             </div>
 
             <!-- Live total-resolution readout: width = cols x chain_length, height = rows x parallel -->
-            <p data-pi-only id="display-resolution-readout" class="text-sm text-gray-600 mb-4" aria-live="polite">
+            <p data-pi-only id="display-resolution-readout" class="text-sm text-gray-600 mb-1" aria-live="polite">
                 <i class="fas fa-expand-arrows-alt mr-1 text-gray-400"></i>
                 Your display: <strong id="display-resolution-value">&mdash;</strong>
                 <span class="text-gray-400">(columns &times; chain length wide, rows &times; parallel tall)</span>
+            </p>
+            <!-- Drawn by pages/display.js from the panels and the brightness -->
+            <p data-pi-only class="text-sm text-gray-600 mb-4">
+                <i class="fas fa-plug mr-1 text-gray-400"></i>
+                <span id="power_hint"></span>
+                <a href="https://github.com/ChuckBuilds/LEDMatrix/blob/main/docs/HARDWARE.md#power" target="_blank" rel="noopener" class="text-blue-600 hover:underline">How this is worked out</a>
             </p>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">

@@ -51,7 +51,7 @@ plugins and sends the picture to a network display"; Docker has only this):
 | Device with the panels | Your board. It fills in the frames per second and how text scrolls |
 | Width, Height | All panels together: 128 and 32 for two side by side, 64 and 64 for two one above the other |
 | Frames per second | 21 |
-| Under **More**: Size of one panel | 64x32. Needed only to let LEDMatrix correct WLED's panel settings |
+| Under **More**: Size of one panel | 64x32. With it, LEDMatrix can correct WLED's panel settings and say which power supply is needed |
 | Under **More**: Port | 4048 |
 | Brightness | 100. WLED's own brightness then decides |
 

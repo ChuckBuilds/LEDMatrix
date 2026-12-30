@@ -7,7 +7,7 @@
  * call to the shared showSaveResult, as the Rotation and General forms
  * keep). This module does what the partial's inline scripts did:
  *   - the brightness value next to its slider
- *   - the live "Your display: W x H pixels" readout
+ *   - the live "Your display: W x H pixels" readout, and the power supply for it
  *   - showing the Vegas and double-sided settings only while each is on
  *   - the scroll-speed hint (what the panel really does with a speed), asked
  *     of the server 150 ms after the slider stops; a newer answer wins
@@ -63,6 +63,56 @@ function showResolution(root) {
         [w, h] = [h, w];
     }
     out.textContent = w + ' × ' + h + ' pixels';
+}
+
+// ── the power supply ─────────────────────────────────────────────────────────
+// docs/HARDWARE.md#power explains the numbers. A panel lights two rows at a
+// time, so its width counts, not its height.
+const PANEL_AMPS = 4;           // all white at full brightness, as makers state
+const WIDEST_SINGLE_PANEL = 96; // a wider one counts as several of 64
+const ORDINARY_PICTURE = 0.28;  // light of the brightest plugin pictures; 1 is all white
+const SUPPLY_AMPS = [10, 15, 20, 30, 40, 60];
+
+/** The amps that are always enough, and those ordinary screens use at most. */
+export function powerNeeded({ cols, panels, brightness, board }) {
+    const full = panels * PANEL_AMPS * (cols > WIDEST_SINGLE_PANEL ? Math.ceil(cols / 64) : 1);
+    // As the panel library dims (CIE 1931). WLED has a brightness of its own.
+    const light = board === 'esp32' ? 1 : Math.pow((brightness + 16) / 116, 3);
+    return {
+        always: full + (board === 'pi-5' ? 5 : 2),
+        ordinary: full * light * ORDINARY_PICTURE + (board === 'pi-5' ? 2.5 : 1.25),
+    };
+}
+
+function powerText(cols, panels, brightness, board) {
+    if (![cols, panels, brightness].every(n => n > 0)) return '';
+    const need = powerNeeded({ cols, panels, brightness, board });
+    const supply = SUPPLY_AMPS.find(amps => amps >= need.always);
+    return 'Power supply: ' + (supply ? '5 V, ' + supply + ' A' : 'several of 5 V, together ' + need.always + ' A,')
+        + ' is always enough, even for an all white picture at full brightness. Ordinary screens at '
+        + (board === 'esp32' ? 'full brightness' : 'this brightness') + ' use at most about '
+        + need.ordinary.toFixed(1) + ' A, so a smaller one can do.';
+}
+
+/** For the panels here, and in the list for those of each network display. */
+function showPower(root) {
+    const out = root.querySelector('#power_hint');
+    if (!out) return;
+    const read = function(id) { return parseInt((root.querySelector('#' + id) || {}).value, 10); };
+    const slowdown = root.querySelector('#slowdown_hint');  // only on a Pi
+    out.textContent = powerText(read('cols'), read('chain_length') * read('parallel'), read('brightness'),
+        slowdown && slowdown.dataset.board);
+    rowsOf(root).forEach(function(row) {
+        const d = displayOf(row);
+        // Panels of another size may need less; 64x32 ones need the most.
+        const [cols, rows] = d.panel || [64, d.height % 32 ? d.height : 32];
+        // Not said which device it is? Count the one that needs most.
+        const target = d.device || 'pi-5';
+        const text = powerText(cols, Math.ceil(d.width / cols) * Math.ceil(d.height / rows), read('brightness'),
+            target.startsWith('esp32') ? 'esp32' : target);
+        row.querySelector('[data-out="power"]').textContent = text && !d.panel
+            ? text + ' Counted for panels of ' + cols + 'x' + rows + ': enter the size of yours under More.' : text;
+    });
 }
 
 // ── the scroll-speed hint ────────────────────────────────────────────────────
@@ -369,6 +419,7 @@ function collectDisplays(root) {
     const field = root.querySelector('#network_displays');
     const rows = rowsOf(root);
     if (field) field.value = JSON.stringify(rows.map(displayOf));
+    showPower(root);
     rows.forEach(function(row, index) {
         row.querySelector('[data-title]').textContent = (index + 1) + '. ' +
             (fieldOf(row, 'name').value.trim() || fieldOf(row, 'address').value.trim() || 'New display');
@@ -540,14 +591,14 @@ function displayRow(root, d) {
     const more = make(doc, 'details', 'mt-2 text-sm');
     more.appendChild(make(doc, 'summary', 'cursor-pointer text-gray-600', 'More'));
     const extra = make(doc, 'div', 'grid grid-cols-2 md:grid-cols-3 gap-3 mt-2');
-    field(extra, 'panel', 'Size of one panel (to set up WLED)', { placeholder: '64x32' });
+    field(extra, 'panel', 'Size of one panel', { placeholder: '64x32' });
     field(extra, 'port', 'Port', { type: 'number', min: 1, max: 65535, placeholder: '4048' });
     more.appendChild(extra);
     row.appendChild(more);
-    ['note', 'match'].forEach(function(name) {
+    ['note', 'match', 'power'].forEach(function(name) {
         const out = make(doc, 'div', 'text-sm text-gray-600 mt-2');
         out.dataset.out = name;
-        out.setAttribute('aria-live', 'polite');
+        if (name !== 'power') out.setAttribute('aria-live', 'polite');
         row.appendChild(out);
     });
 
@@ -810,6 +861,14 @@ export function init(root, ctx) {
     const orientation = $('orientation');
     if (orientation) orientation.addEventListener('change', function() { showResolution(root); }, on);
     showResolution(root);
+    ['cols', 'chain_length', 'parallel', 'brightness'].forEach(function(id) {
+        const el = $(id);
+        if (!el) return;
+        ['input', 'change'].forEach(function(kind) {
+            el.addEventListener(kind, function() { showPower(root); }, on);
+        });
+    });
+    showPower(root);
 
     // Hidden rather than disabled, so the fields keep submitting and the
     // server still sees an "off" state to persist.

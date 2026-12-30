@@ -200,6 +200,33 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   fire($('brightness'), 'input');
   ok('the brightness value follows the slider', $('brightness-value').textContent === '42', $('brightness-value').textContent);
 
+  // ── the power supply ────────────────────────────────────────────────────
+  const role0 = $('display_role') && $('display_role').value;
+  const ownBoard = $('slowdown_hint');  // only when the server is a Pi: count as a Pi 4
+  const board0 = ownBoard && ownBoard.dataset.board;
+  if (ownBoard) ownBoard.dataset.board = 'pi-4';
+  const power = (cols, chain, parallel, brightness) => {
+    if ($('display_role')) $('display_role').value = 'panels';
+    Object.entries({ cols, chain_length: chain, parallel, brightness })
+      .forEach(([id, value]) => { $(id).value = String(value); });
+    fire($('brightness'), 'input');
+    return $('power_hint').textContent;
+  };
+  ok('two panels get 10 A, and what ordinary screens use',
+     /5 V, 10 A is always enough/.test(power(64, 2, 1, 100)) && /about 3\.5 A/.test($('power_hint').textContent), $('power_hint').textContent);
+  ok('...less at a lower brightness, but the same supply',
+     /5 V, 10 A/.test(power(64, 2, 1, 80)) && /about 2\.5 A/.test($('power_hint').textContent), $('power_hint').textContent);
+  ok('...rows of panels count', /5 V, 20 A/.test(power(64, 2, 2, 90)), $('power_hint').textContent);
+  ok('...a panel 128 wide counts as two', power(128, 1, 1, 100) === power(64, 2, 1, 100));
+  ok('...and one 256 wide as four', power(256, 1, 1, 100) === power(64, 4, 1, 100));
+  ok('...a very big display needs several supplies', /several of 5 V, together 74 A/.test(power(64, 6, 3, 100)), $('power_hint').textContent);
+  ok('...and nothing is said while a field is empty', power('', 2, 1, 100) === '');
+  const watts = board => displayPage.powerNeeded({ cols: 64, panels: 2, brightness: 50, board });
+  ok('...a Pi 5 needs more itself', watts('pi-5').always === 13 && watts('pi-4').always === 10);
+  ok('...and WLED has a brightness of its own', watts('esp32').ordinary > watts('pi-4').ordinary);
+  if (ownBoard) ownBoard.dataset.board = board0;
+  if ($('display_role')) { $('display_role').value = role0; fire($('display_role'), 'change'); }
+
   $('rows').value = '32'; $('cols').value = '64'; $('chain_length').value = '3'; $('parallel').value = '2';
   fire($('parallel'), 'input');
   ok('the resolution readout is cols x chain by rows x parallel',
@@ -268,6 +295,17 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      && one.width === 128 && one.height === 32 && String(one.panel) === '64,32'
      && !('id' in two) && two.address === 'two', $('network_displays').value);
   ok('...and drawn as text', !$('display_list').querySelector('img') && titles() === '1. ' + HOSTILE + '|2. two', titles());
+  const powerOf = row => row.querySelector('[data-out="power"]').textContent;
+  $('brightness').value = '100'; fire($('brightness'), 'input');
+  ok('each display has its own power supply, one of an unknown kind that of the hungriest',
+     /5 V, 15 A/.test(powerOf(rows()[0])) && powerOf(rows()[1]) === '' && !/Counted for/.test(powerOf(rows()[0])), powerOf(rows()[0]));
+  set(rows()[0], 'panel', '');
+  ok('...counted for small panels until their size is known', /panels of 64x32/.test(powerOf(rows()[0])));
+  set(rows()[0], 'height', '64');
+  const guessed = powerOf(rows()[0]);
+  set(rows()[0], 'panel', '64x64');
+  ok('...which can need less', /30 A/.test(guessed) && /5 V, 15 A/.test(powerOf(rows()[0])), guessed);
+  set(rows()[0], 'height', '32'); set(rows()[0], 'panel', '64x32');
   ok('its own fields are not posted besides', ![...$('display_list').querySelectorAll('input, select')].some(el => el.name));
   const arrow = (row, way) => row.querySelector(`[data-move="${way}"]`);
   ok('the ends of the list go no further', arrow(rows()[0], 'up').disabled && arrow(rows()[1], 'down').disabled

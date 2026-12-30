@@ -23,6 +23,12 @@ accepts both, but the store flags the old spelling as deprecated
 - A plugin from the store is put in place only when all its files have arrived.
   A restart or power cut half-way used to leave one with files missing.
 
+### Added: which power supply you need
+- The Display tab says which 5 V supply is always enough for your panels, and what
+  ordinary screens use at your brightness. [docs/HARDWARE.md](docs/HARDWARE.md#power)
+  explains the numbers, and when a smaller one will do.
+  Each network display in the list has its own.
+
 ### Added: a network display stream test
 - `scripts/stream_test.py` sends a moving test pattern from any computer and
   `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late

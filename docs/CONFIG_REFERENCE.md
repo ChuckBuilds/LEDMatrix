@@ -164,7 +164,7 @@ hyphens and underscores, starting with a letter or digit, and not `panels`. It s
 | `width`, `height` | int | Its size in pixels, all its panels together. With both types together, a `width` left out is that of the panels here |
 | `fps` | int, `100` | Frames sent per second while something moves, 1–120. Takes the place of `limit_refresh_rate_hz` in scroll speeds; with several displays, the highest one does |
 | `device` | string, `""` | The device with the panels, from `src/frame_stream/devices.py`. Only the Display tab uses it, to suggest settings |
-| `panel` | list, not set | Width and height of one panel, such as `[64, 32]`. Only for correcting a [WLED](WLED.md) display's settings |
+| `panel` | list, not set | Width and height of one panel, such as `[64, 32]`. For correcting a [WLED](WLED.md) display's settings, and for the power supply the Display tab suggests |
 
 `screens` is a list. For now it has one entry; more are refused.
 
