@@ -182,7 +182,7 @@ def _design_member(blob: bytes) -> bytes:
                      if m.filename.split('/')[-1] == STATE_NAME and m.filename.count('/') <= 1]
             if len(members) > MAX_MEMBERS or len(found) != 1:
                 raise DesignError('That ZIP was not made by the Plugin Composer. '
-                                  'Install other plugins from the store or their GitHub address.')
+                                  'For any other plugin, use "Install a Plugin from a ZIP File".')
             with zf.open(found[0]) as member:
                 content = member.read(MAX_DESIGN_BYTES + 1)
     except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError) as exc:
