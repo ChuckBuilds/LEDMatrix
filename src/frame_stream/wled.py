@@ -73,7 +73,8 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None) -> Dict
     try:
         with requests.Session() as session:
             session.trust_env = False  # a proxy can't reach the home network
-            answer = session.request('GET' if send is None else 'POST', url, json=send,
+            # WLED has no HTTPS. Only display settings go over it, no passwords.
+            answer = session.request('GET' if send is None else 'POST', url, json=send,  # nosemgrep
                                      timeout=TIMEOUT, allow_redirects=False, stream=True)
             if answer.status_code == 401:
                 raise WledError(f"WLED at {address} is locked with a PIN. Enter the PIN in "
