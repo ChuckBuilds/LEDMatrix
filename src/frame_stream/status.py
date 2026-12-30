@@ -11,7 +11,7 @@ import time
 from typing import Any, Collection, Dict, Mapping, Optional, Tuple
 
 from src import __version__
-from src.display_layout import MAX_WIDTH
+from src.display_layout import MAX_HEIGHT, MAX_WIDTH
 from src.frame_stream.devices import find, raspberry_pi
 
 logger = logging.getLogger(__name__)
@@ -133,9 +133,11 @@ def _answered(address: Any, named: Any, status: Mapping[str, Any],
               display: Mapping[str, Any]) -> Dict[str, Any]:
     """What a display that is a LEDMatrix said."""
     if _size(display) != _size(status):
-        size = {key: display.get(key) for key in ('width', 'height')}
-        sound = all(type(side) is int and 0 < side <= MAX_WIDTH for side in size.values())
-        return {**({'size': {'address': address, **size}} if sound else {}), 'state': 'problem',
+        width, height = display.get('width'), display.get('height')
+        sound = (type(width) is int and 0 < width <= MAX_WIDTH
+                 and type(height) is int and 0 < height <= MAX_HEIGHT)
+        size = {'address': address, 'port': status.get('port'), 'width': width, 'height': height}
+        return {**({'size': size} if sound else {}), 'state': 'problem',
                 'message': f"The display at {named} is {_size(display)} but gets a picture of "
                            f"{_size(status)}."}
     if not display.get('shown'):

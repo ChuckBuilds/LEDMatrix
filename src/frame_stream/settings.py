@@ -124,10 +124,28 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
         picture_size(screen)  # refuses displays that don't fit together
     elif chained:
         displays = _beside_panels(config, displays)
-    # Copies of the picture on the panels here have its size, whatever is set.
+    else:
+        _like_panels(config, displays)
     first, *more = [NetworkOutput(d.address, d.port, d.fps, d.width if chained else None, d.name)
                     for d in displays]
     return first._replace(more=tuple(more), side_by_side=chained)
+
+
+def _panels_size(config: Any) -> Tuple[int, int]:
+    try:
+        return hardware_size(config)
+    except TypeError as e:
+        raise ValueError(f"display.hardware can't be used: {e}") from e
+
+
+def _like_panels(config: Any, displays: Sequence[Display]) -> None:
+    """Refuse displays that can't show a copy of the picture on the panels here."""
+    width, height = _panels_size(config)
+    for display in displays:
+        if display.width not in (None, width) or display.height not in (None, height):
+            raise LayoutError(f"{display.label} is {display.size} and the panels here "
+                              f"{width}x{height}. To show the same they have to be the same size "
+                              "for now.")
 
 
 def _beside_panels(config: Any, displays: Sequence[Display]) -> List[Display]:
@@ -136,10 +154,7 @@ def _beside_panels(config: Any, displays: Sequence[Display]) -> List[Display]:
         raise ValueError("One wide picture across these panels and network displays "
                          "doesn't work with the double-sided display. Turn one of "
                          "them off.")
-    try:
-        width, height = hardware_size(config)
-    except TypeError as e:
-        raise ValueError(f"display.hardware can't be used: {e}") from e
+    width, height = _panels_size(config)
     for display in displays:
         if display.height not in (None, height):
             raise LayoutError(f"{display.label} is {display.height} pixels high and the panels here "

@@ -351,18 +351,18 @@ function fieldOf(row, name) {
 const WHOLE = ['port', 'fps', 'width', 'height'];
 
 function displayOf(row) {
-    const found = row.dataset.id ? { id: row.dataset.id } : {};
+    const found = row.dataset.id ? [['id', row.dataset.id]] : [];
     row.querySelectorAll('[data-field]').forEach(function(el) {
         const name = el.dataset.field, value = el.value.trim();
         if (!value) return;
         if (name === 'panel') {
             const sides = value.split(/\D+/).map(Number);
-            if (sides.length === 2 && sides[0] && sides[1]) found.panel = sides;
+            if (sides.length === 2 && sides[0] && sides[1]) found.push([name, sides]);
         } else {
-            found[name] = WHOLE.includes(name) ? Number(value) : value;
+            found.push([name, WHOLE.includes(name) ? Number(value) : value]);
         }
     });
-    return found;
+    return Object.fromEntries(found);
 }
 
 function collectDisplays(root) {
@@ -444,12 +444,22 @@ function useDevice(root, row) {
     showDevice(root, row);
 }
 
+function portOf(row) {
+    return Number(fieldOf(row, 'port').value) || 4048;
+}
+
+function clearOffer(row) {
+    const out = row.querySelector('[data-out="match"]');
+    delete out.dataset.offer;
+    out.textContent = '';
+}
+
 /** Offer the size a display says it has when another one is entered. */
 function offerSizes(root, sizes) {
     rowsOf(root).forEach(function(row) {
         const out = row.querySelector('[data-out="match"]');
         const size = (sizes || []).find(function(one) {
-            return one.address === fieldOf(row, 'address').value.trim(); });
+            return one.address === fieldOf(row, 'address').value.trim() && one.port === portOf(row); });
         // Drawn once per offer: the poll must not take the button, or what it said
         // when it was used, away every few seconds.
         const offer = size ? size.width + 'x' + size.height : '';
@@ -504,13 +514,14 @@ function displayRow(root, d) {
     }));
     row.appendChild(head);
 
+    const given = new Map(Object.entries(d));
     const field = function(parent, name, label, attributes) {
         const wrap = make(doc, 'label', 'block text-sm font-medium text-gray-700', label);
         const input = make(doc, attributes.options ? 'select' : 'input', 'form-control mt-1');
         input.dataset.field = name;
         if (attributes.options) input.appendChild(attributes.options.cloneNode(true));
         else Object.assign(input, { type: 'text', autocomplete: 'off' }, attributes);
-        const value = name === 'panel' ? (Array.isArray(d.panel) ? d.panel.join('x') : '') : d[name];
+        const value = name === 'panel' ? (Array.isArray(d.panel) ? d.panel.join('x') : '') : given.get(name);
         if (value != null) input.value = value;
         wrap.appendChild(input);
         parent.appendChild(wrap);
@@ -540,8 +551,10 @@ function displayRow(root, d) {
         row.appendChild(out);
     });
 
+    fieldOf(row, 'port').addEventListener('input', function() { clearOffer(row); });
     address.addEventListener('input', function() {
         delete row.dataset.found;
+        clearOffer(row);
         showDevice(root, row);
     });
     device.addEventListener('change', function() { useDevice(root, row); });
@@ -569,6 +582,23 @@ function startDisplayList(root, on) {
     });
     root.querySelector('#add_display').addEventListener('click', function() {
         fieldOf(addDisplay(root, {}), 'name').focus();
+    }, on);
+    const form = field.form;
+    let sent = [];
+    // Saving first corrects numbers out of range, without an event for each.
+    form.addEventListener('htmx:configRequest', function(event) {
+        if (event.target !== form) return;
+        collectDisplays(root);
+        event.detail.parameters.network_displays = field.value;
+        sent = rowsOf(root);
+    }, on);
+    form.addEventListener('htmx:afterRequest', function(event) {
+        if (event.target !== form || !event.detail.successful) return;
+        let ids;
+        try { ids = JSON.parse(event.detail.xhr.responseText).display_ids; } catch { return; }
+        if (!Array.isArray(ids) || ids.length !== sent.length) return;
+        sent.forEach(function(row, index) { row.dataset.id = ids.at(index); });
+        collectDisplays(root);
     }, on);
 }
 
@@ -746,7 +776,9 @@ function foundLine(root, out, d) {
 
 function findDisplays(root, ctx, button) {
     const out = root.querySelector('#found_displays');
-    const near = rowsOf(root).map(function(row) { return fieldOf(row, 'address').value.trim(); }).find(Boolean);
+    // The last one: a display added by hand to say which network to search is there.
+    const near = rowsOf(root).map(function(row) { return fieldOf(row, 'address').value.trim(); })
+        .filter(Boolean).pop();
     button.disabled = true;
     out.textContent = 'Searching, a few seconds...';
     ctx.api.post('/api/v3/display/find', { address: near || '', port: 4048 }, { signal: ctx.signal }).then(function(body) {

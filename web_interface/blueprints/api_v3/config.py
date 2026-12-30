@@ -1065,10 +1065,6 @@ def save_main_config():
                         raise
                 network_output(current_config)
                 receiver_settings(current_config)
-                sides = display.get('double_sided') or {}
-                if (is_network(current_config) and sides.get('enabled') and resolve_double_sided(
-                        *physical_size(current_config), sides, quiet=True) is None):
-                    raise ValueError("The displays can't be divided into that many double-sided copies.")
             except ValueError as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
         elif any(k in data for k in ('rows', 'cols', 'chain_length', 'parallel', 'orientation',
@@ -1077,6 +1073,13 @@ def save_main_config():
                 check_layout(current_config)
             except ValueError as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
+
+        if any(k in data for k in network_fields + double_sided_fields) and is_network(current_config):
+            sides = current_config['display'].get('double_sided') or {}
+            if sides.get('enabled') and resolve_double_sided(
+                    *physical_size(current_config), sides, quiet=True) is None:
+                return jsonify({'status': 'error', 'message':
+                                "The displays can't be divided into that many double-sided copies."}), 400
 
         # Handle Vegas scroll mode settings
         vegas_fields = ['vegas_scroll_enabled', 'vegas_scroll_speed', 'vegas_separator_width',
@@ -1440,6 +1443,9 @@ def save_main_config():
         # only those -- or nothing -- does not ask for one.
         live_paths = LIVE_CONFIG_PATHS + tuple((plugin_id,) for plugin_id in plugin_keys_to_remove)
         extra = {'restart_required': restart_needed(stored_config, current_config, live_paths)}
+        if data.get('network_displays') is not None:
+            # The page gives them to its new rows, or saving again would make other ids.
+            extra['display_ids'] = [d['id'] for d in display_layout.for_form(current_config)['displays']]
         # Over the control socket a saved brightness lands at once, instead
         # of when the config watcher next looks (up to ~2 s).
         if 'brightness' in data:

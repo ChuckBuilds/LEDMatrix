@@ -66,6 +66,15 @@ def test_a_new_name_keeps_the_id_and_a_removed_display_goes():
     assert "displays" not in cfg and "screens" not in cfg
 
 
+def test_a_display_in_no_screen_is_kept():
+    cfg = config(ESP32, PI)
+    cfg["displays"]["spare"] = {"address": "s"}
+    save_form(cfg, for_form(cfg)["displays"][:1], MIRROR)
+    assert set(cfg["displays"]) == {"shelf", "spare"}
+    save_form(cfg, [], MIRROR)
+    assert cfg["displays"] == {"spare": {"address": "s"}} and "screens" not in cfg
+
+
 def test_ids_are_unique_and_readable():
     names = ["Küche 1!", "Küche 1!", "", "", "Panels", "日本"]
     cfg = config(*({"name": n, "address": f"a{i}", "width": 64, "height": 32}
@@ -134,11 +143,17 @@ def test_several_screens_are_not_lost_by_a_save():
 
 
 def test_beside_panels_here():
+    cfg = config({"address": "a"}, kind=BOTH)
+    assert network_output(cfg).parts(128) == [(0, 128)]  # no size: that of the panels here
     cfg = config({**PI, "height": 48}, kind=BOTH)
-    assert network_output(cfg).parts(128) == [(0, 128)]  # a copy has the size of the panels here
+    with pytest.raises(ValueError, match="Desk is 64x48 and the panels here 128x32"):
+        check_layout(cfg)
     cfg["screens"][0]["arrangement"] = CHAIN
     with pytest.raises(ValueError, match="48 pixels high and the panels here 32"):
         check_layout(cfg)
+
+
+OLD = {"type": "network", "address": "a"}
 
 
 def test_settings_from_before_there_were_screens():
@@ -152,6 +167,11 @@ def test_settings_from_before_there_were_screens():
     save_form(old, form["displays"], form["arrangement"])
     assert old["display"]["output"] == {"type": "network", "scroll_step": 1}
     assert network_output(old) == before and physical_size(old) == (192, 32)
+    for wrong in ({"output": {**OLD, "arrangement": "above"}}, {"output": OLD, "hardware": {"rows": None}}):
+        with pytest.raises(ValueError, match="above|hardware"):
+            network_output({"display": wrong})
+        assert for_form({"display": wrong})["displays"][0]["address"] == "a"
+        assert network_fps({"display": wrong}) == 100
     # Turned panels: the size is known, how they stand is not.
     turned = {"display": {"hardware": {"rows": 32, "cols": 64, "chain_length": 1, "orientation": "90"},
                           "output": {"type": "network", "address": "a"}}}

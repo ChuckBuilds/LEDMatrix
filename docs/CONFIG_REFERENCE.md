@@ -154,7 +154,7 @@ The network displays, and how they belong together. The Display tab writes both;
 `src/display_layout.py`, for `display.output.type` `network` and `panels_and_network`.
 
 `displays` is an object. Each key is a display's id: up to 40 lowercase letters, digits,
-hyphens and underscores. It stays the same when the name changes.
+hyphens and underscores, starting with a letter or digit, and not `panels`. It stays the same when the name changes.
 
 | Key | Type / default | Meaning |
 |---|---|---|

@@ -2513,7 +2513,7 @@ is going: `data` is `{"role", "state", "message"}`. `role` is `panels`,
 `network`, `receiver` or, when the settings are unusable, `unknown`; `state` is
 `off`, `ok`, `waiting` or `problem`; `message` is a sentence to show. With
 several displays it has a line for each, and `state` is the worst of them.
-`sizes` is optional: `address`, `width` and `height` of each display that says it has
+`sizes` is optional: `address`, `port`, `width` and `height` of each display that says it has
 another size than the one entered for it.
 
 ### WLED Displays

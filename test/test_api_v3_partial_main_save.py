@@ -379,6 +379,7 @@ class TestNetworkDisplay:
                 'network_arrangement': 'chain', 'double_sided_enabled': False}
         assert _post_json(api_v3_client, body).status_code == 200
         assert saved['config']['screens'][0]['displays'] == ['shelf', 'display-1']
+        assert _post_json(api_v3_client, body).get_json()['display_ids'] == ['shelf', 'display-1']
         for change, said in (({'network_arrangement': 'mirror'}, 'same size'),
                              ({'network_displays': [self.A, {**self.B, 'height': 64}]}, 'pixels high'),
                              ({'network_displays': [self.A, {**self.B, 'fps': 'fast'}]}, 'b: the number'),
@@ -387,13 +388,23 @@ class TestNetworkDisplay:
             resp = _post_json(api_v3_client, {**body, **change})
             assert resp.status_code == 400 and said in resp.get_json()['message'], change
 
+    def test_double_sided_alone_is_checked_against_the_displays(
+            self, api_v3_client, api_v3_module, saved, monkeypatch):
+        monkeypatch.delenv('EMULATOR', raising=False)  # it shows display.hardware instead
+        api_v3_module.api_v3.config_manager.load_config.side_effect = lambda: {
+            'display': {'output': {'type': 'network'}, 'hardware': {'chain_length': 3}},
+            'displays': {'x': self.A}, 'screens': [{'displays': ['x']}]}
+        for copies, status in ((3, 400), (2, 200)):
+            assert _post_json(api_v3_client, {'double_sided_enabled': True,
+                                              'double_sided_copies': copies}).status_code == status
+
     def test_a_new_size_of_the_panels_here_has_to_fit_the_displays_beside_them(
             self, api_v3_client, api_v3_module, saved):
         load = api_v3_module.api_v3.config_manager.load_config
         off, shows, unusable = {}, {'enabled': True, 'server': 's'}, {'enabled': True}
         for kind, arrangement, receiver, status in (
                 ('panels_and_network', 'chain', off, 400), ('panels_and_network', 'chain', shows, 200),
-                ('panels_and_network', 'chain', unusable, 400), ('panels_and_network', 'mirror', off, 200),
+                ('panels_and_network', 'chain', unusable, 400), ('panels_and_network', 'mirror', off, 400),
                 ('panels', 'chain', off, 200), ('network', 'chain', off, 200)):
             load.side_effect = lambda k=kind, a=arrangement, r=receiver: {
                 'display': {'receiver': r, 'hardware': {'rows': 32, 'cols': 64, 'chain_length': 2},
@@ -548,10 +559,10 @@ class TestNetworkDisplay:
         now = time.time()
         monkeypatch.setattr(misc, 'read_status', lambda: {
             'role': 'network', 'written_at': now, 'displays': [
-                {'address': 'a', 'width': 128, 'height': 32, 'answered_at': now,
+                {'address': 'a', 'port': 4048, 'width': 128, 'height': 32, 'answered_at': now,
                  'display': {'width': 64, 'height': 64}}]})
         data = api_v3_client.get('/api/v3/display/network').get_json()['data']
-        assert data['sizes'] == [{'address': 'a', 'width': 64, 'height': 64}]
+        assert data['sizes'] == [{'address': 'a', 'port': 4048, 'width': 64, 'height': 64}]
 
     def test_a_receiver_with_an_unreadable_output_still_has_a_status(self, api_v3_client,
                                                                      api_v3_module):

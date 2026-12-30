@@ -279,7 +279,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...and back', listed().map(d => d.address).join() === 'pi,two');
 
   networkAnswer = { status: 'success', data: { role: 'network', state: 'problem', message: 'differs',
-    sizes: [{ address: 'pi', width: 192, height: 48 }] } };
+    sizes: [{ address: 'pi', port: 4049, width: 1, height: 1 }, { address: 'pi', port: 4048, width: 192, height: 48 }] } };
   fireIntervals(); await tick(20);
   const matchOf = row => row.querySelector('[data-out="match"]');
   const copy = matchOf(rows()[0]).querySelector('button');
@@ -290,6 +290,21 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...it is filled in', listed()[0].width === 192 && listed()[0].height === 48);
   fireIntervals(); await tick(20);
   ok('...and says to save', /Save, then restart/.test(matchOf(rows()[0]).textContent), matchOf(rows()[0]).textContent);
+  set(rows()[0], 'address', 'elsewhere');
+  ok('...not for another address', matchOf(rows()[0]).textContent === '');
+  set(rows()[0], 'address', 'pi');
+
+  // Saving: numbers corrected on submit are sent, and new rows get their ids.
+  const form = $('network_displays').form;
+  const htmxEvent = (type, detail) => form.dispatchEvent(new window.CustomEvent(type, { bubbles: true, detail }));
+  cell(rows()[0], 'fps').value = '120';
+  const parameters = {};
+  htmxEvent('htmx:configRequest', { parameters });
+  ok('a number corrected on saving is sent', JSON.parse(parameters.network_displays)[0].fps === 120, parameters);
+  htmxEvent('htmx:afterRequest', { successful: true, xhr: { responseText: '{"display_ids":["kept","new-id"]}' } });
+  ok('a new display gets its id once saved', listed()[1].id === 'new-id' && listed()[0].id === 'kept', listed());
+  htmxEvent('htmx:afterRequest', { successful: false, xhr: { responseText: '{"display_ids":["x","y"]}' } });
+  ok('...not from a refused save', listed()[0].id === 'kept');
   networkAnswer = { status: 'success', data: { role: 'network', state: 'ok', message: 'fine' } };
   fireIntervals(); await tick(20);
   ok('the offer goes once they match', matchOf(rows()[0]).textContent === '');

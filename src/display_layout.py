@@ -161,7 +161,8 @@ def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
     """Store the Display tab's list, in its order. Raises ValueError, changing
     nothing, when an entry can't be used.
 
-    A display keeps its id, and what else config.json says about it.
+    A display keeps its id, and what else config.json says about it. Displays
+    that were in no screen, and so not in the list, stay.
     """
     if isinstance(displays, str):
         try:
@@ -196,12 +197,16 @@ def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
         new[key] = {k: v for k, v in new[key].items() if v is not None}
     before = screens[0] if isinstance(screens, list) and screens else {}
     before = before if isinstance(before, Mapping) else {}
+    listed = before.get('displays')
+    listed = listed if isinstance(listed, list) else []
+    unused = {key: entry for key, entry in old.items() if key not in listed}
+    config['displays'] = {**unused, **new}
+    if not config['displays']:
+        del config['displays']
     if new:
-        config['displays'] = new
         config['screens'] = [{**before, 'id': before.get('id') or 'main',
                               'arrangement': arrangement, 'displays': list(new)}]
     else:
-        config.pop('displays', None)
         config.pop('screens', None)
     display_section = config.get('display')
     output = display_section.get('output') if isinstance(display_section, Mapping) else None
@@ -279,11 +284,18 @@ def _from_output(config: Any, sizes: bool = True) -> Tuple[Dict[str, Any], List[
     if not output.get('address') and not more:
         return {}, []
     entries = [output, *more]
-    chained = output.get('arrangement') == 'side_by_side'
+    arrangement = output.get('arrangement') or 'same'
+    if sizes and arrangement not in ('same', 'side_by_side'):
+        raise ValueError(f"display.output.arrangement {arrangement!r} is not 'same' or "
+                         "'side_by_side'.")
+    chained = arrangement == 'side_by_side'
     widths: List[Any] = [None] * len(entries)
     height, panel = None, None
     if sizes:
-        width, height = hardware_size(config)
+        try:
+            width, height = hardware_size(config)
+        except TypeError as e:
+            raise ValueError(f"display.hardware can't be used: {e}") from e
         hardware = display.get('hardware') if isinstance(display, Mapping) else None
         hardware = hardware if isinstance(hardware, Mapping) else {}
         if not compose_pixel_mapper_config(dict(hardware)):  # else it stands another way

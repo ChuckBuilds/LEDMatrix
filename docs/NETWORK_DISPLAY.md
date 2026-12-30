@@ -120,7 +120,8 @@ LEDMatrix installed. In its web interface, on the **Display** tab:
 - under **Network Display**, choose "Runs plugins and sends the picture to a
   network display" (Docker has only this);
 - choose **Find displays on my network**, then **Add it** beside your display. That
-  fills in its address, size and device. Or choose **Add a display by hand**; the
+  fills in its address, size and device. Enter the size if it stays empty: a new WLED
+  board may not know it yet. Or choose **Add a display by hand**; the
   size is that of all its panels together: 128 and 32 for two panels of 64x32 side
   by side;
 - set **Brightness** to 100, so that the display's own setting decides.

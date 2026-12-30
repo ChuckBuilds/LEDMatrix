@@ -38,8 +38,10 @@ function fakeElement(id) {
     },
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
     dispatchEvent() { return true; },
-    appendChild() {},
+    appendChild() {}, focus() {}, setAttribute() {},
     getAttribute: () => null,
+    querySelector: () => fakeElement(''), querySelectorAll: () => [],
+    content: { cloneNode: () => ({}) },
     listeners,
   };
 }
@@ -68,9 +70,14 @@ function fakeElement(id) {
       if (!m) throw new Error('unexpected selector ' + sel);
       asked.add(m[1]);
       if (!rendered.has(m[1])) return null;
-      if (!elements.has(m[1])) elements.set(m[1], fakeElement(m[1]));
+      if (!elements.has(m[1])) {
+        const el = fakeElement(m[1]);
+        if (m[1] === 'network_displays') Object.assign(el, { value: '[]', form: fakeElement('') });
+        elements.set(m[1], el);
+      }
       return elements.get(m[1]);
     },
+    querySelectorAll: () => [],  // no displays listed
     addEventListener: (type, fn) => { (rootListeners[type] ||= []).push(fn); },
     contains: () => true,
     toggleAttribute() {},

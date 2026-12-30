@@ -385,7 +385,7 @@ def test_the_displays_answer_is_logged_and_saved(display, make_matrix, monkeypat
 
 def test_what_the_web_interface_says():
     def one(**changes):
-        return {"address": "pi", "width": 64, "height": 32, "answered_at": 100, "problem": None,
+        return {"address": "pi", "port": 4048, "width": 64, "height": 32, "answered_at": 100, "problem": None,
                 "display": {"width": 64, "height": 32, "refresh_hz": 100.0, "shown": 5}, **changes}
 
     def says(role="network", written_at=100, others=(), **changes):
@@ -401,10 +401,11 @@ def test_what_the_web_interface_says():
         display={"width": 64, "height": 32, "shown": 0})["message"]
     wrong = says(display={"width": 128, "height": 32})
     assert wrong["state"] == "problem" and "is 128x32 but gets a picture of 64x32" in wrong["message"]
-    assert wrong["sizes"] == [{"address": "pi", "width": 128, "height": 32}] and "sizes" not in says()
+    assert wrong["sizes"] == [{"address": "pi", "port": 4048, "width": 128, "height": 32}] and "sizes" not in says()
     assert says(name="Shelf")["message"].startswith("The display at Shelf (pi) is showing")
     for odd in ("<b>", None, True, 0, 10**9):
         assert "sizes" not in says(display={"width": odd, "height": 32})
+    assert "sizes" not in says(display={"width": 64, "height": 1088})  # more than can be saved
     several = says(display={"width": 128, "height": 32}, others=[one(address="two")])
     assert several["state"] == "problem" and [s["address"] for s in several["sizes"]] == ["pi"]
     assert [line.split(" is ")[0] for line in several["message"].splitlines()] == [
