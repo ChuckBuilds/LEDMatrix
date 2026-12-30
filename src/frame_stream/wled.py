@@ -13,7 +13,6 @@ import socket
 import threading
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
-from src.display_geometry import compose_pixel_mapper_config
 from src.frame_stream.devices import running_wled
 
 HTTP_PORT = 80
@@ -35,7 +34,7 @@ class WledError(Exception):
 
 
 class Panels(NamedTuple):
-    """How the panels are arranged, from ``display.hardware``."""
+    """How a display's panels are arranged."""
 
     cols: int
     rows: int
@@ -57,17 +56,11 @@ class Panels(NamedTuple):
         return pins == self.pins or (self.parallel == 1 and pins == [*self.pins[:3], 1, 1])
 
 
-def panels_from(config: Mapping[str, Any]) -> Optional[Panels]:
-    """The panels to set WLED up for, or None when they can't be told: a rotated
-    or remapped picture doesn't say how the panels stand."""
-    hardware = (config.get('display') or {}).get('hardware') or {}
-    try:
-        if compose_pixel_mapper_config(hardware):
-            return None
-        panels = Panels(*(int(hardware[key]) for key in Panels._fields))
-    except (KeyError, TypeError, ValueError, OverflowError):
+def panels_for(width: int, height: int, panel: Optional[Tuple[int, int]]) -> Optional[Panels]:
+    """How panels of size ``panel`` make up a display, or None when they can't."""
+    if not panel or width % panel[0] or height % panel[1]:
         return None
-    return panels if min(panels) > 0 else None
+    return Panels(*panel, width // panel[0], height // panel[1])
 
 
 def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None,
@@ -206,7 +199,7 @@ def set_up(address: str, width: int, height: int, panels: Optional[Panels]) -> N
     restart = False
     if panels and (resize or not panels.fit(output.get('pin'))):
         if panels.size != {'w': width, 'h': height}:
-            raise WledError("The panel settings here don't match this display's picture.")
+            raise WledError("The size of one panel here doesn't fit this display.")
         if panels.chain_length * panels.parallel > MAX_PANELS:
             raise WledError(f"WLED drives at most {MAX_PANELS} panels.")
         restart = True

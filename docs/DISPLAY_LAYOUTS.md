@@ -1,7 +1,7 @@
 # Several displays of different sizes (design)
 
-**Status: proposal, 2026-12-30. Nothing here is built yet.** What works today is in
-[NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#several-displays).
+**Status, 2026-12-30: step 1 [of 4](#in-what-order) is built**, the settings and the list
+of displays. What works today is in [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#several-displays).
 
 The goal: one LEDMatrix server drives any mix of displays. They can continue one
 another's scroll, show the same thing, or each have plugins of their own, whatever
@@ -26,6 +26,10 @@ Everything asked for so far is a combination of these:
 
 ## Settings
 
+In the end they look like this. `type`, `pitch_mm`, `show` and a second screen come with
+later steps; [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displays-and-screens) has what is
+read now.
+
 ```json
 "displays": {
   "esp32": {"name": "Shelf", "type": "network", "address": "192.168.1.50",
@@ -48,7 +52,8 @@ Rules that keep this open to change:
 - **A display is in one screen at most.** Two senders to one display clash.
 - **One place reads this**, a module without drawing or network code. The renderer, the
   web interface and the checks all ask it.
-- **`display.output` keeps working**, read as one screen. A Pi with its own panels needs
+- **Keys it doesn't know are kept** when the Display tab is saved.
+- **Addresses in `display.output` keep working**, read as one screen. A Pi with its own panels needs
   no change.
 
 ## One copy of a plugin for each size
@@ -106,7 +111,7 @@ On a Pi with its own panels, one screen stays the limit until measured.
 
 Each step is useful without the next, and is documented and tested when it is merged.
 
-1. **Settings and the list of displays.** The module that reads them, moving from
+1. **Settings and the list of displays (built).** The module that reads them, moving from
    `display.output`, and a list on the Display tab: add, find, name, move up and down.
 2. **A copy for each size, and `mirror`** across different sizes.
 3. **`chain`** in Vegas mode.

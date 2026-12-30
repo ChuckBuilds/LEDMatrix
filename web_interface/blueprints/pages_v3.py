@@ -14,6 +14,7 @@ _SAFE_WIDGET_NAME_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 _SAFE_WIDGET_SCRIPT_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}\.js$')
 from src.web_interface.secret_helpers import mask_all_secret_values, mask_secret_fields
 from src.plugin_system.schema_manager import plugin_config_defaults, prepare_plugin_config
+from src import display_layout
 from src.common.container import in_container
 from src.frame_stream import devices
 from src.frame_stream.settings import is_network
@@ -543,7 +544,8 @@ def _load_display_partial():
         return render_template('v3/partials/display.html',
                              main_config=main_config,
                              is_pi5=is_raspberry_pi_5(),
-                             network_devices=devices.DEVICES, board=devices.this_board())
+                             network_devices=devices.DEVICES,
+                             network_layout=display_layout.for_form(main_config), board=devices.this_board())
 
 def _plugin_default_duration(plugin_id, plugin_config):
     """Seconds a plugin shows each screen when the Rotation page sets none.

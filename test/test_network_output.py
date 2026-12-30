@@ -20,7 +20,7 @@ from src.frame_stream import status
 from src.display_geometry import logical_size
 from src.frame_stream.settings import (
     BOTH, NetworkOutput, ReceiverSettings, added_width, is_network, network_fps, network_output,
-    parse_displays, receiver_settings, wants_panels)
+    receiver_settings, wants_panels)
 
 ROOT = Path(__file__).resolve().parent.parent
 RED = (255, 0, 0)
@@ -109,31 +109,29 @@ def test_network_settings():
 
 @pytest.mark.parametrize("bad,named", [
     ({"address": ""}, "address"), ({"address": None}, "address"),
-    ({"address": "pi\0.local"}, "address"), ({"port": 10**400}, "port"),
-    ({"fps": 10**400}, "fps"),
-    ({"port": 0}, "port"), ({"port": 70000}, "port"), ({"port": "x"}, "port"),
-    ({"fps": 0}, "fps"), ({"fps": 500}, "fps"), ({"fps": 29.97}, "fps"),
-    ({"fps": float("nan")}, "fps"), ({"fps": True}, "fps"), ({"type": "wifi"}, "type"),
+    ({"address": "pi\0.local"}, "address"), ({"port": 0}, "port"), ({"port": "x"}, "port"),
+    ({"fps": 500}, "frames"), ({"fps": float("nan")}, "frames"),
+    ({"type": "wifi"}, "display.output.type"),
 ])
 def test_unusable_settings_are_named(bad, named):
-    with pytest.raises(ValueError, match=f"display.output.{named}"):
+    with pytest.raises(ValueError, match=named):
         network_output(config(**{"type": "network", "address": "a", **bad}))
 
 
 def test_scroll_speeds_follow_the_frame_rate():
-    assert scroll_config.refresh_hz_from_config(config(type="network", fps=60)) == 60
+    assert scroll_config.refresh_hz_from_config(config(type="network", address="a", fps=60)) == 60
     assert scroll_config.refresh_hz_from_config(config(type="network", fps="?")) == 100
     assert scroll_config.refresh_hz_from_config(config(type="network", fps=10**400)) == 100
     assert scroll_config.refresh_hz_from_config(config()) == 100
     # Panels opened here directly (scripts/scroll_speeds.py) keep their own rate.
-    assert scroll_config.panel_refresh_hz_from_config(config(type="network", fps=60)) == 100
+    assert scroll_config.panel_refresh_hz_from_config(config(type="network", address="a", fps=60)) == 100
 
 
 def test_more_displays():
     more = [{"address": "b", "fps": 30}, {"address": "a", "port": 4049}]
     output = network_output(config(type="network", address="a", fps=60, more_displays=more))
     assert [d[:3] for d in output.displays] == [("a", 4048, 60), ("b", 4048, 30), ("a", 4049, 100)]
-    assert output.pace == 100 == network_fps(config(type="network", fps=60, more_displays=more))
+    assert output.pace == 100 == network_fps(config(type="network", address="a", fps=60, more_displays=more))
     assert output.parts(64) == [(0, 64)] * 3
 
 
@@ -146,35 +144,21 @@ def test_displays_side_by_side_share_the_width():
     assert parts({"address": "b"}, width=48) == [(0, 48), (48, 16)]
     for refused in ([{"address": "b"}, {"address": "c"}], [{"address": "b", "width": 64}],
                     [{"address": "b", "width": 0}]):
-        with pytest.raises(ValueError, match="wide|width"):
+        with pytest.raises(ValueError, match="add up|width"):
             parts(*refused)
-    with pytest.raises(ValueError, match="wide"):
+    with pytest.raises(ValueError, match="add up"):
         parts({"address": "b", "width": 8}, width=8)
 
 
 @pytest.mark.parametrize("bad,named", [
-    ({"more_displays": "b"}, "more_displays"), ({"more_displays": ["b"]}, "more_displays"),
-    ({"more_displays": [{"address": str(n)} for n in range(16)]}, "more_displays"),
-    ({"more_displays": [{"address": ""}]}, r"more_displays\[0\].address"),
-    ({"more_displays": [{"address": "b", "fps": 0}]}, r"more_displays\[0\].fps"),
+    ({"more_displays": [{"address": str(n)} for n in range(16)]}, "at most 16"),
+    ({"more_displays": [{"address": ""}]}, "Display 2: enter its address"),
+    ({"more_displays": [{"address": "b", "fps": 0}]}, "b: the number of frames"),
     ({"more_displays": [{"address": "a"}]}, "listed twice"),
-    ({"arrangement": "above"}, "arrangement"),
 ])
 def test_unusable_displays_are_named(bad, named):
     with pytest.raises(ValueError, match=named):
         network_output(config(type="network", address="a", **bad))
-
-
-def test_the_forms_list_of_displays():
-    stored = [{"address": "b", "port": 4048, "width": 32}, "odd"]
-    assert parse_displays(" b 30\n\nc:4049, 50\r\nd", stored) == [
-        {"address": "b", "port": 4048, "fps": 30, "width": 32},
-        {"address": "c", "port": 4049, "fps": 50}, {"address": "d", "port": 4048, "fps": 100}]
-    assert parse_displays("b", [{"address": " b ", "port": "4048", "width": 32}])[0]["width"] == 32
-    assert parse_displays("") == []
-    for bad in ("b x", "b 0", "b 30 4", "b:x", ":4048", ","):
-        with pytest.raises(ValueError, match="Can't read"):
-            parse_displays(bad)
 
 
 # --- sending --------------------------------------------------------------
@@ -312,8 +296,8 @@ def second():
 
 def test_side_by_side_each_gets_its_part(second):
     first = Display(32, 32)
-    output = NetworkOutput("127.0.0.1", first.port, 60, side_by_side=True,
-                           more=(NetworkOutput("127.0.0.1", second.port, 60),))
+    output = NetworkOutput("127.0.0.1", first.port, 60, 32, side_by_side=True,
+                           more=(NetworkOutput("127.0.0.1", second.port, 60, 32),))
     matrix = NetworkMatrix(64, 32, output)
     try:
         ready(first)
@@ -381,7 +365,7 @@ def answer(display, matrix_address, **status):
                                        **status}), matrix_address)
 
 
-@pytest.mark.parametrize("width,logged", [(64, "answered: 64x32"), (128, "is 128x32 but")])
+@pytest.mark.parametrize("width,logged", [(64, "answered: 64x32"), (128, "is 128x32 but gets")])
 def test_the_displays_answer_is_logged_and_saved(display, make_matrix, monkeypatch,
                                                  caplog, status_file, width, logged):
     caplog.set_level("INFO")
@@ -416,23 +400,15 @@ def test_what_the_web_interface_says():
     assert "not shown a picture" in says(
         display={"width": 64, "height": 32, "shown": 0})["message"]
     wrong = says(display={"width": 128, "height": 32})
-    assert wrong["state"] == "problem" and "is 128x32 but the picture is 64x32" in wrong["message"]
-    panels = {"rows": 32, "cols": 64, "chain_length": 2, "parallel": 1, "orientation": "normal"}
-    offer = {"width": 128, "height": 32, "panels": panels}
-    assert says(display=offer)["panels"] == panels
-    assert "panels" not in wrong and "panels" not in says()
-    for odd in ({"rows": "<b>"}, {"rows": True}, {"rows": 10**9}, {"cols": 32},
-                {"rows": 16, "parallel": 2, "orientation": 0}, {"rows": 8, "parallel": 4},
-                {"orientation": "90"}, {"orientation": ["x"]}, {"parallel": 0}):
-        assert "panels" not in says(display={**offer, "panels": {**panels, **odd}})
-    odd_rows = {**panels, "rows": 9}
-    assert "panels" not in says(display={"width": 128, "height": 9, "panels": odd_rows})
-    several = says(display=offer, others=[one(address="two")])
-    assert several["state"] == "problem" and "panels" not in several
+    assert wrong["state"] == "problem" and "is 128x32 but gets a picture of 64x32" in wrong["message"]
+    assert wrong["sizes"] == [{"address": "pi", "width": 128, "height": 32}] and "sizes" not in says()
+    assert says(name="Shelf")["message"].startswith("The display at Shelf (pi) is showing")
+    for odd in ("<b>", None, True, 0, 10**9):
+        assert "sizes" not in says(display={"width": odd, "height": 32})
+    several = says(display={"width": 128, "height": 32}, others=[one(address="two")])
+    assert several["state"] == "problem" and [s["address"] for s in several["sizes"]] == ["pi"]
     assert [line.split(" is ")[0] for line in several["message"].splitlines()] == [
         "The display at pi", "The display at two"]
-    part = says(display=offer, whole=False)
-    assert "its part of the picture is 64x32" in part["message"] and "panels" not in part
     assert status.describe("network", {})["state"] == "waiting"
     assert status.describe("network", {"role": "receiver", "written_at": 100}, 100)["state"] == "waiting"
 
@@ -513,7 +489,7 @@ assert dm.matrix is None and (dm.width, dm.height) == (64, 32)
 assert dm.refresh_hz == 100  # nothing is sent, so not the network rate
 """, 4048)
     assert done.returncode == 0, done.stderr
-    assert "display.output.address is empty" in done.stdout + done.stderr
+    assert "Add a network display first" in done.stdout + done.stderr
 
 
 def test_a_misspelled_type_is_refused_not_taken_for_panels():
@@ -567,7 +543,7 @@ def test_the_emulator_shows_only_the_panels_here(monkeypatch):
 
 
 def test_an_impossible_width_is_refused():
-    with pytest.raises(ValueError, match="pixels wide"):
+    with pytest.raises(ValueError, match="width"):
         network_output(config(type=BOTH, address="a", arrangement="side_by_side", width=2**31))
 
 

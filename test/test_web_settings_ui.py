@@ -12,6 +12,7 @@ and settings-search.js for the consumers of this markup.
 """
 
 import html
+import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -257,15 +258,16 @@ def test_the_form_starts_with_the_role_that_runs(client, monkeypatch):
     assert '<option value="network" selected>' not in body
 
 
-def test_the_form_lists_the_other_displays_as_it_reads_them(client, monkeypatch):
-    from src.frame_stream.settings import parse_displays
+def test_the_form_lists_the_displays_as_it_reads_them(client, monkeypatch):
+    from src.display_layout import save_form
     from web_interface.blueprints import pages_v3 as pv
-    more = [{"address": "b", "port": 4048, "fps": 30}, {"address": "<c>", "port": 4049, "fps": 100}]
-    config = {**REALISTIC_CONFIG, "display": {**REALISTIC_CONFIG["display"], "output": {
-        "type": "network", "address": "a", "more_displays": more, "arrangement": "side_by_side"}}}
+    config = {**REALISTIC_CONFIG, "display": {**REALISTIC_CONFIG["display"], "output": {"type": "network"}}}
+    save_form(config, [{"name": "'<b>\"", "address": "a", "width": 128, "height": 32},
+                       {"address": "b", "width": 64, "height": 32}], "chain")
     monkeypatch.setattr(pv.pages_v3.config_manager.load_config, "return_value", config)
     body = client.get("/v3/partials/display").get_data(as_text=True)
-    assert "<c>" not in body
-    shown = body.split('<textarea id="network_more_displays"')[1].split(">", 1)[1].split("</textarea>")[0]
-    assert parse_displays(html.unescape(shown)) == more
-    assert '<option value="side_by_side" selected>' in body
+    assert "'<b>" not in body
+    shown = body.split('name="network_displays" value="')[1].split('"')[0]
+    assert [d["id"] for d in json.loads(html.unescape(shown))] == list(config["displays"])
+    assert json.loads(html.unescape(shown))[0]["name"] == "'<b>\""
+    assert '<option value="chain" selected>' in body

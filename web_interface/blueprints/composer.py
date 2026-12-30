@@ -45,6 +45,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
 from src.common import plugin_data, plugin_pictures
+from src.display_geometry import logical_size
 from src.exceptions import ConfigError
 from src.plugin_system import composer_designs as designs
 from src.plugin_system.plugin_dirs import is_ignored_dir_name
@@ -1531,16 +1532,7 @@ def _panel_size() -> tuple:
         return 128, 32
     try:
         cfg = composer_bp.config_manager.load_config() or {}
-        hw = (cfg.get('display') or {}).get('hardware') or {}
-        # Same defaults as config.template.json.
-        rows = int(hw.get('rows') or 32)
-        cols = int(hw.get('cols') or 64)
-        chain = int(hw.get('chain_length') or 2)
-        parallel = int(hw.get('parallel') or 1)
-        ds = (cfg.get('display') or {}).get('double_sided') or {}
-        copies = int(ds.get('copies') or 1) if ds.get('enabled') else 1
-        width = cols * chain // max(1, copies)
-        height = rows * parallel
+        width, height = logical_size(cfg)
         if 0 < width <= _LAYOUT_MAX_DIM and 0 < height <= _LAYOUT_MAX_DIM:
             return width, height
     except (TypeError, ValueError, AttributeError) as exc:

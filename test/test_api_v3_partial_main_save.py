@@ -358,52 +358,57 @@ class TestSchedulesAcceptTheirGetShape:
 
 
 class TestNetworkDisplay:
+    A = {'name': 'Shelf', 'address': 'a', 'width': 128, 'height': 32}
+    B = {'address': 'b', 'width': 64, 'height': 32, 'fps': 30}
+
     def test_sending_the_picture(self, api_v3_client, saved):
         resp = _post_json(api_v3_client, {
-            'display_role': 'network', 'network_address': ' 10.0.0.5 ', 'network_port': '4048',
-            'network_fps': '50', 'receiver_server': '', 'receiver_port': ''})
+            'display_role': 'network', 'network_displays': json.dumps([{**self.A, 'address': ' 10.0.0.5 '}]),
+            'network_arrangement': 'mirror', 'receiver_server': '', 'receiver_port': ''})
         assert resp.status_code == 200, resp.get_json()
-        display = saved['config']['display']
-        assert display['output'] == {
-            'type': 'network', 'address': '10.0.0.5', 'port': 4048, 'fps': 50}
-        assert display['receiver']['enabled'] is False
-        assert not {'display_role', 'network_fps', 'receiver_server'} & set(saved['config'])
+        config = saved['config']
+        assert config['displays'] == {'shelf': {
+            **self.A, 'address': '10.0.0.5', 'port': 4048, 'fps': 100, 'device': ''}}
+        assert config['screens'] == [{'id': 'main', 'arrangement': 'mirror', 'displays': ['shelf']}]
+        assert config['display']['output'] == {'type': 'network'}
+        assert config['display']['receiver']['enabled'] is False
+        assert not {'display_role', 'network_displays', 'receiver_server'} & set(config)
 
     def test_several_displays(self, api_v3_client, saved):
-        body = {'display_role': 'network', 'network_address': 'a', 'rows': 32, 'cols': 64,
-                'chain_length': 4, 'network_arrangement': 'side_by_side',
-                'network_more_displays': 'b 30\n'}
-        resp = _post_json(api_v3_client, body)
-        assert resp.status_code == 200, resp.get_json()
-        output = saved['config']['display']['output']
-        assert output['more_displays'] == [{'address': 'b', 'port': 4048, 'fps': 30}]
-        assert output['arrangement'] == 'side_by_side'
-        assert 'network_more_displays' not in saved['config']
-        # Three can't share 256 pixels equally.
-        resp = _post_json(api_v3_client, {**body, 'network_more_displays': 'b\nc'})
-        assert resp.status_code == 400 and 'equally' in resp.get_json()['message']
-        resp = _post_json(api_v3_client, {**body, 'network_more_displays': 'b fast'})
-        assert resp.status_code == 400 and "b fast" in resp.get_json()['message']
-        assert _post_json(api_v3_client, {**body, 'network_more_displays': ''}).status_code == 200
-        assert saved['config']['display']['output']['more_displays'] == []
+        body = {'display_role': 'network', 'network_displays': [self.A, self.B],
+                'network_arrangement': 'chain', 'double_sided_enabled': False}
+        assert _post_json(api_v3_client, body).status_code == 200
+        assert saved['config']['screens'][0]['displays'] == ['shelf', 'display-1']
+        for change, said in (({'network_arrangement': 'mirror'}, 'same size'),
+                             ({'network_displays': [self.A, {**self.B, 'height': 64}]}, 'pixels high'),
+                             ({'network_displays': [self.A, {**self.B, 'fps': 'fast'}]}, 'b: the number'),
+                             ({'network_displays': []}, 'Add a network display'),
+                             ({'double_sided_enabled': True, 'double_sided_copies': 5}, 'double-sided')):
+            resp = _post_json(api_v3_client, {**body, **change})
+            assert resp.status_code == 400 and said in resp.get_json()['message'], change
 
-    def test_a_new_size_has_to_fit_displays_side_by_side(self, api_v3_client, api_v3_module, saved):
-        output = {'type': 'network', 'address': 'a', 'width': 64, 'arrangement': 'side_by_side',
-                  'more_displays': [{'address': 'b', 'width': 64}]}
+    def test_a_new_size_of_the_panels_here_has_to_fit_the_displays_beside_them(
+            self, api_v3_client, api_v3_module, saved):
         load = api_v3_module.api_v3.config_manager.load_config
         off, shows, unusable = {}, {'enabled': True, 'server': 's'}, {'enabled': True}
-        for change, receiver, status in (
-                ({}, off, 400), ({}, shows, 200), ({}, unusable, 400),
-                ({'arrangement': 'same'}, off, 200), ({'type': 'panels'}, off, 200),
-                ({'address': ''}, off, 200)):  # wrong before, and not by this
-            load.side_effect = lambda c=change, r=receiver: {'display': {
-                'receiver': r, 'hardware': {'rows': 32, 'cols': 64, 'chain_length': 2}, 'output': {**output, **c}}}
-            assert _post_json(api_v3_client, {'chain_length': 1}).status_code == status, change
+        for kind, arrangement, receiver, status in (
+                ('panels_and_network', 'chain', off, 400), ('panels_and_network', 'chain', shows, 200),
+                ('panels_and_network', 'chain', unusable, 400), ('panels_and_network', 'mirror', off, 200),
+                ('panels', 'chain', off, 200), ('network', 'chain', off, 200)):
+            load.side_effect = lambda k=kind, a=arrangement, r=receiver: {
+                'display': {'receiver': r, 'hardware': {'rows': 32, 'cols': 64, 'chain_length': 2},
+                            'output': {'type': k}},
+                'displays': {'x': self.A}, 'screens': [{'displays': ['x'], 'arrangement': a}]}
+            assert _post_json(api_v3_client, {'rows': 64}).status_code == status, (kind, arrangement)
 
     def test_a_hidden_list_of_displays_blocks_nothing(self, api_v3_client, saved):
-        body = {'display_role': 'panels', 'network_more_displays': 'b fast'}
+        body = {'display_role': 'panels', 'network_displays': '[{"port": "x"}]'}
         assert _post_json(api_v3_client, body).status_code == 200
-        assert not saved['config']['display']['output'].get('more_displays')
+        assert 'displays' not in saved['config']
+        # A Pi with panels only gets no new sections from saving its settings.
+        body = {'display_role': 'panels', 'network_displays': '[]', 'network_arrangement': 'mirror'}
+        assert _post_json(api_v3_client, body).status_code == 200
+        assert not {'displays', 'screens'} & set(saved['config'])
 
     def test_showing_a_picture_and_back(self, api_v3_client, saved):
         body = {'display_role': 'receiver', 'receiver_server': 'srv', 'receiver_port': 4048}
@@ -415,9 +420,9 @@ class TestNetworkDisplay:
         assert saved['config']['display']['receiver']['enabled'] is False
 
     @pytest.mark.parametrize('body,named', [
-        ({'display_role': 'network', 'network_address': ''}, 'address'),
-        ({'display_role': 'network', 'network_address': 'a', 'network_port': 70000}, 'port'),
-        ({'display_role': 'network', 'network_address': 'a', 'network_fps': 'x'}, 'fps'),
+        ({'display_role': 'network'}, 'network display first'),
+        ({'display_role': 'network', 'network_displays': [{'address': 'a'}]}, 'width'),
+        ({'display_role': 'network', 'network_displays': 'x'}, "can't be read"),
         ({'display_role': 'receiver', 'receiver_server': ' '}, 'server'),
         ({'display_role': 'both'}, 'display_role')])
     def test_what_would_not_work_is_refused(self, api_v3_client, saved, body, named):
@@ -443,8 +448,8 @@ class TestNetworkDisplay:
         assert (data['role'], data['state']) == (role, state)
 
     def test_panels_here_and_a_network_display(self, api_v3_client, saved):
-        body = {'display_role': 'panels_and_network', 'network_address': 'a', 'rows': 32,
-                'cols': 64, 'chain_length': 2, 'network_arrangement': 'side_by_side'}
+        body = {'display_role': 'panels_and_network', 'network_displays': [self.A], 'rows': 32,
+                'cols': 64, 'chain_length': 2, 'network_arrangement': 'chain'}
         # One wide picture can't be shown double-sided too.
         assert 'double-sided' in _post_json(api_v3_client, body).get_json()['message']
         body = {**body, 'double_sided_enabled': False}
@@ -455,18 +460,17 @@ class TestNetworkDisplay:
         assert _post_json(api_v3_client, body).status_code == 400
 
     def test_the_device_and_how_text_scrolls(self, api_v3_client, api_v3_module, saved):
-        body = {'display_role': 'network', 'network_address': 'a', 'network_device': 'pi-zero',
+        body = {'display_role': 'network', 'network_displays': [{**self.A, 'device': 'pi-zero'}],
                 'network_scroll_step': '1'}
         assert _post_json(api_v3_client, body).status_code == 200
-        output = saved['config']['display']['output']
-        assert (output['device'], output['scroll_step']) == ('pi-zero', 1)
+        assert saved['config']['display']['output']['scroll_step'] == 1
+        assert saved['config']['displays']['shelf']['device'] == 'pi-zero'
         before = copy.deepcopy(saved['config'])
         api_v3_module.api_v3.config_manager.load_config.side_effect = \
             lambda *a, **k: copy.deepcopy(before)
-        assert _post_json(api_v3_client, {**body, 'network_device': 'toaster',
-                                          'network_scroll_step': ''}).status_code == 200
+        assert _post_json(api_v3_client, {**body, 'network_scroll_step': ''}).status_code == 200
         output = saved['config']['display']['output']
-        assert output['device'] == '' and 'scroll_step' not in output
+        assert 'scroll_step' not in output
         assert _post_json(api_v3_client, {**body, 'network_scroll_step': '9'}).status_code == 400
 
     @pytest.fixture
@@ -539,16 +543,15 @@ class TestNetworkDisplay:
         resp = api_v3_client.post('/api/v3/display/wled', json={'address': 'a', 'action': 'set_up'})
         assert (resp.status_code, resp.get_json()['message']) == (409, 'locked with a PIN')
 
-    def test_the_offer_to_copy_panels_needs_no_mapper_here(self, api_v3_client, api_v3_module,
-                                                           monkeypatch):
+    def test_the_size_a_display_says_it_has(self, api_v3_client, boards, monkeypatch):
         from web_interface.blueprints.api_v3 import misc
-        monkeypatch.setattr(misc, 'describe', lambda *_, **__: {'state': 'problem', 'panels': {'rows': 32}})
-        load = api_v3_module.api_v3.config_manager.load_config
-        for mapper, offered in (('', True), ('U-mapper', False)):
-            load.side_effect = lambda m=mapper: {'display': {
-                'output': {'type': 'network', 'address': 'a'}, 'hardware': {'pixel_mapper_config': m}}}
-            data = api_v3_client.get('/api/v3/display/network').get_json()['data']
-            assert ('panels' in data) == offered
+        now = time.time()
+        monkeypatch.setattr(misc, 'read_status', lambda: {
+            'role': 'network', 'written_at': now, 'displays': [
+                {'address': 'a', 'width': 128, 'height': 32, 'answered_at': now,
+                 'display': {'width': 64, 'height': 64}}]})
+        data = api_v3_client.get('/api/v3/display/network').get_json()['data']
+        assert data['sizes'] == [{'address': 'a', 'width': 64, 'height': 64}]
 
     def test_a_receiver_with_an_unreadable_output_still_has_a_status(self, api_v3_client,
                                                                      api_v3_module):
@@ -559,18 +562,20 @@ class TestNetworkDisplay:
 
     def test_a_sender_can_have_any_layout(self, api_v3_client, saved):
         """A display's layout, whatever this device's own hardware mapping has."""
-        layout = {'parallel': 3, 'hardware_mapping': 'adafruit-hat', 'network_address': 'a'}
+        layout = {'parallel': 3, 'hardware_mapping': 'adafruit-hat', 'network_displays': [self.A]}
         assert _post_json(api_v3_client, {**layout, 'display_role': 'network'}).status_code == 200
         assert saved['config']['display']['hardware']['parallel'] == 3
         assert _post_json(api_v3_client, {**layout, 'display_role': 'panels'}).status_code == 400
 
     def test_whole_numbers_in_any_form(self, api_v3_client, saved):
-        body = {'display_role': 'panels', 'network_port': '4048.0', 'network_fps': 50.0}
+        body = {'display_role': 'network', 'receiver_port': '4048.0',
+                'network_displays': [{**self.A, 'port': '4048.0', 'fps': 50.0}]}
         assert _post_json(api_v3_client, body).status_code == 200
-        output = saved['config']['display']['output']
-        assert (output['port'], output['fps']) == (4048, 50)
-        assert _post_json(api_v3_client, {'network_fps': '29.97'}).status_code == 400
+        shelf = saved['config']['displays']['shelf']
+        assert (shelf['port'], shelf['fps']) == (4048, 50)
+        assert saved['config']['display']['receiver']['port'] == 4048
+        assert _post_json(api_v3_client, {'receiver_port': '29.97'}).status_code == 400
 
     def test_other_saves_leave_it_alone(self, api_v3_client, saved):
         assert _post_json(api_v3_client, {'brightness': 40}).status_code == 200
-        assert 'output' not in saved['config']['display']
+        assert 'output' not in saved['config']['display'] and 'displays' not in saved['config']

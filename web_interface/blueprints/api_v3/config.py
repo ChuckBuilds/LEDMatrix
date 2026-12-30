@@ -11,11 +11,12 @@ from web_interface.blueprints.api_v3 import (
     request, strip_masked_values, success_response,
 )
 from src.common.path_safety import resolve_under
-from src.display_geometry import ORIENTATION_ROTATE_DEGREES
-from src.frame_stream import devices
+from src import display_layout
+from src.display_geometry import (
+    ORIENTATION_ROTATE_DEGREES, physical_size, resolve_double_sided)
 from src.frame_stream.settings import (
-    BOTH, check_layout, is_network, network_output, network_scroll_step, parse_displays,
-    receiver_settings, whole_number)
+    BOTH, check_layout, is_network, network_output, network_scroll_step, receiver_settings,
+    whole_number)
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -967,6 +968,9 @@ def save_main_config():
                 """Error message if copies doesn't divide the panel evenly, else None."""
                 # Use axis from this request if provided, else from stored config.
                 hw = current_config.get('display', {}).get('hardware', {})
+                role = data.get('display_role')
+                if role == 'network' or (role is None and is_network(current_config)):
+                    return None  # the displays' sizes count: checked below, with them
                 effective_axis = (data.get('double_sided_axis')
                                   or current_config.get('display', {}).get('double_sided', {}).get('axis', 'horizontal'))
                 if effective_axis == 'horizontal':
@@ -1010,9 +1014,8 @@ def save_main_config():
 
         # Where the picture is shown: panels here, a network display, or, on a
         # device without plugins of its own, the picture of another LEDMatrix.
-        network_fields = ['display_role', 'network_address', 'network_port', 'network_fps',
-                          'network_more_displays', 'network_arrangement',
-                          'network_device', 'network_scroll_step',
+        network_fields = ['display_role', 'network_displays', 'network_arrangement',
+                          'network_scroll_step',
                           'receiver_server', 'receiver_port']
         if any(k in data for k in network_fields):
             display = current_config.setdefault('display', {})
@@ -1026,15 +1029,13 @@ def save_main_config():
                 output['type'] = role if role in ('network', BOTH) else 'panels'
                 receiver['enabled'] = role == 'receiver'
             for field, section, key in (
-                    ('network_address', output, 'address'), ('network_port', output, 'port'),
-                    ('network_fps', output, 'fps'), ('network_arrangement', output, 'arrangement'),
                     ('receiver_server', receiver, 'server'),
                     ('receiver_port', receiver, 'port')):
                 value = data.get(field)
                 if value is None:
                     continue
                 value = str(value).strip()
-                if key in ('port', 'fps'):
+                if key == 'port':
                     if not value:
                         continue  # left empty: keep what is stored
                     number = whole_number(value)
@@ -1044,9 +1045,6 @@ def save_main_config():
                     section[key] = number
                 else:
                     section[key] = value
-            if data.get('network_device') is not None:
-                device = devices.find(data['network_device'])
-                output['device'] = device.id if device else ''
             step = data.get('network_scroll_step')
             if step is not None:
                 if str(step).strip():
@@ -1056,15 +1054,21 @@ def save_main_config():
             # Only what is in use has to be complete, or a half-filled part
             # that is hidden would block every other display setting.
             try:
-                if data.get('network_more_displays') is not None:
-                    try:
-                        output['more_displays'] = parse_displays(
-                            str(data['network_more_displays']), output.get('more_displays'))
-                    except ValueError:
-                        if output.get('type', 'panels') != 'panels':
-                            raise
+                stored = display_layout.for_form(current_config)
+                try:
+                    if any(data.get(k) is not None for k in ('network_displays', 'network_arrangement')):
+                        display_layout.save_form(
+                            current_config, data.get('network_displays', stored['displays']),
+                            data.get('network_arrangement', stored['arrangement']))
+                except ValueError:
+                    if output.get('type', 'panels') != 'panels':
+                        raise
                 network_output(current_config)
                 receiver_settings(current_config)
+                sides = display.get('double_sided') or {}
+                if (is_network(current_config) and sides.get('enabled') and resolve_double_sided(
+                        *physical_size(current_config), sides, quiet=True) is None):
+                    raise ValueError("The displays can't be divided into that many double-sided copies.")
             except ValueError as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
         elif any(k in data for k in ('rows', 'cols', 'chain_length', 'parallel', 'orientation',

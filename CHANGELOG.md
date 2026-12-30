@@ -61,7 +61,12 @@ accepts both, but the store flags the old spelling as deprecated
 
 ### Added: several network displays
 - One server can send its picture to up to 16 displays: the same picture on each,
-  or one wide picture across displays side by side. Each has its own frame rate.
+  or one wide picture across displays side by side. Each has its own name, size and
+  frame rate, and arrows in the list on the Display tab change their order.
+- New settings `displays` and `screens`, module `src.display_layout`. Addresses in
+  `display.output` from before are still read.
+- Displays of different sizes together are planned:
+  [docs/DISPLAY_LAYOUTS.md](docs/DISPLAY_LAYOUTS.md).
   See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#several-displays).
 
 ### Added: display-only installation
@@ -76,8 +81,8 @@ accepts both, but the store flags the old spelling as deprecated
 
 ### Added: easier pairing of a server and a network display
 - "No signal" on the display also shows its address, for the server's settings.
-- When the sizes differ, the server's Display tab offers to copy the display's
-  panel settings, unless either device uses a pixel mapper.
+- When the size entered for a display is wrong, the server's Display tab offers the
+  size the display says it has.
 - A device that sends its picture can save any panel layout; the limits of its
   own hardware mapping no longer apply to it.
 

@@ -47,12 +47,12 @@ plugins and sends the picture to a network display"; Docker has only this):
 
 | Setting | Value |
 | --- | --- |
+| Address | The board's address. **Find displays on my network** adds the board with its address and size |
 | Device with the panels | Your board. It fills in the frames per second and how text scrolls |
-| Display address | The board's address. **Find displays on my network** fills it in |
-| Port | 4048 |
+| Width, Height | All panels together: 128 and 32 for two side by side, 64 and 64 for two one above the other |
 | Frames per second | 21 |
-| Rows, Columns | One panel: 32 and 64 |
-| Chain length, Parallel | For two panels: 2 and 1 side by side (128x32), 1 and 2 one above the other (64x64) |
+| Under **More**: Size of one panel | 64x32. Needed only to let LEDMatrix correct WLED's panel settings |
+| Under **More**: Port | 4048 |
 | Brightness | 100. WLED's own brightness then decides |
 
 Save, then choose **Restart Display Service** on the Overview tab.
