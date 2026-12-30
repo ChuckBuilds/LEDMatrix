@@ -55,7 +55,7 @@
         if (window._settingsIndex && !force) return Promise.resolve(window._settingsIndex);
         if (buildPromise && !force) return buildPromise;
 
-        var mine = buildPromise = fetch('/v3/settings/search-index', { headers: { 'X-Requested-With': 'settings-search' } })
+        var mine = fetch('/v3/settings/search-index', { headers: { 'X-Requested-With': 'settings-search' } })
             .then(function (r) { return r.ok ? r.json() : { fields: [] }; })
             .then(function (data) {
                 var fields = (data && data.fields) || [];
@@ -72,7 +72,8 @@
                 if (buildPromise === mine) buildPromise = null;
                 return [];
             });
-        return buildPromise;
+        buildPromise = mine;
+        return mine;
     }
 
     // --- Global search UI -----------------------------------------------------
