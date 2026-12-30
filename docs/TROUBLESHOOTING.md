@@ -28,7 +28,7 @@ Service** on the **Overview** tab.
 | Scrambled in a repeating pattern | **Multiplexing**, then **Row Address Type**. Most indoor panels use 0 for both |
 | Wrong colours | **LED RGB Sequence**, for example `RBG` or `BGR` |
 | Flicker | GPIO Slowdown one step up; a stronger 5 V supply; lower brightness. Set **Disable Hardware Pulsing** off if you soldered the PWM jumper |
-| Dim, or it restarts on bright pictures | The power supply is too weak. A 64x32 panel can take up to 4 A at full white, a 64x64 panel up to 8 A |
+| Dim, or it restarts on bright pictures | The power supply is too weak. Count [4 A for each panel and 2 A for the Pi](HARDWARE.md#power) |
 
 What each setting does is in
 [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displayhardware--matrix-panel-hardware). For a display fed over

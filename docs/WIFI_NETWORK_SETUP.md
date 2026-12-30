@@ -613,4 +613,4 @@ The WiFi manager tries multiple methods:
 
 - [WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md) - Using the web interface
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) - General troubleshooting
-- [GETTING_STARTED.md](GETTING_STARTED.md) - Initial setup guide
+- [Build your first display](GETTING_STARTED.md) - from the parts to the first plugin

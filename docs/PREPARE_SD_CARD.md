@@ -6,7 +6,7 @@ Put Raspberry Pi OS on a Micro-SD card, with SSH turned on, so the Pi is ready f
 > [!IMPORTANT]
 > It is required to use the **NEW** Raspberry Pi Imager tool. If your tool doesn't look like my screenshots, be sure to update it.
 
-1. Create RPI Image on a Micro-SD card (I use whatever I have laying around, size is not too important but I would use 8gb or more) using [Raspberry Pi Imager](https://www.raspberrypi.com/software/)
+1. Create RPI Image on a Micro-SD card (I use whatever I have laying around, size is not too important, but I would use 16GB or more) using [Raspberry Pi Imager](https://www.raspberrypi.com/software/)
 
 2. Choose your Raspberry Pi (3B+ in my case)
 
@@ -59,6 +59,6 @@ Put Raspberry Pi OS on a Micro-SD card, with SSH turned on, so the Pi is ready f
 
 <img width="512" height="361" alt="Step 13 be very sure you are using the right drive" src="https://github.com/user-attachments/assets/9a46447e-3be6-4838-9114-27415869a3c6" />
 
-You're done with preparing the Operating System. Once the Raspberry Pi Imager has finished writing to the micro-sd card it will let you know it is safe to eject. Eject the micro-sd card and plug it into the Raspberry Pi and turn it on.
+You're done with preparing the Operating System. Once the Raspberry Pi Imager has finished writing to the micro-sd card it will let you know it is safe to eject. Eject the micro-sd card and put it into the Raspberry Pi. **Leave the power off until the panels are connected.**
 
-Next: [connect to it and install LEDMatrix](../README.md#install).
+Next: [connect the panels](GETTING_STARTED.md#3-connect-the-panels), then [connect to the Pi and install LEDMatrix](GETTING_STARTED.md#4-power-on-and-connect).

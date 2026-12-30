@@ -165,6 +165,25 @@ no restart needed, and you can set a new password. API tokens are kept; add
 `--revoke-tokens` to delete them too. Alternatively, open
 `http://localhost:5000` in a browser on the Pi itself.
 
+### WiFi Tab
+
+Shows the current connection. To join another network: **Scan**, choose it (or type its
+name), enter the password and connect. The Pi may get a new address.
+
+**Auto-Enable AP Mode** lets the Pi open its own network, `LEDMatrix-Setup`, when it has no
+connection, so that you can always get back in. More: [WiFi](WIFI_NETWORK_SETUP.md).
+
+### Schedule Tab
+
+Three schedules, each with its own save button:
+
+- **Schedule Settings** — when the display is on: the same hours every day, or different
+  ones for each day
+- **Dim Schedule Settings** — when it is darker, and how dark. It never turns on a display
+  that is off
+- **Plugin Schedules** — when each plugin may show. **Hide while a game is live** leaves a
+  plugin out during any live game
+
 ### Display Tab
 
 Configure your LED matrix hardware:
@@ -202,6 +221,13 @@ mapping, GPIO slowdown, PWM and refresh settings) are only read when the
 display starts, so those need **Restart Display Service** from the Overview
 tab.
 
+### Rotation Tab
+
+- **Rotation Order** — drag the plugins into the order you want. Save, then restart the
+  display
+- **Screen Durations** — how many seconds each screen stays on, from 5 to 600. Empty means
+  the plugin's own value, shown in grey
+
 ### Plugin Manager Tab
 
 The Plugin Manager has three main sections:
@@ -236,6 +262,22 @@ options always match the plugin's current code.
 To temporarily run a plugin outside the normal rotation, use the
 **Run On-Demand** / **Stop On-Demand** buttons inside its tab. This
 works even when the plugin is disabled.
+
+### Config Editor Tab
+
+The settings files themselves, `config.json` and `config_secrets.json`, for settings no
+other page has. **Validate JSON** checks for typing mistakes; use it before saving. Every
+setting is explained in the [settings reference](CONFIG_REFERENCE.md). The second file holds
+passwords and API keys: never share it.
+
+### Backup & Restore Tab
+
+- **Download backup** saves your settings, API keys, WiFi passwords, fonts and uploaded
+  pictures as one ZIP file. **The keys and passwords in it can be read by anyone who has the
+  file.**
+- **Restore from backup** shows what is in such a file and lets you choose what to restore.
+  It can also reinstall the plugins you had. Plugins you added from a ZIP file aren't
+  included.
 
 ### Fonts Tab
 
@@ -281,6 +323,28 @@ View real-time system logs:
 - **Download**: Download logs for offline analysis
 - **Auto-scroll** checkbox: toggle automatic scrolling to the latest
   entries
+
+### Cache Tab
+
+What plugins have downloaded and keep for a while, with its age and size. Delete an entry
+to make its plugin download it again. That is rarely needed: they refresh by themselves.
+
+### Operation History Tab
+
+What was installed, updated, removed or changed, when, and whether it worked. Useful when
+something stopped working and you want to know what changed.
+
+### Tools Tab
+
+| Section | For |
+|---|---|
+| **System Diagnostics** | Processor, memory, temperature, disk |
+| **Git & Updates** | Choosing a branch and getting its newest code. For updates, use **Update Code** on the Overview tab. **Force Reset** throws away changes you made to the code |
+| **Python Dependencies** | Installing missing packages again |
+| **Maintenance** | **Clear Python cache**, after changing branches |
+| **Power Supply** | Whether the Pi gets enough power. If not, use a stronger supply |
+| **Network Radio** | Turning WiFi off when you use a cable |
+| **Services** | Restarting the display or the web interface |
 
 ---
 
