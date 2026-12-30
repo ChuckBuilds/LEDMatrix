@@ -26,12 +26,6 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
-### Fixed: plugins after an update of the Docker image
-- With SELinux (Fedora, Red Hat), plugins installed from the store could not be
-  read any more once the container was replaced. Temporary files are now kept on
-  the volume.
-- One plugin folder that can't be read no longer stops all the other plugins.
-
 ### Added: several network displays
 - One server can send its picture to up to 16 displays: the same picture on each,
   or one wide picture across displays side by side. Each has its own frame rate.
@@ -67,6 +61,12 @@ accepts both, but the store flags the old spelling as deprecated
   plugins and uploads live in one volume. Releases publish it as
   `ghcr.io/chuckbuilds/ledmatrix`. See [docs/DOCKER.md](docs/DOCKER.md).
 - New module: `src.common.container` (whether we run from that image).
+
+### Fixed: plugins after an update of the Docker image
+- With SELinux (Fedora, Red Hat), plugins installed from the store could not be
+  read any more once the container was replaced. Temporary files are now kept on
+  the volume.
+- One plugin folder that can't be read no longer stops all the other plugins.
 
 ### Added: a Pi that shows another LEDMatrix's picture
 - `display.receiver` in `config.json` makes the display service show the picture
