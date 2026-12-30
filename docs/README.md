@@ -99,5 +99,8 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [Architecture](ARCHITECTURE
 - One page, one reader, one topic. Say at the top who it is for.
 - Add to an existing page before making a new one. Link a new page from this index.
 - Delete a page that is out of date; git keeps it.
+- The [wiki](https://github.com/ChuckBuilds/LEDMatrix/wiki) is made from these pages after each change on
+  `main`. Its pages and sidebar are listed in `scripts/build_wiki.py`, and its front page is
+  [wiki/HOME.md](wiki/HOME.md). Don't edit the wiki itself.
 - Commands, paths and settings must match the code. Tests check that links and their
   sections exist, and that every API address and setting is documented.
