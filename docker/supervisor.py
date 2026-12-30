@@ -266,9 +266,17 @@ def prepare(app, data, environ):
     (data / 'python' / 'lib' / version / 'site-packages').mkdir(parents=True, exist_ok=True)
 
     # Empty again on every start. Temporary files are kept on the volume (see
-    # main()), and what is left there after a stop is of no use to anyone.
-    shutil.rmtree(data / 'tmp', ignore_errors=True)
+    # main()), and what is left there after a stop is of no use to anyone, but
+    # for the fonts plugins have downloaded (src/font_manager.py). An error must
+    # stop the start: Python would silently use the container's /tmp instead.
     (data / 'tmp').mkdir(exist_ok=True)
+    for item in (data / 'tmp').iterdir():
+        if item.name == 'ledmatrix_fonts':
+            continue
+        if item.is_dir() and not item.is_symlink():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
 
     config = data / 'config' / 'config.json'
     if config.exists():

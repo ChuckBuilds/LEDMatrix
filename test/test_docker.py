@@ -1,6 +1,7 @@
 """The Docker image's supervisor and what the web interface asks of it."""
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -219,9 +220,31 @@ def test_backups_are_kept_on_the_volume(tmp_path, monkeypatch, caplog):
     assert "will delete" not in caplog.text
 
 
-def test_the_temporary_folder_is_on_the_volume_and_starts_empty(image):
+def test_the_temporary_folder_is_emptied_but_for_downloaded_fonts(image):
     app, data = image
     supervisor.prepare(app, data, {})
-    (data / "tmp" / "half a plugin").mkdir()
+    tmp = data / "tmp"
+    (tmp / "half a plugin" / "lib").mkdir(parents=True)
+    (tmp / "plugin.zip").write_text("half")
+    (tmp / "link").symlink_to(data / "config")
+    (tmp / "ledmatrix_fonts").mkdir()
+    (tmp / "ledmatrix_fonts" / "a.ttf").write_text("font")
     supervisor.prepare(app, data, {})
-    assert list((data / "tmp").iterdir()) == []
+    assert [p.name for p in tmp.iterdir()] == ["ledmatrix_fonts"]
+    assert (tmp / "ledmatrix_fonts" / "a.ttf").exists()
+    assert (data / "config" / "config.json").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may delete anything")
+def test_a_temporary_folder_that_cannot_be_emptied_stops_the_start(image):
+    app, data = image
+    supervisor.prepare(app, data, {})
+    locked = data / "tmp" / "locked"
+    locked.mkdir()
+    (locked / "file").write_text("")
+    locked.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            supervisor.prepare(app, data, {})
+    finally:
+        locked.chmod(0o700)

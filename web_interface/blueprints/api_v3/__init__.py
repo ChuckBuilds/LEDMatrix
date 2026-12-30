@@ -1585,7 +1585,6 @@ def _resolve_backup_export_dir() -> Path:
     preferred = PROJECT_ROOT.parent / "ledmatrix-backups"
     fallback = PROJECT_ROOT / "config" / "backups" / "exports"
     if in_container():  # config/ is on the volume, which outlives the container
-        fallback.mkdir(parents=True, exist_ok=True)
         return fallback
     try:
         preferred.mkdir(parents=True, exist_ok=True)
