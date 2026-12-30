@@ -158,8 +158,7 @@
          * @returns {Function|null} Notification function or null
          */
         getNotificationFunction() {
-            return window.showNotification;
-            return null;
+            return window.showNotification || null;
         }
         
         /**

@@ -59,6 +59,10 @@ accepts both, but the store flags the old spelling as deprecated
 - In Docker, WiFi setup, power buttons and in-place updates are hidden.
 - New: `GET /api/v3/display/network`, module `src.frame_stream.status`.
 
+### Security
+- `urllib3` 2.8.0 and `werkzeug` 3.1.9 are now the oldest versions accepted: they
+  fix published vulnerabilities.
+
 ### Added: Docker image (beta)
 - `docker/` builds an image that runs the plugins and the web interface on a PC,
   NAS or home server and sends the picture to a network display. Settings,
