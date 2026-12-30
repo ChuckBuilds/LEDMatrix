@@ -15,7 +15,6 @@ main() {
   local name=${CT_HOSTNAME:-ledmatrix}
   local cores=${CORES:-2} memory=${MEMORY:-1024} disk=${DISK:-8}
   local bridge=${BRIDGE:-vmbr0} vlan=${VLAN:-} ip=${IP:-dhcp} gateway=${GATEWAY:-}
-  local address=${DISPLAY_ADDRESS:-} device=${DISPLAY_DEVICE:-}
   local id storage template_storage template timezone net address_now
 
   [[ $EUID -eq 0 ]] || die "Run this as root."
@@ -30,19 +29,16 @@ main() {
 
   echo "LEDMatrix: container $id ($name) on $storage, $cores cores, $memory MB, $disk GB, network $bridge ($ip)"
   if [[ -t 0 ]]; then
-    if [[ -z $address ]]; then
-      read -rp "Address of the Pi or ESP32 with the panels (Enter: set it later): " address
-    fi
     read -rp "Create it? [Y/n] " answer
     [[ ${answer:-y} == [Yy]* ]] || die "Nothing was changed."
   fi
-  # Both end up in a file that Docker Compose reads.
-  [[ $address =~ ^[A-Za-z0-9.:-]*$ ]] || die "This is not an address: $address"
-  [[ $device =~ ^[a-z0-9-]*$ ]] || die "This is not a device: $device"
 
   step "Getting the Debian 13 template"
   pveam update >/dev/null
-  template=$(pveam available --section system | awk '$2 ~ /^debian-13-standard_/ {print $2}' | sort -V | tail -n 1)
+  # The list has templates for other processors, too.
+  template=$(pveam available --section system |
+    awk -v end="_$(dpkg --print-architecture).tar" \
+      '$2 ~ /^debian-13-standard_/ && index($2, end) {print $2}' | sort -V | tail -n 1)
   [[ -n $template ]] || die "Proxmox offers no Debian 13 template."
   if [[ $(pveam list "$template_storage") != *"/$template "* ]]; then
     pveam download "$template_storage" "$template" >/dev/null
@@ -69,16 +65,16 @@ main() {
 
   step "Installing Docker and LEDMatrix (a few minutes)"
   timezone=$(timedatectl show --property=Timezone --value 2>/dev/null || echo UTC)
-  inside | pct exec "$id" -- bash -s -- "$timezone" "$address" "$device"
+  inside | pct exec "$id" -- bash -s -- "$timezone"
 
   address_now=$(pct exec "$id" -- hostname -I | awk '{print $1}')
   echo
   echo "LEDMatrix is running: http://$address_now:5000"
-  echo "On a Pi with panels, enter $address_now as the server."
+  echo "Enter your display on the Display tab there. On a Pi with panels, enter $address_now as the server."
   echo "To update LEDMatrix later: pct exec $id -- update"
 }
 
-# Runs in the container. Arguments: time zone, display address, display device.
+# Runs in the container. Argument: the time zone.
 inside() {
   cat <<'INSIDE'
 set -euo pipefail
@@ -90,8 +86,6 @@ mkdir -p /opt/ledmatrix
 cd /opt/ledmatrix
 cat > .env <<EOF
 TZ=$1
-LEDMATRIX_DISPLAY_ADDRESS=$2
-LEDMATRIX_DISPLAY_DEVICE=$3
 HOST_OS=Proxmox
 EOF
 cat > compose.yaml <<'EOF'
@@ -102,12 +96,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     ports: ["5000:5000"]
-    env_file: .env   # the display and time zone: only used on the first start
+    env_file: .env   # the time zone is only used on the first start
     volumes: ["ledmatrix:/data"]
 volumes:
   ledmatrix: {name: ledmatrix}
 EOF
-cat > /usr/local/bin/update <<'EOF'
+# In /usr/bin: "pct exec" does not look in /usr/local/bin.
+cat > /usr/bin/update <<'EOF'
 #!/bin/sh
 # Updates LEDMatrix. For Debian itself: apt update && apt upgrade
 set -e
@@ -116,8 +111,8 @@ docker compose pull
 docker compose up -d
 docker image prune -f
 EOF
-chmod 755 /usr/local/bin/update
-docker compose up -d --quiet-pull
+chmod 755 /usr/bin/update
+docker compose --progress quiet up -d
 for _ in $(seq 60); do
   state=$(docker inspect --format '{{.State.Health.Status}}' ledmatrix)
   [ "$state" = healthy ] && exit 0
@@ -131,7 +126,13 @@ install "$@" </dev/null
 INSIDE
 }
 
-first_storage() { pvesm status --content "$1" | awk 'NR > 1 && $3 == "active" {print $1; exit}'; }
+# The one Proxmox itself was installed with, if there is one: another may be a slow disk.
+first_storage() {
+  pvesm status --content "$1" | awk 'NR > 1 && $3 == "active" {
+    if (!first) first = $1
+    if ($1 ~ /^local(-lvm|-zfs)?$/ && !own) own = $1
+  } END {print own ? own : first}'
+}
 step() { echo "==> $*"; }
 die() { echo "$*" >&2; exit 1; }
 

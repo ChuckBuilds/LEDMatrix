@@ -10,12 +10,8 @@ services:
     ports:
       - "5000:5000"
     environment:
-      # Used on the first start only; afterwards change them in the web interface.
+      # Used on the first start only; afterwards change it in the web interface.
       TZ: America/New_York
-      LEDMATRIX_DISPLAY_ADDRESS: ""   # address of the Pi or ESP32 with the panels
-      # What that is: pi-zero, pi-zero-2, pi-2, pi-3, pi-4, pi-5,
-      # esp32-s3-waveshare or esp32-s3-wled. It gives good starting settings.
-      LEDMATRIX_DISPLAY_DEVICE: ""
     volumes:
       - ledmatrix:/data
 

@@ -34,7 +34,6 @@ accepts both, but the store flags the old spelling as deprecated
 - **Device with the panels** on the Display tab fills in settings that suit a
   Raspberry Pi (Zero to 5) or an ESP32-S3 with WLED, and says which ones have been
   tested. The list is `src/frame_stream/devices.py`; adding a device is one entry.
-  In Docker, `LEDMATRIX_DISPLAY_DEVICE` does the same on the first start.
 - On a Pi, the Display tab says which GPIO slowdown is usual for that model, and
   that a first Pi Zero is better used as the display of another LEDMatrix.
 - **Find displays on my network**, in the Display tab, lists the WLED panels and
