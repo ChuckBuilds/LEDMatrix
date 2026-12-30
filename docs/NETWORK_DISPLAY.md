@@ -108,17 +108,19 @@ Larger panels need more, and scrolling has not been tested on it.
 
 One server can send to up to 16 displays. Set each of them up as above, then on
 the server, under **Network Display**, list all but the first under **More
-displays**: one on each line, its address and, if it isn't 100, its frames per
-second.
+displays**: one on each line, its address and, if they differ, its frames per
+second (100 otherwise) and its size (the picture's otherwise).
 
 ```text
 192.168.1.51
-192.168.1.52 30
+192.168.1.52 30 128x32
 ```
 
 **With more than one** decides what they show:
 
-- **All show the same picture.** All of them must be the same size.
+- **All show the same picture.** For a display of another size, enter its size: the
+  picture is scaled to fit, with black at the edges if the shape differs. Small text
+  is harder to read when scaled.
 - **One wide picture, side by side.** Each shows its part, the first display on
   the left, then the others in the order listed. Under **Hardware
   Configuration**, enter the size of all of them together: for two displays of
@@ -144,8 +146,8 @@ as well, for example to an ESP32 with [WLED](WLED.md) or to another Pi. Under
 displays" and enter their addresses as above. **With more than one** decides what
 they show:
 
-- **All show the same picture:** copies. They must be the same size as the Pi's
-  panels.
+- **All show the same picture:** copies. For a display that isn't the size of the
+  Pi's panels, enter its size; the picture is scaled to fit.
 - **One wide picture, side by side:** the Pi's panels come first, on the left, and
   the picture goes on across the network displays. Under **Hardware
   Configuration**, enter only the Pi's panels. A network display counts as just as

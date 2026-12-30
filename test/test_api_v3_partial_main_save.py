@@ -19,6 +19,7 @@ auto-update setup like the General form does, and both schedule POSTs accept
 the per-day shape their GETs return.
 """
 
+import time
 import copy
 import json
 import re
@@ -476,6 +477,21 @@ class TestNetworkDisplay:
         monkeypatch.setattr(misc.wled, 'set_brightness', lambda *args: asked.append(args))
         return asked
 
+    def test_wled_receiving_the_picture_is_no_warning(self, api_v3_client, boards, monkeypatch):
+        """WLED never answers the picture, so what it says of itself counts."""
+        from web_interface.blueprints.api_v3 import misc
+
+        def state():
+            return api_v3_client.get('/api/v3/display/network').get_json()['data']['state']
+        monkeypatch.setattr(misc, '_wled_receiving', {})
+        monkeypatch.setattr(misc, 'read_status', lambda: {
+            'role': 'network', 'written_at': time.time(), 'displays': [{'address': 'a'}]})
+        assert state() == 'waiting'
+        for receiving, said in ((True, 'ok'), (False, 'waiting')):
+            monkeypatch.setattr(misc.wled, 'look', lambda *_, r=receiving: {'address': 'a', 'receiving': r})
+            api_v3_client.get('/api/v3/display/wled')
+            assert state() == said
+
     def test_wled_displays(self, api_v3_client, boards):
         data = api_v3_client.get('/api/v3/display/wled').get_json()['data']
         assert data == {'displays': [{'address': 'a', 'problems': []},
@@ -511,7 +527,7 @@ class TestNetworkDisplay:
     def test_the_offer_to_copy_panels_needs_no_mapper_here(self, api_v3_client, api_v3_module,
                                                            monkeypatch):
         from web_interface.blueprints.api_v3 import misc
-        monkeypatch.setattr(misc, 'describe', lambda *_: {'state': 'problem', 'panels': {'rows': 32}})
+        monkeypatch.setattr(misc, 'describe', lambda *_, **__: {'state': 'problem', 'panels': {'rows': 32}})
         load = api_v3_module.api_v3.config_manager.load_config
         for mapper, offered in (('', True), ('U-mapper', False)):
             load.side_effect = lambda m=mapper: {'display': {

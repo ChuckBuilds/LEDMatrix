@@ -243,11 +243,20 @@ def get_network_display_status():
         return jsonify({'status': 'success', 'data': {
             'role': 'unknown' if problem else 'panels',
             'state': 'problem' if problem else 'off', 'message': problem}})
-    data = {'role': role, **describe(role, read_status())}
+    now = _pkg.time.time()
+    receiving = {address for address, seen in list(_wled_receiving.items())
+                 if now - seen < _WLED_SEEN_SECONDS}
+    data = {'role': role, **describe(role, read_status(), wled=receiving)}
     hardware = (config.get('display') or {}).get('hardware') or {}
     if hardware.get('pixel_mapper_config'):
         data.pop('panels', None)  # with a mapper here, copying them would not be enough
     return jsonify({'status': 'success', 'data': data})
+#: When each WLED display last said that it receives a picture. The page asks
+#: them every 15 s, so that asking about the status doesn't have to.
+_wled_receiving = {}
+_WLED_SEEN_SECONDS = 40
+
+
 def _network_displays(config):
     """``{address: (width, height, panels or None)}`` of what is sent to; empty
     when nothing is, or the settings can't be used."""
@@ -271,6 +280,9 @@ def _network_displays(config):
     found = {}
     for display, (_, part) in zip(output.displays, parts):
         fits = panels and part % panels.cols == 0
+        if display.size and display.size != (part, height):
+            found[display.address] = (*display.size, None)
+            continue
         found[display.address] = (part, height, panels._replace(
             chain_length=part // panels.cols) if fits else None)
     return found
@@ -288,8 +300,14 @@ def get_wled_displays():
 
     def look(display):
         try:
-            return wled.look(*display)
+            found = wled.look(*display)
+            if found and found.get('receiving'):
+                _wled_receiving[display[0]] = _pkg.time.time()
+            else:
+                _wled_receiving.pop(display[0], None)
+            return found
         except wled.WledError as e:
+            _wled_receiving.pop(display[0], None)
             return {'address': display[0], 'error': e.sentence}
     if not asked:
         return jsonify({'status': 'success', 'data': {'displays': []}})

@@ -1008,7 +1008,7 @@ def save_main_config():
         # Where the picture is shown: panels here, a network display, or, on a
         # device without plugins of its own, the picture of another LEDMatrix.
         network_fields = ['display_role', 'network_address', 'network_port', 'network_fps',
-                          'network_more_displays', 'network_arrangement',
+                          'network_more_displays', 'network_arrangement', 'network_size',
                           'receiver_server', 'receiver_port']
         if any(k in data for k in network_fields):
             display = current_config.setdefault('display', {})
@@ -1024,6 +1024,7 @@ def save_main_config():
             for field, section, key in (
                     ('network_address', output, 'address'), ('network_port', output, 'port'),
                     ('network_fps', output, 'fps'), ('network_arrangement', output, 'arrangement'),
+                    ('network_size', output, 'size'),
                     ('receiver_server', receiver, 'server'),
                     ('receiver_port', receiver, 'port')):
                 value = data.get(field)

@@ -144,9 +144,10 @@ size still comes from `display.hardware`. Read by `src/frame_stream/settings.py`
 | `address` | string, `""` | The network display's address or host name |
 | `port` | int, `4048` | UDP port, 1–65535 |
 | `fps` | int, `100` | Frames sent per second while something moves, 1–120. Takes the place of `limit_refresh_rate_hz` in scroll speeds; with several displays, the highest one does |
-| `more_displays` | list, `[]` | Up to 15 other displays, each with `address` and, optionally, `port`, `fps` and `width` as here |
+| `more_displays` | list, `[]` | Up to 15 other displays, each with `address` and, optionally, `port`, `fps`, `size` and `width` as here |
 | `arrangement` | `"same"`, default, or `"side_by_side"` | With several displays: each shows the whole picture, or its part of it from left to right |
 | `width` | int, not set | Side by side only: how many pixels of the picture's width this display shows. Displays without one share the rest equally or, with `panels_and_network`, are as wide as the panels here |
+| `size` | string, not set | This display's own size, such as `"128x32"`, when it isn't the picture's: the picture is scaled to fit |
 
 ## `display.receiver`
 
