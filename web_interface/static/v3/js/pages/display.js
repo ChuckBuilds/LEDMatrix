@@ -297,7 +297,7 @@ function showDisplayRole(root) {
     const select = root.querySelector('#display_role');
     if (!select) return;
     const both = 'panels_and_network';
-    const shown = { network_output_settings: ['network', both], network_output_note: ['network'],
+    const shown = { network_output_settings: ['network', both], network_device_note: ['network', both], network_output_note: ['network'],
                     network_both_note: [both], network_receiver_settings: ['receiver'] };
     Object.entries(shown).forEach(function([id, roles]) {
         const el = root.querySelector('#' + id);
@@ -306,6 +306,58 @@ function showDisplayRole(root) {
     // Without panels here, their settings are hidden (base.html), not disabled:
     // they are kept for when the panels are used again.
     root.toggleAttribute('data-no-panels', select.value === 'network');
+}
+
+const SUPPORT = { tested: 'Tested by LEDMatrix\'s developers.',
+                  expected: 'Should work, but nobody has reported trying it yet.' };
+
+function setField(el, value) {
+    const win = el.ownerDocument.defaultView;
+    el.value = value;
+    el.dispatchEvent(new win.Event('input', { bubbles: true }));
+    el.dispatchEvent(new win.Event('change', { bubbles: true }));
+}
+
+/** What is known about the chosen device, and an offer when a setting doesn't suit it. */
+function showDevice(root) {
+    const select = root.querySelector('#network_device');
+    const out = root.querySelector('#network_device_note');
+    const fps = root.querySelector('#network_fps');
+    const step = root.querySelector('#network_scroll_step');
+    if (!select || !out || !fps || !step) return;
+    out.textContent = '';
+    if (!select.value) return;
+    const d = select.selectedOptions[0].dataset;
+    const doc = root.ownerDocument;
+    const line = doc.createElement('p');
+    line.textContent = [SUPPORT[d.support] || '', d.note].filter(Boolean).join(' ') + ' ';
+    const guide = doc.createElement('a');
+    Object.assign(guide, { target: '_blank', rel: 'noopener', className: 'underline', textContent: 'Setup guide',
+                           href: 'https://github.com/ChuckBuilds/LEDMatrix/blob/main/docs/' + encodeURIComponent(d.guide) });
+    line.appendChild(guide);
+    out.appendChild(line);
+    const tooFast = Number(fps.value) > Number(d.maxFps);
+    if (fps.value === d.fps && step.value === d.step) return;
+    const offer = doc.createElement('p');
+    offer.className = 'mt-1 ' + (tooFast ? 'text-yellow-700' : '');
+    offer.textContent = (tooFast ? 'More than ' + d.maxFps + ' frames per second is too fast for this device. '
+        : 'You have changed the suggested settings. ');
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'underline font-medium';
+    button.textContent = 'Use the suggested ones (' + d.fps + ' frames per second)';
+    button.addEventListener('click', function() { useDevice(root); });
+    offer.appendChild(button);
+    out.appendChild(offer);
+}
+
+function useDevice(root) {
+    const chosen = root.querySelector('#network_device').selectedOptions[0];
+    if (chosen && chosen.value) {
+        setField(root.querySelector('#network_fps'), chosen.dataset.fps);
+        setField(root.querySelector('#network_scroll_step'), chosen.dataset.step);
+    }
+    showDevice(root);
 }
 
 /** Offer the display's own panel settings when the ones here don't match. */
@@ -399,6 +451,19 @@ function wledCard(root, ctx, d) {
     });
     label.appendChild(slider);
     card.appendChild(label);
+
+    const devices = root.querySelector('#network_device');
+    const option = devices && !devices.value && d.device
+        ? Array.from(devices.options).find(function(one) { return one.value === d.device; }) : null;
+    if (option) {
+        const choose = make('button', 'underline font-medium mt-2', 'Use the settings for ' + option.textContent);
+        choose.type = 'button';
+        choose.addEventListener('click', function() {
+            setField(devices, d.device);
+            choose.replaceWith(make('p', 'mt-2 text-gray-600', 'Filled in above. Save, then restart the display.'));
+        });
+        card.appendChild(choose);
+    }
 
     if (d.problems.length) {
         const list = make('ul', 'list-disc ml-5 mt-2 text-red-600');
@@ -514,6 +579,13 @@ export function init(root, ctx) {
         if (filter) filter.dispatchEvent(new win.Event('input', { bubbles: true }));
     }, on);
     showDisplayRole(root);
+    const device = $('network_device');
+    if (device) device.addEventListener('change', function() { useDevice(root); }, on);
+    ['network_fps', 'network_scroll_step'].forEach(function(id) {
+        const el = $(id);
+        if (el) el.addEventListener('change', function() { showDevice(root); }, on);
+    });
+    showDevice(root);
 
     const role = $('sync_role');
     if (role) role.addEventListener('change', function() { changeSyncRole(root, ctx); }, on);

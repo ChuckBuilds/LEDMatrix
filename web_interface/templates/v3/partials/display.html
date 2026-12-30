@@ -72,6 +72,15 @@
             <!-- Hidden (not disabled) while unused, so the values are kept. -->
             <div id="network_output_settings" class="grid grid-cols-1 md:grid-cols-3 gap-4"
                  {% if role not in ('network', 'panels_and_network') %}style="display: none;"{% endif %}>
+                <div class="form-group" id="setting-display-network_device" data-setting-key="display.output.device">
+                    <label for="network_device" class="block text-sm font-medium text-gray-700">Device with the panels{{ ui.help_tip('Fills in settings that suit the device. You can change them afterwards.\nWith several displays, choose the first one here.', 'Device with the panels') }}</label>
+                    <select id="network_device" name="network_device" class="form-control">
+                        <option value="">Another device</option>
+                        {% for device in network_devices %}
+                        <option value="{{ device.id }}" data-fps="{{ device.fps }}" data-max-fps="{{ device.max_fps }}" data-step="{{ device.scroll_step or '' }}" data-support="{{ device.support }}" data-note="{{ device.note }}" data-guide="{{ device.guide }}" {% if output.get('device') == device.id %}selected{% endif %}>{{ device.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
                 <div class="form-group" id="setting-display-network_address" data-setting-key="display.output.address">
                     <label for="network_address" class="block text-sm font-medium text-gray-700">Display address{{ ui.help_tip('IP address or host name of the device with the panels.\nExample: 192.168.1.50. Reserve the address in your router so that it doesn\'t change.', 'Display address') }}</label>
                     <input type="text" id="network_address" name="network_address"
@@ -84,9 +93,20 @@
                            value="{{ output.get('port', 4048) }}" min="1" max="65535" class="form-control">
                 </div>
                 <div class="form-group" id="setting-display-network_fps" data-setting-key="display.output.fps">
-                    <label for="network_fps" class="block text-sm font-medium text-gray-700">Frames per second{{ ui.help_tip('How often the picture is sent while something moves, 1 to 120.\nDefault: 100, like panels here. Lower values make scrolling look jumpy; try 50 if the network can\'t keep up, and for an ESP32 with WLED.', 'Frames per second') }}</label>
+                    <label for="network_fps" class="block text-sm font-medium text-gray-700">Frames per second{{ ui.help_tip('How often the picture is sent while something moves, 1 to 120.\nDefault: 100, like panels here. Choosing the device above fills in what suits it.', 'Frames per second') }}</label>
                     <input type="number" id="network_fps" name="network_fps"
                            value="{{ output.get('fps', 100) }}" min="1" max="120" class="form-control">
+                </div>
+                <div class="form-group" id="setting-display-network_scroll_step" data-setting-key="display.output.scroll_step">
+                    <label for="network_scroll_step" class="block text-sm font-medium text-gray-700">Scrolling text{{ ui.help_tip('How far text may move with each frame. 1 pixel at a time is easiest to read, but slowest: 21 frames per second then scroll 21 pixels per second.\nAutomatic (default): up to 2 pixels below 40 frames per second, more above.', 'Scrolling text') }}</label>
+                    <select id="network_scroll_step" name="network_scroll_step" class="form-control">
+                        {% set step = output.get('scroll_step') %}
+                        <option value="" {% if not step %}selected{% endif %}>Automatic</option>
+                        <option value="1" {% if step == 1 %}selected{% endif %}>Easiest to read (1 pixel at a time)</option>
+                        <option value="2" {% if step == 2 %}selected{% endif %}>Faster (up to 2 pixels at a time)</option>
+                        <option value="3" {% if step == 3 %}selected{% endif %}>Fastest (up to 3 pixels at a time)</option>
+                        {% if step and step not in (1, 2, 3) %}<option value="{{ step }}" selected>Up to {{ step }} pixels at a time</option>{% endif %}
+                    </select>
                 </div>
                 <div class="form-group" id="setting-display-network_more_displays" data-setting-key="display.output.more_displays">
                     <label for="network_more_displays" class="block text-sm font-medium text-gray-700">More displays{{ ui.help_tip('Other displays that get the picture too, one on each line: the address, then frames per second if it is not 100.\nExample: 192.168.1.51 30. Use 30 for a Pi Zero W. Add a port as 192.168.1.51:4049.', 'More displays') }}</label>
@@ -104,6 +124,7 @@
                     </select>
                 </div>
             </div>
+            <div id="network_device_note" class="text-sm text-gray-600 mt-3" aria-live="polite" {% if role not in ('network', 'panels_and_network') %}style="display: none;"{% endif %}></div>
             <p id="network_both_note" class="text-sm text-gray-600 mt-3" {% if role != 'panels_and_network' %}style="display: none;"{% endif %}>Displays that show the same picture must be the same size as the panels here. In one wide picture, the network displays stand to the right of these panels.</p>
             <p id="network_output_note" class="text-sm text-gray-600 mt-3" {% if role != 'network' %}style="display: none;"{% endif %}>The panels are set up on the other device; the settings below must be the same as there. If the size differs, a button to copy them usually appears here.</p>
 

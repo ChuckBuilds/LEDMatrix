@@ -262,7 +262,9 @@ class RenderPipeline:
         # Gaps timed under the old hold would be divided by the new one.
         self._swap_times.clear()
         if self.config.smooth_scroll and not self.config.sub_pixel_blend:
-            self._crisp = solve_crisp(self.config.scroll_speed, self._refresh_hz())
+            self._crisp = solve_crisp(
+                self.config.scroll_speed, self._refresh_hz(),
+                max_pixels_per_frame=getattr(self.display_manager, 'max_scroll_step', None))
             self._frame_hold = self._crisp.frame_hold
             self.scroll_helper.set_frame_based_scrolling(False)
             self.scroll_helper.set_scroll_speed(self._crisp.pixels_per_second)

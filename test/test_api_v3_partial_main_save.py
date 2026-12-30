@@ -454,6 +454,18 @@ class TestNetworkDisplay:
         body = {**body, 'parallel': 3, 'hardware_mapping': 'adafruit-hat'}
         assert _post_json(api_v3_client, body).status_code == 400
 
+    def test_the_device_and_how_text_scrolls(self, api_v3_client, saved):
+        body = {'display_role': 'network', 'network_address': 'a', 'network_device': 'pi-zero',
+                'network_scroll_step': '1'}
+        assert _post_json(api_v3_client, body).status_code == 200
+        output = saved['config']['display']['output']
+        assert (output['device'], output['scroll_step']) == ('pi-zero', 1)
+        assert _post_json(api_v3_client, {**body, 'network_device': 'toaster',
+                                          'network_scroll_step': ''}).status_code == 200
+        output = saved['config']['display']['output']
+        assert output['device'] == '' and 'scroll_step' not in output
+        assert _post_json(api_v3_client, {**body, 'network_scroll_step': '9'}).status_code == 400
+
     @pytest.fixture
     def boards(self, api_v3_module, monkeypatch):
         """WLED at 'a' and 'b', side by side; what was asked of them."""

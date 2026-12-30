@@ -68,6 +68,13 @@ def test_a_display_that_is_set_up_well(board):
     assert (found['signal'], found['free_memory'], found['brightness']) == (98, 180676, 60)
 
 
+def test_the_board_it_runs_on(board):
+    assert look()['device'] == 'esp32-s3-waveshare'
+    for release, device in (('ESP32-S3_16MB_opi_HUB75', 'esp32-s3-wled'), ('ESP32', ''), (None, '')):
+        board.answers['info']['release'] = release
+        assert look()['device'] == device
+
+
 def test_a_new_wled_is_corrected(board):
     led = board.answers['cfg']['hw']['led']
     led.update(maxpwr=850, fps=42)

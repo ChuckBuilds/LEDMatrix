@@ -47,9 +47,10 @@ plugins and sends the picture to a network display"; Docker has only this):
 
 | Setting | Value |
 | --- | --- |
+| Device with the panels | Your board. It fills in the frames per second and how text scrolls |
 | Display address | The board's address |
 | Port | 4048 |
-| Frames per second | 50 |
+| Frames per second | 21 |
 | Rows, Columns | One panel: 32 and 64 |
 | Chain length, Parallel | For two panels: 2 and 1 side by side (128x32), 1 and 2 one above the other (64x64) |
 | Brightness | 100. WLED's own brightness then decides |
@@ -80,9 +81,10 @@ WLED's brightness.
 upside down, so that the cable snakes from row to row. (We have tested 64x64
 pictures, but not with the panels really mounted that way.)
 
-**Frames per second.** Slower scrolling text looks better at some rates than at
-others, and it depends on the panels. 50 is a good start; 30 and 60 wobbled in our
-tests with two 64x32 panels.
+**Scrolling text.** WLED draws each new picture while the panels are showing the
+old one, so fast text smears or jumps. 21 frames per second looked best in our
+tests with two 64x32 panels; 42 was usable, and 30 and 60 wobbled. If 21 is too
+slow for you, set **Scrolling text** to "Faster" before raising the frame rate.
 
 ## Together with other displays
 
@@ -118,5 +120,5 @@ picture is rotated in LEDMatrix, which then can't tell how the panels stand.
 | The picture is scrambled or cut into halves | Rows x columns in WLED, or the panel settings in LEDMatrix, don't match how the panels stand |
 | Upside down | **1st LED**: Bottom and Right (step 3) |
 | Red and blue are swapped | Change the colour order in WLED |
-| Scrolling stutters | Use 50 frames per second, and place the board where its Wi-Fi is strong. WLED shows the signal under **Info** |
+| Scrolling stutters | Choose the board under **Device with the panels**, which sets 21 frames per second, and place the board where its Wi-Fi is strong. WLED shows the signal under **Info** |
 | The board restarts when the picture gets bright | The power supply is too weak |

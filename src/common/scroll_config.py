@@ -51,7 +51,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, cast
 
-from src.frame_stream.settings import network_fps
+from src.frame_stream.settings import network_fps, network_scroll_step
 from src.matrix_support import DEFAULT_REFRESH_LIMIT_HZ
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,19 @@ MAX_FRAME_HOLD = 8
 #: Largest whole-pixel jump per presented frame before motion looks like it is
 #: teleporting rather than sliding.
 MAX_PIXELS_PER_FRAME = 6
+
+#: Below this many refreshes a second a scroll moves at most SLOW_MAX_STEP
+#: pixels at a time: with few frames, bigger jumps can't be read. Asked for 100
+#: px/s at 21 fps, 5 px jumps are nearest; 42 px/s is what can be read.
+SLOW_REFRESH_HZ = 40.0
+SLOW_MAX_STEP = 2
+
+
+def max_step(refresh_hz: float, wanted: Any = None) -> int:
+    """Most pixels per frame at this refresh rate; ``wanted`` from the settings."""
+    if isinstance(wanted, int) and not isinstance(wanted, bool) and wanted > 0:
+        return min(wanted, MAX_PIXELS_PER_FRAME)
+    return SLOW_MAX_STEP if refresh_hz < SLOW_REFRESH_HZ else MAX_PIXELS_PER_FRAME
 
 
 @dataclass(frozen=True)
@@ -189,13 +202,15 @@ def solve_crisp(
     target_pixels_per_second: float,
     refresh_hz: float = DEFAULT_REFRESH_HZ,
     max_frame_hold: int = MAX_FRAME_HOLD,
-    max_pixels_per_frame: int = MAX_PIXELS_PER_FRAME,
+    max_pixels_per_frame: Optional[int] = None,
 ) -> CrispSpeed:
     """The whole-pixel speed that will look best for what was asked for.
 
     Not simply the nearest -- see :func:`_quality_cost`. Ties break toward the
-    smaller pixel step and the shorter hold.
+    smaller pixel step and the shorter hold. ``max_pixels_per_frame`` limits
+    the step; without it, max_step() decides.
     """
+    max_pixels_per_frame = max_step(refresh_hz, max_pixels_per_frame)
     ladder = crisp_ladder(refresh_hz, max_frame_hold, max_pixels_per_frame)
     # Clamp into the ladder's range first. Relative error saturates near 1.0
     # for a target far outside it, so the quality penalty would dominate and
@@ -401,7 +416,10 @@ def configure(
     choice = None
 
     if snap_to_crisp:
-        choice = solve_crisp(settings.pixels_per_second, hz)
+        wanted = getattr(display_manager, "max_scroll_step", None)
+        if display_manager is None:
+            wanted = network_scroll_step(global_config)
+        choice = solve_crisp(settings.pixels_per_second, hz, max_pixels_per_frame=wanted)
         applied = choice.pixels_per_second
         settings = replace(
             settings,
@@ -502,6 +520,7 @@ def speed_advice(
     refresh_hz: float,
     min_pixels_per_second: float = MIN_PIXELS_PER_SECOND,
     max_pixels_per_second: float = MAX_PIXELS_PER_SECOND,
+    max_pixels_per_frame: Optional[int] = None,
 ) -> Dict[str, Any]:
     """What the panel will do with a requested speed, for showing in a UI.
 
@@ -514,7 +533,7 @@ def speed_advice(
     hz = _coerce(refresh_hz) or DEFAULT_REFRESH_HZ
     requested = max(MIN_PIXELS_PER_SECOND,
                     min(MAX_PIXELS_PER_SECOND, _coerce(requested_pixels_per_second) or 0.0))
-    applied = solve_crisp(requested, hz)
+    applied = solve_crisp(requested, hz, max_pixels_per_frame=max_pixels_per_frame)
 
     def as_dict(c: CrispSpeed) -> Dict[str, Any]:
         return {
@@ -528,6 +547,7 @@ def speed_advice(
     smooth_ladder = [
         c for c in crisp_ladder(hz)
         if c.steppiness == "smooth"
+        and c.pixels_per_frame <= max_step(hz, max_pixels_per_frame)
         and min_pixels_per_second <= c.pixels_per_second <= max_pixels_per_second
     ]
     # 2%: a UI hands over whole numbers, and 63 asked of a 62.9 px/s panel is

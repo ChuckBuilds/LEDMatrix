@@ -20,7 +20,7 @@ step 1 here, and its steps 2 and 3 once the container runs.)
    picture of another LEDMatrix", enter the server's address, save, and restart
    the display. The panel now says "No signal" and shows the Pi's address.
 2. On the server, save [`docker/compose.yaml`](../docker/compose.yaml), set your
-   time zone and the Pi's address in it, and start it:
+   time zone, the Pi's address and what kind of device it is in it, and start it:
 
    ```bash
    docker compose up -d
@@ -37,7 +37,8 @@ To move an existing setup, make a backup on the Pi (Backup & Restore) and
 restore it in the container's web interface. Then enter the display's address
 again under Display: the backup has the Pi's settings.
 
-`TZ` and `LEDMATRIX_DISPLAY_ADDRESS` are only used on the very first start.
+`TZ`, `LEDMATRIX_DISPLAY_ADDRESS` and `LEDMATRIX_DISPLAY_DEVICE` are only used on
+the very first start.
 After that the settings are in `config/config.json`, as on a Pi.
 
 The Overview tab shows the processor and memory use of the container, not of the

@@ -258,15 +258,33 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   fireIntervals(); await tick(20);
   ok('the offer goes once they match', match.textContent === '', match.textContent);
 
+  // ── the device with the panels ──────────────────────────────────────────
+  const device = $('network_device'), note = $('network_device_note');
+  device.value = 'pi-zero'; fire(device, 'change');
+  ok('a device fills in what suits it', $('network_fps').value === '30' && $('network_scroll_step').value === '1');
+  ok('...and says how well it is known', /Tested by/.test(note.textContent) && !note.querySelector('button')
+     && /docs\/NETWORK_DISPLAY.md$/.test(note.querySelector('a').href), note.textContent);
+  $('network_fps').value = '60'; fire($('network_fps'), 'change');
+  ok('...too many frames for it are pointed out', /too fast/.test(note.textContent), note.textContent);
+  note.querySelector('button').click();
+  ok('...and can be put back', $('network_fps').value === '30' && !note.querySelector('button'));
+  device.value = ''; fire(device, 'change');
+  ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
+
   // ── displays that run WLED ──────────────────────────────────────────────
   wledDisplays = [{ address: 'a', name: HOSTILE, version: '16.1.0', width: 128, height: 32, signal: 98,
-                    free_memory: 180676, uptime: 7200, receiving: true, brightness: 60, can_set_up: true,
+                    free_memory: 180676, uptime: 7200, receiving: true, brightness: 60, can_set_up: true, device: 'esp32-s3-waveshare',
                     problems: [HOSTILE, 'two'] }, { address: 'b', error: 'b is off' }];
   for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
   const cards = $('wled_displays').children;
   ok('a card for each WLED display', cards.length === 2 && /98%.*176 KB.*2 h/.test(cards[0].textContent)
      && /b is off/.test(cards[1].textContent), $('wled_displays').textContent);
   ok('...drawn as text', !$('wled_displays').querySelector('img'));
+  const offer = cards[0].querySelector('button');
+  ok('...a known board offers its settings', /Waveshare/.test(offer.textContent), offer.textContent);
+  offer.click();
+  ok('...which are filled in', device.value === 'esp32-s3-waveshare' && $('network_fps').value === '21'
+     && /Save, then restart/.test(cards[0].textContent));
   cards[0].querySelector('button').click();
   const slider = cards[0].querySelector('input[type="range"]');
   ok('...its slider is not part of the form', !slider.name && slider.value === '60');
