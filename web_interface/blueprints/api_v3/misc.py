@@ -4,6 +4,8 @@ cache, sync, logs, health and hardware.
 Routes decorate the shared `api_v3` Blueprint from the package `__init__`,
 so their endpoint names are unchanged by living here.
 """
+import socket
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from web_interface.blueprints.api_v3 import (
@@ -19,7 +21,8 @@ from src.common.path_safety import safe_path_component
 from src import display_watchdog
 from src.common import sync_manager as _sync
 from src.display_geometry import physical_size
-from src.frame_stream import wled
+from src.common.container import in_container
+from src.frame_stream import find, wled
 from src.frame_stream.settings import network_output, receiver_settings, whole_number
 from src.frame_stream.status import describe, read_status
 from src import error_aggregator as _errors
@@ -285,6 +288,46 @@ def _network_displays(config):
         found[display.address] = (part, height, panels._replace(
             chain_length=part // panels.cols) if fits else None)
     return found
+
+
+_finding = threading.Lock()
+
+
+def _own_address():
+    """This device's address, or None. In a container it is Docker's own."""
+    if in_container():
+        return None
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(('192.0.2.1', 9))  # sends nothing: it only picks a route
+            return sock.getsockname()[0]
+        except OSError:
+            return None
+
+
+@api_v3.route('/display/find', methods=['POST'])
+def find_displays():
+    """Look for displays on the network of ``address``, or else on the one this
+    page was opened on. In a container only that tells which it is."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    network = find.home_network(data.get('address'), request.host.rsplit(':', 1)[0], _own_address())
+    if network is None:
+        return jsonify({'status': 'error', 'message':
+                        'Type any address of your home network as the display address, such as '
+                        '192.168.1.1, then search again.'}), 400
+    if not _finding.acquire(blocking=False):
+        return jsonify({'status': 'error', 'message': 'A search is already running.'}), 409
+    try:
+        displays = find.search(network, whole_number(data.get('port'), 1, 65535) or 4048)
+    except OSError:
+        logger.error("Searching for displays failed", exc_info=True)
+        return jsonify({'status': 'error', 'message': "This device can't search the network now."}), 503
+    finally:
+        _finding.release()
+    first, last = network[1], network[254]
+    return jsonify({'status': 'success', 'data': {
+        'searched': f'{first} to {last}', 'displays': displays}})
 
 
 @api_v3.route('/display/wled', methods=['GET'])

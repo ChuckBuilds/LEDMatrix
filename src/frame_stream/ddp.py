@@ -135,6 +135,11 @@ def status_packet(status: Mapping[str, Any]) -> bytes:
                        0, len(data)) + data
 
 
+def status_query() -> bytes:
+    """Asks a display for its status without sending it a picture."""
+    return HEADER.pack(VERSION_1 | FLAG_QUERY | FLAG_PUSH, 0, 0, DEST_STATUS, 0, 0)
+
+
 def parse_status(raw: bytes) -> Optional[Dict[str, Any]]:
     """The status in a packet from status_packet(), or None for anything else."""
     if len(raw) < HEADER.size:

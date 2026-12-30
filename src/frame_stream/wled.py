@@ -7,7 +7,7 @@ over HTTP: https://kno.wled.ge/interfaces/json-api/. Written for WLED 16.
 import copy
 import json
 import re
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import requests
 import urllib3
@@ -67,7 +67,8 @@ def panels_from(config: Mapping[str, Any]) -> Optional[Panels]:
     return panels if min(panels) > 0 else None
 
 
-def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None,
+         timeout: Tuple[float, float] = TIMEOUT) -> Dict[str, Any]:
     """WLED's answer. Redirects are not followed: only this device is asked."""
     if not re.fullmatch(r'[A-Za-z0-9._-]+', address):
         raise WledError(f"{address} is not an address.")
@@ -77,7 +78,7 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None) -> Dict
             session.trust_env = False  # a proxy can't reach the home network
             # WLED has no HTTPS. Only display settings go over it, no passwords.
             answer = session.request('GET' if send is None else 'POST', url, json=send,  # nosemgrep
-                                     timeout=TIMEOUT, allow_redirects=False, stream=True)
+                                     timeout=timeout, allow_redirects=False, stream=True)
             if answer.status_code == 401:
                 raise WledError(f"WLED at {address} is locked with a PIN. Enter the PIN in "
                                 "WLED's settings, then try again.")
@@ -94,6 +95,11 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None) -> Dict
     if not isinstance(found, dict):
         raise WledError(f"{address} sent an answer that can't be read.")
     return found
+
+
+def ask_info(address: str) -> Dict[str, Any]:
+    """What the device at ``address`` says it is, for a search: it must be quick."""
+    return _ask(address, 'info', timeout=(1, 2))
 
 
 def _dict(value: Any) -> Dict[str, Any]:

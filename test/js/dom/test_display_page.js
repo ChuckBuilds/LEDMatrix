@@ -90,6 +90,8 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   let networkAnswer = { status: 'success', data: { role: 'network', state: 'problem', message: HOSTILE } };
   let wledDisplays = [];
   const posted = [];
+  const asked = [];
+  let foundDisplays = null;
   let slowNetwork = null;  // a list: hold the answers back in it
   let advice = smooth;
   const shortfall = { measured_hz: 110.4, planned_hz: 120, suggested_cap_hz: 100, slow_percent: 8 };
@@ -109,6 +111,11 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     if (url === '/api/v3/display/wled') {
       if (init.method === 'POST') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success', message: 'done' }); }
       return respond(200, { status: 'success', data: { displays: wledDisplays } });
+    }
+    if (url === '/api/v3/display/find') {
+      asked.push(JSON.parse(init.body));
+      return foundDisplays ? respond(200, { status: 'success', data: { searched: '1 to 254', displays: foundDisplays } })
+        : respond(400, { status: 'error', message: 'type an address' });
     }
     if (url === '/api/v3/display/network') {
       if (!slowNetwork) return respond(200, networkAnswer);
@@ -277,6 +284,27 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   delete networkAnswer.data.device; delete device.dataset.found;
   $('network_fps').value = '30'; device.value = ''; fire(device, 'change');
   ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
+
+  // ── finding displays ────────────────────────────────────────────────────
+  const search = $('find_displays'), results = $('found_displays');
+  const before = $('network_address').value;
+  $('network_address').value = ' 10.0.0.1 ';
+  search.click();
+  ok('one search at a time', search.disabled && /Searching/.test(results.textContent));
+  await tick(20);
+  ok('...asks near the address typed', asked[0].address === '10.0.0.1' && asked[0].port === 4048, asked);
+  ok('...a problem is said', !search.disabled && results.textContent === 'type an address', results.textContent);
+  foundDisplays = []; search.click(); await tick(20);
+  ok('...nothing found says where it looked', /None found from 1 to 254/.test(results.textContent), results.textContent);
+  foundDisplays = [{ address: '10.0.0.7', name: HOSTILE, device: 'pi-zero', width: 128, height: 32, other_server: true },
+                   { address: '10.0.0.9', name: 'WLED', device: '' }];
+  search.click(); await tick(20);
+  ok('...displays are drawn as text', results.children.length === 2 && !results.querySelector('img')
+     && /10.0.0.7, 128x32/.test(results.textContent), results.innerHTML);
+  results.querySelector('button').click();
+  ok('...and one is filled in', $('network_address').value === '10.0.0.7' && device.value === 'pi-zero'
+     && $('network_fps').value === '30' && /another LEDMatrix/.test(results.textContent), results.textContent);
+  $('network_address').value = before; device.value = ''; fire(device, 'change');
 
   // ── displays that run WLED ──────────────────────────────────────────────
   wledDisplays = [{ address: 'a', name: HOSTILE, version: '16.1.0', width: 128, height: 32, signal: 98,

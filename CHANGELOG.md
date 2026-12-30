@@ -31,6 +31,8 @@ accepts both, but the store flags the old spelling as deprecated
   Raspberry Pi (Zero to 5) or an ESP32-S3 with WLED, and says which ones have been
   tested. The list is `src/frame_stream/devices.py`; adding a device is one entry.
   In Docker, `LEDMATRIX_DISPLAY_DEVICE` does the same on the first start.
+- **Find displays on my network**, in the Display tab, lists the WLED panels and
+  LEDMatrix displays that answer and fills in the one you choose.
 - `docker/compose.two-displays.yaml`: displays of different sizes, or with
   different plugins, from one server.
 - `display.output.scroll_step`: how far scrolling text moves per frame. Below 40
