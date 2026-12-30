@@ -20,6 +20,31 @@ LEDMatrix installation whose panels already work (tested on a Pi 4) or the
 display-only one (tested on a Pi Zero W), or an ESP32 board with
 [WLED](WLED.md). Other DDP receivers should work but have not been tried.
 
+## Which device for the panels?
+
+All of them show the picture of the same LEDMatrix, so plugins and settings are
+the same whatever you choose. On the server's Display tab, **Device with the
+panels** fills in good starting values; everything can be changed afterwards.
+
+| Device | Starting values | Tried? |
+| --- | --- | --- |
+| Raspberry Pi 5 | 100 frames per second | Should work |
+| Raspberry Pi 4 | 100 frames per second | Tested |
+| Raspberry Pi 3 | 100 frames per second | Should work |
+| Raspberry Pi 2 | 50 frames per second | Should work |
+| Raspberry Pi Zero 2 W | 50 frames per second | Should work |
+| Raspberry Pi Zero or Zero W | 30 frames per second, text moves 1 pixel at a time | Tested |
+| ESP32-S3: Waveshare RGB-Matrix, with WLED | 21 frames per second, text moves 1 pixel at a time | Tested |
+| ESP32-S3: another board with WLED | 21 frames per second, text moves 1 pixel at a time | Should work |
+
+A Pi gives the smoothest scrolling. On an ESP32 with WLED, clocks, scores and
+weather look good, and scrolling text is best kept slow.
+
+**Yours isn't here, or works although it says "Should work"?** Please [tell
+us](https://github.com/ChuckBuilds/LEDMatrix/issues): the device, the panels and
+the values that look best. The list is `src/frame_stream/devices.py`, one entry
+for each device.
+
 ## Set it up
 
 Each machine needs the other's address. Reserve both in your router so that
@@ -41,7 +66,8 @@ whenever the server returns.
 LEDMatrix installed. In its web interface, on the **Display** tab:
 
 - under **Network Display**, choose "Runs plugins and sends the picture to a
-  network display" (Docker has only this) and enter the display's address;
+  network display" (Docker has only this), choose the **Device with the panels**
+  and enter its address;
 - set **Brightness** to 100, so that the display's own setting decides.
 
 Save and restart the display here too. If the picture arrives, you are done.
@@ -61,12 +87,22 @@ machine, says how it is going:
 | --- | --- |
 | The display at ... is showing the picture | It works |
 | The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
-| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
+| Sending to .... It has not answered, or The Raspberry Pi ... has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
 | Not running yet | The display service hasn't started with these settings |
 
 **More than one display.** See [Several displays](#several-displays).
+
+**Updates.** Everything is one project with one version number. Different versions
+usually work together, and the server's status line says when they differ:
+
+| Where | How |
+| --- | --- |
+| Server in Docker | `docker compose pull && docker compose up -d`; plugins and settings are kept. [With two displays](DOCKER.md#updates) it is a little longer |
+| Pi with the normal installation | In its web interface, or by itself: see the [README](../README.md) |
+| Pi that is display-only | Run its [installation command](#a-pi-that-only-shows-the-picture) again; its settings are kept |
+| ESP32 with WLED | WLED updates itself separately, in its own web page. LEDMatrix doesn't need it to |
 
 **Going back.** Choose "Runs plugins on its own panels" on the Pi, save and
 restart the display. Its plugins, schedules and settings were kept.
@@ -118,8 +154,9 @@ second.
 
 **With more than one** decides what they show:
 
-- **All show the same picture.** All of them must be the same size. For a display of
-  another size, run a LEDMatrix of its own, so that everything is drawn to fit it.
+- **All show the same picture.** All of them must be the same size. A display of
+  another size needs a [LEDMatrix of its own](DOCKER.md#displays-of-different-sizes),
+  so that everything is drawn to fit it.
 - **One wide picture, side by side.** Each shows its part, the first display on
   the left, then the others in the order listed. Under **Hardware
   Configuration**, enter the size of all of them together: for two displays of
@@ -135,7 +172,8 @@ its setting: with 100 and 30, it gets 25. Use 30 for an original Pi Zero W. A
 display that is off doesn't hold up the others.
 
 All displays show the same plugins at the same time. For different plugins on
-each, run one LEDMatrix for each.
+each, [run one LEDMatrix for
+each](DOCKER.md#displays-of-different-sizes).
 
 ## A Pi's own panels, and more
 
@@ -176,7 +214,8 @@ share only scrolling content. It can't use an ESP32.
 different shape, for example 256x32 and 128x64. Make rows, columns, chain length
 and orientation the same.
 
-**Scrolling is jumpy.** Set frames per second to 100, or to the refresh rate
+**Scrolling is jumpy.** Choose the **Device with the panels** first, for values that
+suit it. For a Pi other than a Zero, set frames per second to 100, or to the refresh rate
 shown in the status line. Then run the [stream test](#the-stream-test) to see
 whether the network is the cause. A cable to the Pi is the surest cure. On Wi-Fi
 in our tests, 90 to 100 frames per second lost under 1% of frames, and pauses of
@@ -228,8 +267,14 @@ For [several displays](#several-displays), `more_displays` lists the others and
 **Frame rate.** `fps` is how often frames are sent while something moves. Scroll
 speeds are worked out from it as they are from a panel's refresh rate: whole
 pixels per frame. With the default, 100, a ticker set to 100 pixels per second
-moves 1 pixel at a time. At 30 it moves 3 at a time, and at 60 it moves 3 at a
-time every second frame. A picture that isn't changing is sent once a second.
+moves 1 pixel at a time. At 60 it moves 3 at a time every second frame. Below 40,
+text moves at most 2 pixels at a time and is therefore slower: it has to stay
+legible. `scroll_step`, **Scrolling text** on the Display tab, sets that limit
+yourself: with 1, text is easiest to read and never moves faster than `fps` pixels
+per second. With displays at different rates, both limits count for the fastest
+one; the others skip frames, so text moves further each time there. Give displays
+that should show tickers the same rate. A Pi that also uses its own panels keeps
+to their refresh rate, and has no such setting. A picture that isn't changing is sent once a second.
 
 **Brightness.** The dim schedule on the server also dims the display. The Pi's
 own schedules are not used while it shows the server's picture.

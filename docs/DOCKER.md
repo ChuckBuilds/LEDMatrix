@@ -20,7 +20,7 @@ step 1 here, and its steps 2 and 3 once the container runs.)
    picture of another LEDMatrix", enter the server's address, save, and restart
    the display. The panel now says "No signal" and shows the Pi's address.
 2. On the server, save [`docker/compose.yaml`](../docker/compose.yaml), set your
-   time zone and the Pi's address in it, and start it:
+   time zone, the Pi's address and what kind of device it is in it, and start it:
 
    ```bash
    docker compose up -d
@@ -37,11 +37,32 @@ To move an existing setup, make a backup on the Pi (Backup & Restore) and
 restore it in the container's web interface. Then enter the display's address
 again under Display: the backup has the Pi's settings.
 
-`TZ` and `LEDMATRIX_DISPLAY_ADDRESS` are only used on the very first start.
+`TZ`, `LEDMATRIX_DISPLAY_ADDRESS` and `LEDMATRIX_DISPLAY_DEVICE` are only used on
+the very first start.
 After that the settings are in `config/config.json`, as on a Pi.
 
 The Overview tab shows the processor and memory use of the container, not of the
 whole computer. Settings that only matter for panels on a Pi are hidden.
+
+## Displays of different sizes
+
+Displays that show the same picture must be the same size: a picture made for one
+size can't be read when it is shrunk to another. **Matching sizes are the simplest
+choice**: one LEDMatrix, and the displays stay in step.
+
+For displays of different sizes, or with different plugins, run one LEDMatrix for
+each. [`docker/compose.two-displays.yaml`](../docker/compose.two-displays.yaml) does
+that for two. Each draws for its own display, so text and logos fit, and has its own
+web page, on ports 5000 and 5001. An existing setup made with `compose.yaml` goes on
+as the first one; stop it before you start this file. Keep in mind that:
+
+- the two don't change screens at the same moment;
+- plugins and settings are set up twice. A backup from the first (Backup & Restore)
+  can be restored in the second; then enter the second display's address and size
+  again;
+- each took 110 to 140 MB of memory in our tests;
+- every `docker compose` command, such as an update, needs the same
+  `-f compose.two-displays.yaml`. Without it, Docker uses `compose.yaml`.
 
 ## Updates
 
@@ -50,7 +71,10 @@ docker compose pull && docker compose up -d
 ```
 
 The web interface has no button for this in Docker, and there are no weekly
-automatic updates. Update plugins in the Plugin Manager. To stay on one version,
+automatic updates. With two displays:
+`docker compose -f compose.two-displays.yaml pull`, then the same with `up -d`.
+
+Update plugins in the Plugin Manager. To stay on one version,
 put it in `compose.yaml` instead of `latest`, without the `v`:
 `ghcr.io/chuckbuilds/ledmatrix:3.11.0`.
 
@@ -77,6 +101,18 @@ docker compose start
 ```
 
 If you mounted a folder instead, copy that folder.
+
+With two displays, stop and start both with `-f compose.two-displays.yaml`, and
+between that copy the second volume too:
+
+```bash
+docker compose -f compose.two-displays.yaml stop
+for volume in ledmatrix ledmatrix-2; do
+  docker run --rm -v $volume:/data -v "$PWD":/backup debian \
+    tar czf /backup/$volume.tar.gz -C /data .
+done
+docker compose -f compose.two-displays.yaml start
+```
 
 ## Build it yourself
 

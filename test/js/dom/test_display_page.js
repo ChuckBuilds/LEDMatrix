@@ -228,7 +228,8 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
          && $('network_both_note').style.display === (role === 'panels_and_network' ? '' : 'none')
          && $('network_receiver_settings').style.display === receiver);
     ok(`"${role}" ${role === 'network' ? 'hides' : 'shows'} the settings of panels here`,
-       root().hasAttribute('data-no-panels') === (role === 'network'));
+       root().hasAttribute('data-no-panels') === (role === 'network')
+         && root().hasAttribute('data-own-pace') === (role === 'panels_and_network'));
   }
   ok('a new role applies the filter box again', filtered > 0, filtered);
   ok('its status is drawn as text', $('network_display_status').textContent === HOSTILE
@@ -258,9 +259,36 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   fireIntervals(); await tick(20);
   ok('the offer goes once they match', match.textContent === '', match.textContent);
 
+  // ── the device with the panels ──────────────────────────────────────────
+  const device = $('network_device'), note = $('network_device_note');
+  device.value = 'pi-zero'; fire(device, 'change');
+  ok('a device fills in what suits it', $('network_fps').value === '30' && $('network_scroll_step').value === '1');
+  ok('...and says how well it is known', /Tested by/.test(note.textContent) && !note.querySelector('button')
+     && /docs\/NETWORK_DISPLAY.md$/.test(note.querySelector('a').href), note.textContent);
+  $('network_fps').value = '60'; fire($('network_fps'), 'change');
+  ok('...too many frames for it are pointed out', /too fast/.test(note.textContent), note.textContent);
+  note.querySelector('button').click();
+  ok('...and can be put back', $('network_fps').value === '30' && !note.querySelector('button'));
+  device.value = ''; fire(device, 'change');
+  $('network_address').value = 'pi'; fire($('network_address'), 'input');
+  networkAnswer.data.device = 'pi-4'; networkAnswer.data.address = 'other'; fireIntervals(); await tick(20);
+  ok('what another display runs on is not offered', !note.querySelector('button'), note.textContent);
+  networkAnswer.data.address = 'pi'; fireIntervals(); await tick(20);
+  const offered = note.querySelector('button');
+  ok('a display that says what it is offers its settings', offered && /Raspberry Pi 4/.test(offered.textContent), note.textContent);
+  offered.click();
+  ok('...which are filled in', device.value === 'pi-4' && $('network_fps').value === '100');
+  device.value = ''; fire(device, 'change');
+  ok('...again when it is not chosen', !!note.querySelector('button'));
+  delete networkAnswer.data.device;
+  $('network_address').value = 'new'; fire($('network_address'), 'input'); fireIntervals(); await tick(20);
+  ok('...but not for another address', !note.querySelector('button'), note.textContent);
+  $('network_fps').value = '30'; device.value = ''; fire(device, 'change');
+  ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
+
   // ── displays that run WLED ──────────────────────────────────────────────
   wledDisplays = [{ address: 'a', name: HOSTILE, version: '16.1.0', width: 128, height: 32, signal: 98,
-                    free_memory: 180676, uptime: 7200, receiving: true, brightness: 60, can_set_up: true,
+                    free_memory: 180676, uptime: 7200, receiving: true, brightness: 60, can_set_up: true, device: 'esp32-s3-waveshare',
                     problems: [HOSTILE, 'two'] }, { address: 'b', error: 'b is off' }];
   for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
   const cards = $('wled_displays').children;
@@ -282,6 +310,10 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      && /55%/.test(cards[1].textContent) && !cards[1].querySelector('ul') && /b is back/.test(cards[2].textContent),
      $('wled_displays').textContent);
   slider.blur();
+  $('network_address').value = 'a';
+  wledDisplays = [{ address: 'a', device: 'esp32-s3-waveshare', problems: [] }];
+  for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
+  ok('...and so does WLED', /Waveshare/.test(note.textContent), note.textContent);
   wledDisplays = [];
   for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
   ok('...and no card without one', !$('wled_displays').children.length);
