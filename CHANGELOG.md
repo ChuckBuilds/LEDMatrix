@@ -19,6 +19,10 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Fixed: a restart during a plugin installation
+- A plugin from the store is put in place only when all its files have arrived.
+  A restart or power cut half-way used to leave one with files missing.
+
 ### Added: a network display stream test
 - `scripts/stream_test.py` sends a moving test pattern from any computer and
   `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late
