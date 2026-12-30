@@ -1,6 +1,7 @@
 """The Docker image's supervisor and what the web interface asks of it."""
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -235,3 +236,56 @@ def test_updates_point_to_the_image(monkeypatch):
     monkeypatch.setenv("LEDMATRIX_CONTAINER", "1")
     result = system.perform_core_update()
     assert result["status"] == "error" and "docker compose pull" in result["message"]
+
+
+def test_backups_are_kept_on_the_volume(tmp_path, monkeypatch, caplog):
+    from web_interface.blueprints import api_v3
+    monkeypatch.setattr(api_v3, "PROJECT_ROOT", tmp_path / "app")
+    monkeypatch.setenv("LEDMATRIX_CONTAINER", "1")
+    assert api_v3._resolve_backup_export_dir() == tmp_path / "app" / "config" / "backups" / "exports"
+    assert "will delete" not in caplog.text
+
+
+def test_the_temporary_folder_is_emptied_but_for_downloaded_fonts(image):
+    app, data = image
+    supervisor.prepare(app, data, {})
+    tmp = data / "tmp"
+    (tmp / "half a plugin" / "lib").mkdir(parents=True)
+    (tmp / "plugin.zip").write_text("half")
+    (tmp / "link").symlink_to(data / "config")
+    (tmp / "ledmatrix_fonts").mkdir()
+    (tmp / "ledmatrix_fonts" / "a.ttf").write_text("font")
+    supervisor.prepare(app, data, {})
+    assert [p.name for p in tmp.iterdir()] == ["ledmatrix_fonts"]
+    assert (tmp / "ledmatrix_fonts" / "a.ttf").exists()
+    assert (data / "config" / "config.json").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may delete anything")
+def test_a_temporary_folder_that_cannot_be_emptied_stops_the_start(image):
+    app, data = image
+    supervisor.prepare(app, data, {})
+    locked = data / "tmp" / "locked"
+    locked.mkdir()
+    (locked / "file").write_text("")
+    locked.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            supervisor.prepare(app, data, {})
+    finally:
+        locked.chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")
+def test_a_temporary_folder_that_cannot_be_written_stops_the_start(image):
+    app, data = image
+    supervisor.prepare(app, data, {})
+    tmp = data / "tmp"
+    (tmp / "ledmatrix_fonts").mkdir()  # kept, so nothing else would notice
+    tmp.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError) as stopped:
+            supervisor.prepare(app, data, {})
+        assert stopped.value.filename == str(tmp)
+    finally:
+        tmp.chmod(0o700)
