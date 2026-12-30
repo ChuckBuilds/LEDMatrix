@@ -18,7 +18,7 @@ qualifying purchases**, at no extra cost to you. The other links are ordinary on
 | Runs the plugins | Raspberry Pi 4, 2 GB or more | A PC, NAS or home server you have: [Docker](DOCKER.md) | The same |
 | Drives the panels | The same Pi, with a Bonnet | Any Pi, also an original Zero W, with a Bonnet | An ESP32-S3 board with a HUB75 socket |
 | Panels | Two 64x32 | Two 64x32 | Two 64x32 |
-| Power for the panels | 5 V, 10 A | 5 V, 10 A | 5 V, 10 A |
+| [Power](#power) | 5 V, 10 A | 5 V, 10 A | 5 V, 10 A |
 | Also | Micro-SD card | Micro-SD card | USB data cable |
 | Scrolling text | Smoothest | Smoothest; slower on a Zero W | Good when slow |
 
@@ -73,14 +73,65 @@ chain for each row gives the steadiest picture.
 
 | Part | For |
 |---|---|
-| [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | Two to six panels, depending on their size and brightness |
-| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One 64x32 panel, or two that are never very bright |
+| [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | One or two panels, with room to spare |
+| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One panel, not at full brightness |
+| 5 V, 15 A or more, with screw terminals | Three panels or more |
 | A USB power supply for the Pi | Only when your adapter board doesn't power the Pi. The Adafruit Bonnet does |
 
-**How much is enough?** A 64x32 panel can take up to 4 A when it is all white at full
-brightness, and a 64x64 panel up to 8 A. Scores and clocks need far less. If the picture
-dims or the board restarts when it gets bright, the supply is too weak. It must be 5 V:
-12 V destroys the panels.
+It must be **5 V**: 12 V destroys the panels. More amps than you need do no harm; the
+panels take only what they use.
+
+**How many amps?**
+
+> **4 A for each panel + 2 A for the Pi**
+
+| Panels (64x32, 64x64 or 96x48) | Worst case | Buy |
+|---|---|---|
+| 1 | 6 A | 10 A |
+| 2 | 10 A | 10 A |
+| 3 | 14 A | 15 A |
+| 4 | 18 A | 20 A |
+| 6 | 26 A | 30 A |
+
+That is enough for an all white picture at full brightness, so no setting and no plugin can
+overload it. For another panel, use the maximum its maker states instead of 4 A. For a Pi 5,
+count 5 A, or give it its own supply.
+
+With three panels or more, run the power cables from the supply straight to the panels, not
+through the Bonnet's round socket: its maker states no limit for it, and suggests a 4 A
+supply.
+
+<details>
+<summary>The calculation, and what you really use</summary>
+
+```text
+amps = panels x 4 x light(brightness) x picture  +  Pi
+light(brightness) = ((brightness + 16) / 116)³
+```
+
+- **Panels, not pixels.** A panel lights only two of its rows at a time, very quickly one
+  after the other. So a 64x64 panel takes no more than a 64x32 one, it is just less bright.
+  Makers state 2.5 to 4 A for [64x32](https://www.adafruit.com/product/2278),
+  [64x64](https://www.adafruit.com/product/3649) and
+  [96x48](https://www.waveshare.com/wiki/RGB-Matrix-P2.5-96x48-F) panels.
+- **Brightness** counts for more than you would think, because LEDMatrix's panel library
+  follows the way eyes see. (WLED on an ESP32 has its own brightness: count 100%.)
+
+  | Brightness setting | 100% | 90% | 80% | 70% | 50% |
+  |---|---|---|---|---|---|
+  | Light, and so amps | 100% | 76% | 57% | 41% | 18% |
+
+- **Picture** is how much of it is lit: 1 for all white. Scores and clocks on black are
+  far below that.
+- **Pi:** a Pi 4 takes 0.6 A when idle and about 1.25 A at most
+  ([Raspberry Pi](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply)).
+
+Two panels at 80%, all white, with a Pi 4: 2 x 4 x 0.57 + 1.25 = 5.8 A. This is calculated,
+not measured. Buy for the worst case all the same: someone will turn the brightness up.
+</details>
+
+**Too weak?** The picture dims or the Pi restarts when it gets bright. The **Tools** tab says
+whether the Pi gets enough power.
 
 ### Small parts
 
