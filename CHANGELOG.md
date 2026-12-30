@@ -19,6 +19,10 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Security
+- `urllib3` 2.8.0 and `werkzeug` 3.1.9 are now the oldest versions accepted: they
+  fix published vulnerabilities.
+
 ### Added: a network display stream test
 - `scripts/stream_test.py` sends a moving test pattern from any computer and
   `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late

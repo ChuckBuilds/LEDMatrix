@@ -27,7 +27,7 @@ thread get 3-4x cheaper too.
 removes the keys listed here: anything it does not know about is left alone.
 """
 
-from typing import Any, Dict
+from typing import Any
 from urllib.parse import urlsplit
 
 # Per level of the payload, the keys removed. Kept deliberately explicit:

@@ -1987,7 +1987,7 @@ def _standalone_render_starlark_app(app_id: str) -> Tuple[bool, int, Optional[st
         return False, 502, f"Pixlet failed (exit {result.returncode}): {result.stderr.strip()}"
     except subprocess.TimeoutExpired:
         return False, 504, "Render timed out after 30s"
-    except Exception as e:
+    except Exception:
         logger.exception("Starlark render failed for %r", app_id)
         return False, 500, "Render error"
 def _write_starlark_manifest(manifest: Dict[str, Any]) -> bool:
