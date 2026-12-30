@@ -48,14 +48,7 @@ def web(monkeypatch):
             pass
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    ask = find.wled._ask
-    monkeypatch.setattr(find.wled, "_ask", lambda address, path, **kw: ask(address, path, **kw)
-                        if ":" in address else ask_at(f"{address}:{server.server_port}", path))
-
-    def ask_at(address, path):
-        import urllib.request
-        with urllib.request.urlopen(f"http://{address}/json/{path}", timeout=3) as answer:
-            return json.loads(answer.read())
+    monkeypatch.setattr(find.wled, "HTTP_PORT", server.server_port)
     yield says, server.server_port
     server.shutdown()
     server.server_close()
@@ -97,33 +90,30 @@ def test_a_web_server_that_never_finishes_does_not_hold_up_the_search(monkeypatc
         stop.set()
 
 
-def test_an_answer_that_trickles_in_is_given_up(monkeypatch):
+@pytest.mark.parametrize("start", [b"", b"HTTP/1.1 200 OK\r\nX: ", b"HTTP/1.1 200 OK\r\n\r\n"])
+def test_an_answer_that_trickles_in_is_cut_off(monkeypatch, start):
+    """Whether it is the status line, a header or the body that never ends."""
     monkeypatch.setattr(find.wled, "MAX_SECONDS", 0.3)
+    closed = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setattr(find.wled, "HTTP_PORT", server.getsockname()[1])
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.end_headers()
-            try:
-                while True:
-                    self.wfile.write(b" ")
-                    time.sleep(0.05)
-            except OSError:
-                pass
-
-        def log_message(self, *_args):
-            pass
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    get = find.wled.requests.Session.request
-    monkeypatch.setattr(find.wled.requests.Session, "request", lambda self, method, url, **kw: get(
-        self, method, url.replace("127.0.0.1", f"127.0.0.1:{server.server_port}"), **kw))
-    try:
+        def trickle():
+            connection, _ = server.accept()
+            with connection:
+                try:
+                    connection.sendall(start)
+                    while True:
+                        connection.sendall(b"1")
+                        time.sleep(0.02)
+                except OSError:
+                    closed.set()
+        threading.Thread(target=trickle, daemon=True).start()
+        begin = time.monotonic()
         with pytest.raises(find.wled.WledError, match="too slowly"):
             find.wled.ask_info("127.0.0.1")
-    finally:
-        server.shutdown()
-        server.server_close()
+        assert time.monotonic() - begin < 3
+        assert closed.wait(5)
 
 
 def free_udp_port():
