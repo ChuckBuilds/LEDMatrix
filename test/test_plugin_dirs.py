@@ -253,6 +253,21 @@ class TestListings:
 
 
 class TestIndex:
+    def test_a_folder_that_may_not_be_opened_leaves_the_others(self, tmp_path, monkeypatch):
+        """Path.is_file() raises for it, which used to stop every plugin."""
+        _plugin(tmp_path, "good", "good")
+        _plugin(tmp_path, "locked", "locked")
+        is_file = Path.is_file
+
+        def refuse(self, **kwargs):
+            if self.parent.name == "locked":
+                raise PermissionError(13, "Permission denied", str(self))
+            return is_file(self, **kwargs)
+        monkeypatch.setattr(Path, "is_file", refuse)
+        index = PluginDirectoryIndex.scan(tmp_path)
+        assert list(index.plugins()) == ["good"]
+        assert {e.name: e.status for e in index.entries}["locked"] == ManifestStatus.UNREADABLE
+
     def test_each_manifest_is_read_once_per_scan(self, tree, monkeypatch):
         reads = []
         real = plugin_dirs._read_entry

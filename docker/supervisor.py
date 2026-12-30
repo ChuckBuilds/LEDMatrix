@@ -265,6 +265,11 @@ def prepare(app, data, environ):
     version = f'python{sys.version_info.major}.{sys.version_info.minor}'
     (data / 'python' / 'lib' / version / 'site-packages').mkdir(parents=True, exist_ok=True)
 
+    # Empty again on every start. Temporary files are kept on the volume (see
+    # main()), and what is left there after a stop is of no use to anyone.
+    shutil.rmtree(data / 'tmp', ignore_errors=True)
+    (data / 'tmp').mkdir(exist_ok=True)
+
     config = data / 'config' / 'config.json'
     if config.exists():
         return
@@ -289,6 +294,10 @@ def main():
         sys.exit(f'{exc.filename} is not writable by user {os.getuid()}. Give that user the '
                  f'folder you mounted on {DATA}, or run the container as its owner '
                  '(user: "UID:GID" in compose.yaml). See docs/DOCKER.md.')
+    # Plugins are unpacked in the temporary folder and then moved. With SELinux,
+    # a file moved from the container to the volume keeps the label of this
+    # container, and the next one, after an update, can't read it.
+    os.environ['TMPDIR'] = str(DATA / 'tmp')
     services = {name: Service(name, [sys.executable, '-u', *command], APP)
                 for name, command in COMMANDS.items()}
     server = _Server(SOCKET, services)
