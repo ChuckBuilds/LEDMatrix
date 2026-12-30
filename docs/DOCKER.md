@@ -64,10 +64,10 @@ control a display from Home Assistant, see
 [MQTT and Home Assistant](../integrations/mqtt_bridge/README.md).
 
 1. In Settings > Apps, open the app store, then Repositories in the menu at the top
-   right, and add this address, including the part after `#`:
+   right, and add this address:
 
    ```text
-   https://github.com/ChuckBuilds/LEDMatrix#home-assistant
+   https://github.com/ChuckBuilds/home-assistant-apps
    ```
 
 2. Install LEDMatrix from the store and start it. The first time, this downloads about
@@ -241,5 +241,5 @@ On every start it copies the image's own fonts, plugins and config templates to
 change it, and publishes it on a release. A pre-release doesn't move `latest`.
 Tests: `test/test_docker.py`.
 
-What Home Assistant, Unraid and Proxmox need is in
-[`installers/`](../installers/README.md).
+What Proxmox needs is in [`installers/`](../installers/README.md), which also says where
+the Home Assistant app and the Unraid template are.

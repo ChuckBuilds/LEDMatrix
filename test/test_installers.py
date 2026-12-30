@@ -1,7 +1,7 @@
-"""installers/: the same Docker image for Home Assistant and Proxmox."""
+"""installers/: the same Docker image on Proxmox. Home Assistant and Unraid have their own repositories."""
 import re
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 import yaml
@@ -10,8 +10,6 @@ from src.common import container
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLERS = ROOT / "installers"
-APP = INSTALLERS / "home-assistant" / "ledmatrix"
-PUBLISH = INSTALLERS / "publish_home_assistant.sh"
 PROXMOX = (INSTALLERS / "proxmox" / "ledmatrix.sh").read_text()
 COMPOSE = yaml.safe_load((ROOT / "docker" / "compose.yaml").read_text())["services"]["ledmatrix"]
 
@@ -59,19 +57,8 @@ def test_the_proxmox_update_command_is_where_pct_exec_looks():
     assert "cat > /usr/bin/update <<" in PROXMOX and "chmod 755 /usr/bin/update" in PROXMOX
 
 
-def test_home_assistant_leaves_only_what_is_made_again_out_of_backups():
-    excluded = yaml.safe_load((APP / "config.yaml").read_text())["backup_exclude"]
-
-    def left_out(name):  # as the Supervisor does it
-        path = PurePosixPath("/data/addons/data/a1b2c3d4_ledmatrix") / name
-        return any(path.match(pattern) for pattern in excluded)
-
-    assert left_out("cache") and left_out("tmp")
-    assert not any(map(left_out, ("config", "plugins", "plugins/weather/cache", "python", "uploads")))
-
-
 @pytest.mark.parametrize("host, file", [
-    ("Home Assistant", APP / "Dockerfile"),
+    ("Home Assistant", None),  # its Dockerfile is in home-assistant-apps
     ("Proxmox", INSTALLERS / "proxmox" / "ledmatrix.sh"),
     ("Unraid", None),  # sets it itself
 ])
@@ -82,38 +69,3 @@ def test_the_web_interface_says_how_to_update_there(host, file, monkeypatch):
     assert host in container.update_message() and "docker" not in container.update_message()
     monkeypatch.delenv("HOST_OS")
     assert "docker compose pull" in container.update_message()
-
-
-@pytest.fixture
-def target(tmp_path):
-    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "target")], check=True)
-    return tmp_path / "target"
-
-
-def publish(target, version):
-    return subprocess.run([str(PUBLISH), version, str(target)], capture_output=True, text=True,
-                          env={"PATH": "/usr/local/bin:/usr/bin:/bin", "SKIP_IMAGE_CHECK": "1"})
-
-
-def published(target, path):
-    return subprocess.run(["git", "-C", str(target), "show", f"home-assistant:{path}"],
-                          capture_output=True, text=True, check=True).stdout
-
-
-def test_publishing_the_home_assistant_app(target):
-    for version, image in (("v3.11.0", "3.11.0"), ("3.11.0-1", "3.11.0"), ("3.12.0", "3.12.0")):
-        done = publish(target, version)
-        assert done.returncode == 0, done.stderr
-        config = yaml.safe_load(published(target, "ledmatrix/config.yaml"))
-        assert config["version"] == version.removeprefix("v")
-        assert f"ARG IMAGE=ghcr.io/chuckbuilds/ledmatrix:{image}\n" in published(target, "ledmatrix/Dockerfile")
-    assert yaml.safe_load(published(target, "repository.yaml"))["name"]
-    assert "Nothing changed" in publish(target, "3.12.0").stdout
-    files = subprocess.run(["git", "-C", str(target), "ls-tree", "-r", "home-assistant"],
-                           capture_output=True, text=True, check=True).stdout
-    assert re.search(r"^100755 .*\tledmatrix/start\.sh$", files, re.M)
-
-
-@pytest.mark.parametrize("version", ["", "latest", "3.11", "3.11.0-beta", "3.11.0;x"])
-def test_only_a_version_is_published(target, version):
-    assert publish(target, version).returncode != 0
