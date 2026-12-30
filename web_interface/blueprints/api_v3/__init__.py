@@ -36,6 +36,7 @@ from urllib.parse import urlparse, urlunparse
 logger = logging.getLogger(__name__)
 # Import new infrastructure
 from web_interface import git_index_lock
+from src.common.container import in_container
 from src.web_interface.api_helpers import (success_response, error_response,
                                            exception_error_response, validate_request_json)
 from src.web_interface.errors import ErrorCode
@@ -1583,6 +1584,8 @@ def _resolve_backup_export_dir() -> Path:
     """
     preferred = PROJECT_ROOT.parent / "ledmatrix-backups"
     fallback = PROJECT_ROOT / "config" / "backups" / "exports"
+    if in_container():  # config/ is on the volume, which outlives the container
+        return fallback
     try:
         preferred.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=preferred, prefix=".writetest-"):
