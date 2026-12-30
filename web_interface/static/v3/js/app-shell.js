@@ -746,7 +746,7 @@ function markPanelLoadFailed(event) {
 
                     const existingTabs = pluginTabsNav.querySelectorAll('.plugin-tab');
                     debugLog(`[FULL] Removing ${existingTabs.length} existing plugin tabs`);
-                    existingTabs.forEach(tab => tab.remove());
+                    existingTabs.forEach(tab => { tab.remove(); });
 
                     debugLog('[FULL] Adding tabs for plugins:', pluginsToShow.map(p => p.id));
                     pluginsToShow.forEach(plugin => {
@@ -845,7 +845,6 @@ function markPanelLoadFailed(event) {
         // ===== Display preview (Overview tab and the floating preview) =====
         
         function updateDisplayPreview(data) {
-            const preview = document.getElementById('displayPreview');
             const stage = document.getElementById('previewStage');
             const img = document.getElementById('displayImage');
             const canvas = document.getElementById('gridOverlay');

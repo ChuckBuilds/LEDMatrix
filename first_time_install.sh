@@ -1639,7 +1639,6 @@ SUDOERS_FILE="/etc/sudoers.d/ledmatrix_web"
 SUDOERS_TMP=$(mktemp "${TMPDIR:-/tmp}/ledmatrix_web_sudoers.XXXXXX")
 
 # Get command paths
-PYTHON_PATH=$(which python3)
 SYSTEMCTL_PATH=$(which systemctl)
 REBOOT_PATH=$(which reboot)
 POWEROFF_PATH=$(which poweroff)

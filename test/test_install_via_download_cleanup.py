@@ -6,6 +6,7 @@ the system temp dir on every failed attempt. Cleanup now lives in ``finally``.
 """
 
 import io
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
@@ -57,9 +58,9 @@ def test_extract_dir_removed_when_the_move_fails(tmp_path):
 
 
 def test_extract_dir_removed_on_success(tmp_path):
-    # shutil.move patched to a no-op: the extracted tree stays in temp and
+    # shutil.move patched to a copy: the extracted tree stays in temp and
     # must still be cleaned up.
-    ok, created = _run(tmp_path, move_side_effect=lambda *a, **k: None)
+    ok, created = _run(tmp_path, move_side_effect=shutil.copytree)
 
     assert ok is True
     assert len(created) == 1

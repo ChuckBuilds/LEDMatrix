@@ -19,6 +19,10 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Fixed: a restart during a plugin installation
+- A plugin from the store is put in place only when all its files have arrived.
+  A restart or power cut half-way used to leave one with files missing.
+
 ### Added: a network display stream test
 - `scripts/stream_test.py` sends a moving test pattern from any computer and
   `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late
@@ -79,12 +83,22 @@ accepts both, but the store flags the old spelling as deprecated
 - In Docker, WiFi setup, power buttons and in-place updates are hidden.
 - New: `GET /api/v3/display/network`, module `src.frame_stream.status`.
 
+### Security
+- `urllib3` 2.8.0 and `werkzeug` 3.1.9 are now the oldest versions accepted: they
+  fix published vulnerabilities.
+
 ### Added: Docker image (beta)
 - `docker/` builds an image that runs the plugins and the web interface on a PC,
   NAS or home server and sends the picture to a network display. Settings,
   plugins and uploads live in one volume. Releases publish it as
   `ghcr.io/chuckbuilds/ledmatrix`. See [docs/DOCKER.md](docs/DOCKER.md).
 - New module: `src.common.container` (whether we run from that image).
+
+### Fixed: plugins after an update of the Docker image
+- With SELinux (Fedora, Red Hat), plugins installed from the store could not be
+  read any more once the container was replaced. Temporary files are now kept on
+  the volume.
+- One plugin folder that can't be read no longer stops all the other plugins.
 
 ### Added: a Pi that shows another LEDMatrix's picture
 - `display.receiver` in `config.json` makes the display service show the picture
