@@ -274,6 +274,36 @@ Controls how long each screen stays visible in seconds before switching to the n
 }
 ```
 
+## Several rows, and long chains
+
+A chain is a row of panels, each connected to the next. **Chain Length** counts the panels in
+it. For panels above each other there are two ways:
+
+**With a board that has several outputs**, such as the Triple Bonnet: one chain for each row.
+Set **Parallel** to the number of rows, up to 3, and **Chain Length** to the panels in one
+row. This gives the higher refresh rate.
+
+**With a single output**, such as the Adafruit Bonnet: **Parallel** stays at 1; anything else
+is refused. Connect all panels as one long chain, and fold it with `pixel_mapper_config`,
+which is in the **Config Editor** tab under `display` → `hardware`:
+
+| Layout of 64x32 panels | Chain Length | `pixel_mapper_config` | Wiring |
+|---|---|---|---|
+| 2, one above the other (64x64) | 2 | `"V-mapper"` | The Pi connects to the **bottom** panel. Both the right way up |
+| 4, as 2 x 2 (128x64) | 4 | `"U-mapper"` | The Pi connects to the **top** row. The chain goes on into the bottom row, whose panels are **upside down** |
+
+Rows and columns stay those of one panel. We took this from the panel library's code and
+haven't built these two layouts ourselves.
+
+**Long chains.** People on our Discord run 5 and even 11 panels in one row. What helps:
+
+- Start with two or three panels, and add more when those work.
+- The longer the chain, the lower the refresh rate. If it flickers, lower **PWM Bits** to 8
+  or 7. If the far end shows garbage, raise **GPIO Slowdown** by one.
+- Give every panel its power [straight from the supply](HARDWARE.md#power).
+- One screen can look lost on a very wide display.
+  [Vegas mode](ADVANCED_FEATURES.md#1-vegas-scroll-mode) fills it.
+
 ## Troubleshooting Display Settings
 
 **Display is blank or shows garbage:**

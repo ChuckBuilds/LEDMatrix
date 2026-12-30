@@ -2,6 +2,30 @@
 
 This guide helps you migrate from older versions of LEDMatrix to the latest version.
 
+## From a version without plugins
+
+Before version 3.0 (December 2025), everything was built in. If your web interface has no
+**Plugin Manager** tab, you have such a version. Its settings for sports, weather and so on
+don't fit the plugins, so install afresh and keep the old folder to look things up:
+
+1. Write down your panel settings: rows, columns, chain length, hardware mapping, GPIO
+   slowdown, and whatever you changed against flicker. They are in the old `config.json`
+   under `display`.
+2. Connect over SSH, stop the old version and rename its folder:
+
+   ```bash
+   sudo systemctl stop ledmatrix ledmatrix-web
+   mv ~/LEDMatrix ~/LEDMatrix-old
+   ```
+
+3. Run the [installer](GETTING_STARTED.md#5-install-ledmatrix).
+4. Enter your panel settings on the **Display** tab, and
+   [add the plugins](GETTING_STARTED.md#7-add-plugins) you want. Your old API keys are in
+   `~/LEDMatrix-old/config/config_secrets.json`.
+5. When everything works: `sudo rm -rf ~/LEDMatrix-old`
+
+On an SD card that is years old, a [new card](PREPARE_SD_CARD.md) is the better choice.
+
 ## Breaking Changes
 
 ### Script Path Reorganization

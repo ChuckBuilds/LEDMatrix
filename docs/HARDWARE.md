@@ -55,19 +55,40 @@ good start.
 > work here. Panels bought at different times may not match. Panels from AliExpress have
 > worked for us too, but are more of a gamble.
 
+**Reported to work.** By us or by people on our Discord, with these settings. Shops change
+what they send under the same name, so this is no guarantee.
+
+| Panel | E line | Settings that differ from the defaults |
+|---|---|---|
+| 64x32, 5 mm, from AliExpress | Not needed | None |
+| [128x64, 2 mm, from AliExpress](https://www.aliexpress.us/item/3256801771993603.html) | To "8" | Rows 64, Columns 128, LED RGB Sequence BGR |
+| Adafruit 128x64, 2 mm (product 6484) | To "8" | Rows 64, Columns 128 |
+| Adafruit 64x64 | To "8" | Rows 64 |
+| Waveshare 96x48, both versions | To "8" | [See below](#settings-for-the-waveshare-96x48) |
+| 64x32 sold as "1/32 scan" | To "8" | [Special settings](TROUBLESHOOTING.md#only-the-top-half-of-a-64x32-panel-lights-up); not everyone got them to work |
+
+Got another one working? Tell us on [Discord](https://discord.gg/RdrC37rEag): the shop, the
+print on the back, and your settings.
+
+**Do two panels match?** Before you put panels from different orders in one chain, compare
+their backs: the print, the numbers on the chips, and the labels at the socket (`R1`, `G1`,
+`B1` and so on). If any of these differ, the panels may need different settings, and one
+chain can have only one set. Try each panel alone first.
+
 ### Adapter boards
 
 They connect a Pi to the panels. An ESP32 board from the list above doesn't need one.
 
-| Board | Chains | **Hardware Mapping** | E line |
-|---|---|---|---|
-| [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211): start here | 1 | `adafruit-hat` | Solder a jumper |
-| [Adafruit Triple LED Matrix Bonnet](https://www.adafruit.com/product/6358) | 3 | `regular` | Switch |
-| [Seengreat adapter board](https://amzn.to/3KsnT3j) | 1 | `regular` | See its guide |
-| [Electrodragon board](https://www.electrodragon.com/product/rgb-matrix-panel-drive-board-raspberry-pi/) | 3 | `regular` | See the picture [below](#the-e-address-line) |
+| Board | Chains | **Hardware Mapping** | E line | Powers the Pi and panels |
+|---|---|---|---|---|
+| [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211): start here | 1 | `adafruit-hat` | Solder a jumper | Yes |
+| [Adafruit Triple LED Matrix Bonnet](https://www.adafruit.com/product/6358) | 3 | `regular` | Switch | **No**: the Pi needs its USB supply, and the panels a cable straight from theirs |
+| [Seengreat adapter board](https://amzn.to/3KsnT3j) | 1 | `regular` | See its guide | See its guide |
+| [Electrodragon board](https://www.electrodragon.com/product/rgb-matrix-panel-drive-board-raspberry-pi/) | 3 | `regular` | See the picture [below](#the-e-address-line) | See its guide |
 
 A chain is a row of panels, each connected to the next. For panels in several rows, one
-chain for each row gives the steadiest picture.
+chain for each row gives the steadiest picture. How to set that up:
+[Several rows, and long chains](DISPLAY_SETTINGS.md#several-rows-and-long-chains).
 
 ### Power
 
@@ -113,6 +134,10 @@ in the last two columns), or give it its own supply.
 With three panels or more, run the power cables from the supply straight to the panels, not
 through the Bonnet's round socket: its maker states no limit for it, and suggests a 4 A
 supply.
+
+**Two supplies, one for the Pi and one for the panels?** That works well, and helps against
+`under-voltage` warnings. If the picture then flickers at random, connect the minus (GND) of
+both supplies with a short wire. One of our users cured it that way.
 
 <details>
 <summary>The calculation, and what you really use</summary>
@@ -186,6 +211,10 @@ or
 <img width="924" height="316" alt="image" src="https://github.com/user-attachments/assets/fda59057-faca-401b-8d55-f0e360cadbdf" />
 or
 <img width="1363" height="703" alt="image" src="https://github.com/user-attachments/assets/0e833721-1690-4446-a6a9-7c48eed7a633" />
+
+**"8" or "16"?** The Adafruit Bonnet has three pads: E in the middle, "8" and "16" beside it.
+Nearly every panel we know of needs **E joined to "8"**. Join only those two: all three
+together don't work. Still a split picture after soldering to "16"? Change it to "8".
 
 How to set addressable E line on various HATs:
 
