@@ -45,14 +45,14 @@ self.font_manager.register_manager_font(
     manager_id=self.plugin_id,
     element_key=element_key,
     family="press_start",
-    size_px=10,
+    size_px=8,
     color=(255, 255, 255),
 )
 
 font = self.font_manager.resolve_font(
     element_key=element_key,
     family="press_start",
-    size_px=10,
+    size_px=8,   # sharp only at multiples of 8
 )
 self.display_manager.draw_text("Hello", x=10, y=10, font=font)
 ```
@@ -163,7 +163,9 @@ column reads it:
 ## Text measurement
 
 ```python
-width, height, baseline = font_manager.measure_text("Hello", font)
+from src.adaptive_layout import measure_ink
+
+width, height, baseline, y_offset = measure_ink("Hello", font)
 font_height = font_manager.get_font_height(font)
 ```
 
@@ -199,8 +201,6 @@ Current methods:
 | `forget_manager_fonts(manager_id)` | Drop a manager's registrations (core calls it when a plugin unloads) |
 | `resolve_font(element_key, family, size_px, plugin_id=None)` | Get a font, applying overrides and plugin namespacing |
 | `get_font(family, size_px)` | Get a font directly |
-| `get_native_bdf_size(family)` | Native pixel size of a BDF family, or `None` |
-| `measure_text(text, font)` | `(width, height, baseline)` |
 | `get_font_height(font)` | Line height |
 | `register_plugin_fonts(plugin_id, font_manifest)` | Register a plugin's fonts (core calls it at load) |
 | `forget_plugin_fonts(plugin_id)` | Drop a plugin's manifest fonts and their cached objects (core calls it when a plugin unloads) |

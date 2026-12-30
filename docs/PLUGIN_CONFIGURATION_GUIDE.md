@@ -17,7 +17,9 @@ For detailed information, see the sections below.
 
 ### Core System Configuration
 
-The main configuration file (`config/config.json`) now contains only essential system settings:
+The main configuration file (`config/config.json`) holds the system settings and one
+section per plugin. A shortened example (every key is in
+[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md)):
 
 ```json
 {
@@ -54,17 +56,8 @@ The main configuration file (`config/config.json`) now contains only essential s
             "gpio_slowdown": 3
         },
         "display_durations": {
-            "calendar": 30
-        },
-        "use_short_date_format": true
-    },
-    "calendar": {
-        "enabled": false,
-        "update_interval": 3600,
-        "max_events": 5,
-        "show_all_day": true,
-        "date_format": "%m/%d",
-        "time_format": "%I:%M %p"
+            "clock-simple": 30
+        }
     },
     "plugin_system": {
         "plugins_directory": "plugin-repos"
@@ -84,12 +77,8 @@ The main configuration file (`config/config.json`) now contains only essential s
 - **hardware**: LED matrix hardware configuration
 - **runtime**: Runtime display settings
 - **display_durations**: How long each display mode shows (in seconds)
-- **use_short_date_format**: Use short date format
 
-#### 3. Core Components
-- **calendar**: Calendar manager settings (core system component)
-
-#### 4. Plugin System
+#### 3. Plugin System
 - **plugin_system**: Plugin system configuration
   - **plugins_directory**: Directory where plugins are stored (the only one the loader scans)
   - `auto_discover`, `auto_load_enabled`, `development_mode` may still appear in
@@ -100,7 +89,8 @@ The main configuration file (`config/config.json`) now contains only essential s
 ### Plugin Discovery
 
 Plugins are automatically discovered from the `plugin-repos` directory. Each plugin should have:
-- `manifest.json`: Plugin metadata and configuration schema
+- `manifest.json`: Plugin metadata
+- `config_schema.json`: The plugin's settings, which the web interface turns into a form
 - `manager.py`: Plugin implementation
 - `requirements.txt`: Plugin dependencies
 
@@ -110,13 +100,12 @@ Plugins are configured by adding their plugin ID as a top-level key in the confi
 
 ```json
 {
-    "weather": {
+    "ledmatrix-weather": {
         "enabled": true,
-        "api_key": "your_api_key",
-        "update_interval": 1800,
-        "units": "imperial"
+        "location_city": "Dallas",
+        "update_interval": 1800
     },
-    "stocks": {
+    "ledmatrix-stocks": {
         "enabled": true,
         "symbols": ["AAPL", "GOOGL", "MSFT"],
         "update_interval": 600
@@ -168,7 +157,6 @@ The following configuration sections have been removed as they are now handled b
 Only core system components remain in the main configuration:
 - Display hardware settings
 - Schedule settings
-- Calendar manager (core component)
 - Plugin system settings
 
 ## Plugin Development
@@ -197,7 +185,8 @@ plugin-repos/
     "author": "Your Name",
     "entry_point": "manager.py",
     "class_name": "MyPlugin",
-    "display_modes": ["my_plugin"]
+    "display_modes": ["my_plugin"],
+    "compatible_versions": [">=3.9.0"]
 }
 ```
 
@@ -261,7 +250,7 @@ Plugins that render multi-step content (scrolling leaderboards, tickers, etc.) c
 ```
 
 - Set `dynamic_duration.enabled` per plugin to toggle the behaviour.
-- Optional `dynamic_duration.max_duration_seconds` on the plugin overrides the global cap (defined under `display.dynamic_duration.max_duration_seconds`, default 180s).
+- Optional `dynamic_duration.max_duration_seconds` on the plugin sets a cap of its own. The smaller of that and the global cap (`display.dynamic_duration.max_duration_seconds`, default 180s) counts, so in the example above the plugin gets 180 seconds.
 - Plugins should override `supports_dynamic_duration()`, `is_cycle_complete()`, and `reset_cycle_state()` (see `BasePlugin`) to control when a cycle completes.
 
 ## Configuration Tabs

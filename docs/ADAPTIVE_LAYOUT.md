@@ -134,7 +134,8 @@ self.draw_image(flag, box, resample=RESAMPLE_NEAREST)
 Modes: `contain` (letterbox, default), `cover` (crop-to-fill),
 `fill_height` (logo-style), `stretch`. Unlike PIL's `thumbnail()`
 (downscale-only — why imagery stays tiny on big panels) fitting **upscales
-by default**; pass `upscale=False` for the legacy behavior. Results are
+by default**; call `self.layout.fit_image(..., upscale=False)` for the legacy behavior
+(`draw_image()` has no such option). Results are
 cached per (image, box size, options) with a bounded LRU — always pass a
 stable `cache_key` (e.g. `"logo:KC"`) for images you reload. The module
 also exports the Pillow-compat `RESAMPLE_LANCZOS`/`RESAMPLE_NEAREST`

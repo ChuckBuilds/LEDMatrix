@@ -52,9 +52,17 @@ Add a `web_ui_actions` array to your plugin's `manifest.json`:
 - **`step2_prompt`**: Prompt text for step 2 redirect URL input
 - **`step2_button_text`**: Button text for step 2 (defaults to "Complete Authentication")
 
-The status messages shown after an action runs come from the action's
-response (`message`), with built-in fallbacks such as "Action completed
-successfully"; there are no manifest fields for them.
+- **`success_message`** / **`error_message`**: Shown when the script gives no `message`
+  of its own
+- **`step1_message`**: Shown when step 1 of a two-step sign-in is done
+
+What the script exchanges with the web interface:
+
+- Values the user entered arrive as JSON on standard input.
+- JSON printed to standard output becomes the answer; its `message` is shown.
+- It must finish within 60 seconds, or 120 seconds when it gets values or in step 2.
+- With `oauth_flow` the script is imported as a module, so guard code that should run
+  only as a script with `if __name__ == "__main__":`.
 
 ## Action Types
 

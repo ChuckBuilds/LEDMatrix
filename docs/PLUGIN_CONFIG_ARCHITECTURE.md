@@ -101,9 +101,9 @@ save_plugin_config()                          (api_v3/plugin_config.py)
         ├─→ Split "x-secret" fields out; masked/blank secrets are dropped so
         │   an untouched secret keeps its stored value
         ├─→ Deep-merge regular fields into config.json[<id>] (atomic save)
-        ├─→ Merge secrets into config_secrets.json[<id>]
-        └─→ Call the loaded plugin's on_config_change() (and
-            on_enable/on_disable if "enabled" changed)
+        └─→ Merge secrets into config_secrets.json[<id>]
+            (the display service notices the new file and calls the plugin's
+            on_config_change(), or loads or unloads it)
         │
         ▼
 One response for the whole form → notification in the UI
