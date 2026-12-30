@@ -215,6 +215,8 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   }
 
   // ── the network display ─────────────────────────────────────────────────
+  let filtered = 0;
+  root().querySelector('.settings-filter').addEventListener('input', () => { filtered++; });
   for (const [role, output, receiver] of [['network', '', 'none'], ['receiver', 'none', ''],
                                           ['panels_and_network', '', 'none'],
                                           ['panels', 'none', 'none']]) {
@@ -228,6 +230,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     ok(`"${role}" ${role === 'network' ? 'hides' : 'shows'} the settings of panels here`,
        root().hasAttribute('data-no-panels') === (role === 'network'));
   }
+  ok('a new role applies the filter box again', filtered > 0, filtered);
   ok('its status is drawn as text', $('network_display_status').textContent === HOSTILE
      && !$('network_display_status').children.length, $('network_display_status').innerHTML);
   slowNetwork = [];
@@ -270,6 +273,15 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   slider.value = '90'; fire(slider, 'change'); await tick(20);
   ok('...the button and the slider say what to change', JSON.stringify(posted)
      === '[{"address":"a","action":"set_up"},{"address":"a","brightness":90}]', posted);
+  slider.focus();
+  wledDisplays = [{ address: 'c', error: 'c is off' }, Object.assign({}, wledDisplays[0], { signal: 55, problems: [] }),
+                  { address: 'b', error: 'b is back' }];
+  for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
+  ok('...a slider in use stays while the rest is updated', window.document.activeElement === slider && slider.value === '90'
+     && cards.length === 3 && /c is off/.test(cards[0].textContent) && cards[1].contains(slider)
+     && /55%/.test(cards[1].textContent) && !cards[1].querySelector('ul') && /b is back/.test(cards[2].textContent),
+     $('wled_displays').textContent);
+  slider.blur();
   wledDisplays = [];
   for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
   ok('...and no card without one', !$('wled_displays').children.length);

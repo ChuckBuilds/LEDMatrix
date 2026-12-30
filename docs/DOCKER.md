@@ -14,7 +14,7 @@ The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
 
 You need Docker with Compose on the server, and a Pi with LEDMatrix installed and
 its panels working. (With an ESP32, do step 1 of [WLED.md](WLED.md) instead of
-step 1 here.)
+step 1 here, and its steps 2 and 3 once the container runs.)
 
 1. In the Pi's web interface, under Display > Network Display, choose "Shows the
    picture of another LEDMatrix", enter the server's address, save, and restart
@@ -103,7 +103,7 @@ mounted folder (`-v ./data:/data:Z`); a named volume needs nothing.
   That is the server's address, not the container's.
 - Plugins that need the machine's own hardware or network discovery may not
   work with Docker's default network. `network_mode: host` helps with discovery.
-- The Overview page's temperature, disk and memory figures are the server's.
+- The Overview page's temperature and disk figures are the server's.
 - Logs: the Logs tab, or `docker compose logs -f`.
 
 ## If something is wrong

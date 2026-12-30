@@ -170,9 +170,6 @@ def test_the_forms_list_of_displays():
         {"address": "b", "port": 4048, "fps": 30, "width": 32},
         {"address": "c", "port": 4049, "fps": 50}, {"address": "d", "port": 4048, "fps": 100}]
     assert parse_displays("b", [{"address": " b ", "port": "4048", "width": 32}])[0]["width"] == 32
-    assert parse_displays("b 30 128x32")[0] == {
-        "address": "b", "port": 4048, "fps": 30, "size": "128x32"}
-    assert parse_displays("b 64X32")[0]["size"] == "64X32"
     assert parse_displays("") == []
     for bad in ("b x", "b 0", "b 30 4", "b:x", ":4048", ","):
         with pytest.raises(ValueError, match="Can't read"):
@@ -329,32 +326,6 @@ def test_side_by_side_each_gets_its_part(second):
     finally:
         matrix.close()
         first.sock.close()
-
-
-def test_a_display_of_another_size_gets_the_picture_scaled(second):
-    """Whole, in the middle, with its shape kept."""
-    output = NetworkOutput("127.0.0.1", second.port, 60, size=(32, 32))
-    matrix = NetworkMatrix(64, 32, output)
-    try:
-        ready(second)
-        shown = matrix._displays[0].part_of(picture(RED))
-        assert shown.size == (32, 32)
-        assert shown.getbbox() == (0, 8, 32, 24)
-        assert shown.getpixel((16, 16)) == RED
-        canvas = matrix.CreateFrameCanvas()
-        canvas.SetImage(picture(RED))
-        matrix.SwapOnVSync(canvas)
-        assert second.frame() == (0, 0, 0)  # its corner is above the picture
-    finally:
-        matrix.close()
-
-
-def test_sizes():
-    assert network_output(config(type="network", address="a", size="128x32")).size == (128, 32)
-    assert network_output(config(type="network", address="a", size="")).size is None
-    for bad in ("128", "0x32", "wide", 128):
-        with pytest.raises(ValueError, match="size"):
-            network_output(config(type="network", address="a", size=bad))
 
 
 def test_a_slower_display_gets_fewer_frames_and_always_the_last(monkeypatch):
@@ -583,6 +554,18 @@ def test_panels_here_and_network_displays():
     wide = both("side_by_side", output={"more_displays": [{"address": "b", "width": 64}]})
     assert added_width(wide) == 192 and logical_size(wide) == (320, 32)
     assert network_output(wide).parts(192) == [(0, 128), (128, 64)]
+
+
+def test_the_emulator_shows_only_the_panels_here(monkeypatch):
+    wide = config(type=BOTH, address="a", arrangement="side_by_side", width=64)
+    assert added_width(wide) == 64
+    monkeypatch.setenv("EMULATOR", "true")
+    assert added_width(wide) == 0
+
+
+def test_an_impossible_width_is_refused():
+    with pytest.raises(ValueError, match="pixels wide"):
+        network_output(config(type=BOTH, address="a", arrangement="side_by_side", width=2**31))
 
 
 def test_one_wide_picture_cannot_be_double_sided():

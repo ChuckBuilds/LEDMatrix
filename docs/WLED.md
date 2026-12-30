@@ -112,7 +112,8 @@ picture is rotated in LEDMatrix, which then can't tell how the panels stand.
 | --- | --- |
 | The panel shows a WLED effect, not LEDMatrix | Check the address, that **Receive UDP realtime** is on, and that the server can reach UDP port 4048 on the board. Guest networks and VLANs often block it |
 | Colours look washed out | Choose **Correct these in WLED** (step 3) |
-| No card for the board on the Display tab | The server can't open the board's web page (TCP port 80), or the settings aren't saved yet |
+| The board's card says it can't be reached | The server can't open the board's web page (TCP port 80) |
+| No card for the board on the Display tab | The network display settings aren't saved yet, or can't be used: see the status line above |
 | Dark parts disappear | Raise WLED's brightness slider: low brightness costs detail in dark colours |
 | The picture is scrambled or cut into halves | Rows x columns in WLED, or the panel settings in LEDMatrix, don't match how the panels stand |
 | Upside down | **1st LED**: Bottom and Right (step 3) |

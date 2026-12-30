@@ -10,6 +10,7 @@ import re
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 
 import requests
+import urllib3
 
 from src.display_geometry import compose_pixel_mapper_config
 
@@ -85,7 +86,7 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None) -> Dict
             if len(body) > MAX_ANSWER:
                 raise WledError(f"{address} sent an answer that is too long.")
             found = json.loads(body)
-    except (requests.RequestException, OSError) as e:
+    except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as e:
         raise WledError(f"{address} can't be reached over HTTP.") from e
     except (ValueError, RecursionError) as e:
         raise WledError(f"{address} sent an answer that can't be read.") from e
@@ -196,8 +197,13 @@ def set_up(address: str, width: int, height: int, panels: Optional[Panels]) -> N
     # driver again for them and loses about 40 KB of memory each time.
     if not restart:
         del led['ins']
-    _ask(address, 'cfg', {'hw': {'led': led}, 'if': {'live': {'en': True, 'no-gc': False}},
-                          'rb': restart})
+    send = {'hw': {'led': led}, 'if': {'live': {'en': True, 'no-gc': False}}, 'rb': restart}
+    # WLED forgets its paired remotes when they are missing. Not the rest of
+    # "nw": that is its Wi-Fi.
+    remotes = _dict(cfg.get('nw')).get('linked_remote')
+    if remotes:
+        send['nw'] = {'linked_remote': remotes}
+    _ask(address, 'cfg', send)
 
 
 def set_brightness(address: str, brightness: int) -> None:

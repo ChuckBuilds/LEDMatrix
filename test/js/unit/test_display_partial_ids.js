@@ -63,6 +63,7 @@ function fakeElement(id) {
   const root = {
     ownerDocument: doc,
     querySelector(sel) {
+      if (sel === '.settings-filter') return null;  // not in this part of the page
       const m = /^#([\w-]+)$/.exec(sel);
       if (!m) throw new Error('unexpected selector ' + sel);
       asked.add(m[1]);

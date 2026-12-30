@@ -420,6 +420,30 @@ function wledCard(root, ctx, d) {
     return card;
 }
 
+/** Give ``parent`` new children, but leave ``kept`` where it is, for the one at ``index``. */
+function replaceAround(parent, children, kept, index) {
+    Array.from(parent.childNodes).forEach(function(node) { if (node !== kept) node.remove(); });
+    kept.before(...children.slice(0, index));
+    kept.after(...children.slice(index + 1));
+}
+
+/** Show new cards. A slider in use stays: replacing it would take the focus away. */
+function showWledCards(out, cards) {
+    const slider = out.ownerDocument.activeElement;
+    const inUse = slider && slider.type === 'range' && out.contains(slider) ? slider : null;
+    const old = inUse && Array.from(out.children).find(function(card) { return card.contains(inUse); });
+    const at = old ? cards.findIndex(function(card) {
+        return card.dataset.address === old.dataset.address && card.querySelector('input'); }) : -1;
+    if (at < 0) {
+        out.replaceChildren(...cards);
+        return;
+    }
+    const parts = Array.from(cards[at].children);
+    const label = parts.findIndex(function(part) { return part.contains(cards[at].querySelector('input')); });
+    replaceAround(old, parts, inUse.parentElement, label);
+    replaceAround(out, cards, old, at);
+}
+
 let wledPolls = 0;
 
 function pollWled(root, ctx) {
@@ -428,10 +452,9 @@ function pollWled(root, ctx) {
     const poll = ++wledPolls;
     ctx.api.get('/api/v3/display/wled', { signal: ctx.signal })
         .then(function(body) {
-            // Not under someone's hands: the slider may be in use.
-            if (poll !== wledPolls || out.contains(root.ownerDocument.activeElement)) return;
+            if (poll !== wledPolls) return;
             const displays = (body.data || {}).displays || [];
-            out.replaceChildren(...displays.map(function(d) { return wledCard(root, ctx, d); }));
+            showWledCards(out, displays.map(function(d) { return wledCard(root, ctx, d); }));
         })
         .catch(function() {});  // the status line above says when the service is down
 }
@@ -483,7 +506,12 @@ export function init(root, ctx) {
     }, on);
 
     const displayRole = $('display_role');
-    if (displayRole) displayRole.addEventListener('change', function() { showDisplayRole(root); }, on);
+    if (displayRole) displayRole.addEventListener('change', function() {
+        showDisplayRole(root);
+        // The filter box hides fields too: let it decide again.
+        const filter = root.querySelector('.settings-filter');
+        if (filter) filter.dispatchEvent(new win.Event('input', { bubbles: true }));
+    }, on);
     showDisplayRole(root);
 
     const role = $('sync_role');

@@ -6,7 +6,7 @@ without loading the display stack.
 """
 
 import math
-import re
+import os
 from typing import Any, List, Mapping, NamedTuple, Optional, Tuple
 
 from src.display_geometry import physical_size
@@ -16,6 +16,7 @@ from src.frame_stream.ddp import DDP_PORT
 DEFAULT_FPS = 100
 MAX_FPS = 120
 MAX_DISPLAYS = 16
+MAX_WIDTH = 4096  # added next to the panels here; far more than anyone has
 #: display.output.type for panels here and network displays at the same time.
 BOTH = 'panels_and_network'
 
@@ -29,8 +30,6 @@ class NetworkOutput(NamedTuple):
     width: Optional[int] = None  # its part of a picture shown side by side
     more: Tuple['NetworkOutput', ...] = ()
     side_by_side: bool = False
-    #: Its own size, when that is not the picture's: the picture is scaled to it.
-    size: Optional[Tuple[int, int]] = None
 
     @property
     def displays(self) -> Tuple['NetworkOutput', ...]:
@@ -89,13 +88,6 @@ def whole_number(value: Any, low: float = -math.inf, high: float = math.inf) -> 
     if not math.isfinite(number) or number != int(number):
         return None
     return int(number) if low <= number <= high else None
-
-
-def parse_size(value: Any) -> Optional[Tuple[int, int]]:
-    """``'128x32'`` as (128, 32); None for anything else."""
-    match = re.fullmatch(r'\s*(\d{1,4})\s*[xX×]\s*(\d{1,4})\s*', value, re.ASCII) if isinstance(value, str) else None
-    size = (int(match[1]), int(match[2])) if match else (0, 0)
-    return size if min(size) > 0 else None
 
 
 def is_network(config: Any) -> bool:
@@ -169,6 +161,9 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
             # One without a width is as wide as the panels here.
             displays = [display if display.width else display._replace(width=width)
                         for display in result.displays]
+            if sum(display.width or 0 for display in displays) > MAX_WIDTH:
+                raise ValueError(f"The network displays are more than {MAX_WIDTH} pixels wide "
+                                 "together.")
             result = displays[0]._replace(more=tuple(displays[1:]), side_by_side=True)
         else:
             result.parts(width)  # refuses displays that don't add up
@@ -181,6 +176,8 @@ def added_width(config: Any) -> int:
     settings can't be used. Never raises."""
     if _output(config).get('type') != BOTH:
         return 0
+    if os.getenv('EMULATOR', 'false') == 'true':
+        return 0  # the emulator shows this device's panels only
     try:
         output = network_output(config)
     except ValueError:
@@ -214,7 +211,7 @@ def check_layout(config: Any) -> None:
 
 
 def parse_displays(text: str, stored: Any = None) -> List[dict]:
-    """The settings form's list of more displays: ``address[:port] [fps] [size]`` a line.
+    """The settings form's list of more displays: ``address[:port] [fps]`` a line.
 
     A width is not on the form; one ``stored`` for the same address is kept.
     Raises ValueError naming the line.
@@ -225,17 +222,13 @@ def parse_displays(text: str, stored: Any = None) -> List[dict]:
     displays = []
     for line in filter(None, map(str.strip, text.splitlines())):
         words = line.replace(',', ' ').split()
-        size = words.pop() if len(words) > 1 and parse_size(words[-1]) else None
         address, colon, port_text = (words or [''])[0].partition(':')
         port = whole_number(port_text, 1, 65535) if colon else DDP_PORT
         fps = whole_number(words[1], 1, MAX_FPS) if len(words) == 2 else DEFAULT_FPS
         if not address or port is None or fps is None or len(words) > 2:
             raise ValueError(f"Can't read the display {line!r}. Write its address and, if "
-                             f"needed, frames per second (1 to {MAX_FPS}) and its size: "
-                             "192.168.1.51 30 128x32")
+                             f"needed, frames per second (1 to {MAX_FPS}): 192.168.1.51 30")
         display = {'address': address, 'port': port, 'fps': fps}
-        if size:
-            display['size'] = size
         if (address, port) in widths:
             display['width'] = widths[address, port]
         displays.append(display)
@@ -261,10 +254,7 @@ def _one_display(output: Mapping[str, Any], name: str) -> NetworkOutput:
     width = output.get('width')
     if width is not None and whole_number(width, 1) is None:
         raise ValueError(f"{name}.width {width!r} is not a whole number of pixels.")
-    size = output.get('size') or None
-    if size is not None and parse_size(size) is None:
-        raise ValueError(f"{name}.size {size!r} is not a size such as 128x32.")
-    return NetworkOutput(address.strip(), port, fps, whole_number(width), size=parse_size(size))
+    return NetworkOutput(address.strip(), port, fps, whole_number(width))
 
 
 def receiver_settings(config: Any) -> Optional[ReceiverSettings]:

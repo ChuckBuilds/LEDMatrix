@@ -514,9 +514,13 @@ class DisplayManager:
                         "up to %d frames per second", display.address, display.port,
                         part, height, display.fps)
         hardware = self.config['display'].get('hardware') or {}
-        self._network_matrix = NetworkMatrix(
-            width, height, output, hardware.get('brightness', 90),
-            pace=max(1, round(self.refresh_hz)))
+        try:
+            self._network_matrix = NetworkMatrix(
+                width, height, output, hardware.get('brightness', 90),
+                pace=max(1, round(self.refresh_hz)))
+        except (OSError, ValueError, OverflowError, MemoryError) as e:
+            logger.error("Showing the picture on the panels here only: %s", e, exc_info=True)
+            return
         if added:
             self._panels_width = panels
             self.matrix = _LogicalMatrix(self.matrix, panels + added, height)

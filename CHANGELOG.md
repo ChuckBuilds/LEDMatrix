@@ -31,7 +31,6 @@ accepts both, but the store flags the old spelling as deprecated
   display's state and corrects settings that don't suit LEDMatrix on request.
 - `display.output.type: "panels_and_network"`: a Pi's own panels and network
   displays together, as copies or as one wide picture.
-- `display.output.size`: a network display of another size gets the picture scaled.
 - Settings that only matter for panels on this device are hidden without them, and
   in Docker the CPU and memory shown are the container's own.
 - New module: `src.frame_stream.wled`.

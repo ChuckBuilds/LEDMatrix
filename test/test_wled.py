@@ -84,6 +84,20 @@ def test_a_new_wled_is_corrected(board):
     assert sent['hw']['led'] == expected
 
 
+def test_paired_remotes_are_kept_and_the_wifi_is_not_touched(board):
+    board.answers['cfg']['nw'] = {'linked_remote': ['aabbccddeeff'], 'ins': [{'ssid': 'home'}]}
+    wled.set_up('127.0.0.1', 128, 32, WIDE)
+    assert board.sent[0][1]['nw'] == {'linked_remote': ['aabbccddeeff']}
+
+
+def test_an_answer_that_stops_halfway(board, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise wled.urllib3.exceptions.ProtocolError('cut off')
+    monkeypatch.setattr(wled.urllib3.response.HTTPResponse, 'read', broken)
+    with pytest.raises(wled.WledError, match="can't be reached"):
+        look()
+
+
 def test_a_limit_on_the_output_itself_needs_a_restart(board):
     board.answers['cfg']['hw']['led']['ins'][0]['maxpwr'] = 850
     wled.set_up('127.0.0.1', 128, 32, WIDE)

@@ -63,13 +63,7 @@ class _Display:
         self.address, self.port = output.address, output.port
         self.box = box
         self.whole = whole  # shows the whole picture, not a part of it
-        part = (box[2] - box[0], box[3] - box[1])
-        self.size = output.size or part
-        # Fitted into its own size, in the middle, with the shape kept.
-        self.scaled: Optional[Tuple[int, int]] = None
-        if self.size != part:
-            scale = min(self.size[0] / part[0], self.size[1] / part[1])
-            self.scaled = (max(1, round(part[0] * scale)), max(1, round(part[1] * scale)))
+        self.size = (box[2] - box[0], box[3] - box[1])
         self.packetizer = Packetizer(*self.size)
         # Every so many frames, so that motion stays even, and never more than
         # asked for: 30 of 100 is every fourth, 25. A slow display given a
@@ -84,16 +78,6 @@ class _Display:
         self.problem: Optional[str] = None
         self.answer: Optional[Dict[str, Any]] = None  # its last status
         self.answered_at: Optional[float] = None  # time.time()
-
-    def part_of(self, image: Image.Image) -> Image.Image:
-        """What it shows of the whole picture."""
-        shown = image if self.whole else image.crop(self.box)
-        if self.scaled is None:
-            return shown
-        fitted = Image.new('RGB', self.size)
-        fitted.paste(shown.resize(self.scaled, Image.Resampling.BOX),
-                     ((self.size[0] - self.scaled[0]) // 2, (self.size[1] - self.scaled[1]) // 2))
-        return fitted
 
     def wants(self, now: float, frames: int = 1) -> bool:
         """Whether to send it the next frame, ``frames`` after the one before."""
@@ -128,8 +112,7 @@ class _Display:
 
     def status(self) -> Dict[str, Any]:
         return {'address': self.address, 'port': self.port, 'fps': self.fps,
-                'width': self.size[0], 'height': self.size[1],
-                'whole': self.whole and self.scaled is None,
+                'width': self.size[0], 'height': self.size[1], 'whole': self.whole,
                 'problem': self.problem, 'answered_at': self.answered_at,
                 'display': self.answer}
 
@@ -259,8 +242,7 @@ class NetworkMatrix:
             image = image.point(lut)
         whole = image.tobytes()
         for display, target in targets:
-            pixels = (whole if display.whole and display.scaled is None
-                      else display.part_of(image).tobytes())
+            pixels = whole if display.whole else image.crop(display.box).tobytes()
             try:
                 for packet in display.packetizer.packets(pixels):
                     self._socket.sendto(packet, target)

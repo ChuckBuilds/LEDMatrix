@@ -280,9 +280,6 @@ def _network_displays(config):
     found = {}
     for display, (_, part) in zip(output.displays, parts):
         fits = panels and part % panels.cols == 0
-        if display.size and display.size != (part, height):
-            found[display.address] = (*display.size, None)
-            continue
         found[display.address] = (part, height, panels._replace(
             chain_length=part // panels.cols) if fits else None)
     return found

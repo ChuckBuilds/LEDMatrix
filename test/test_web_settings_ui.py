@@ -198,6 +198,23 @@ def test_in_docker_the_search_leaves_out_what_is_hidden(client, monkeypatch):
     assert not any(f["tab"] == "wifi" for f in fields)
 
 
+def test_settings_of_unused_panels_are_not_found(client, monkeypatch):
+    """The Display tab hides them while the picture only goes over the network."""
+    from web_interface.blueprints import pages_v3
+
+    def found():
+        monkeypatch.setitem(pages_v3._SEARCH_INDEX_CACHE, "sig", None)
+        return {f["anchorId"] for f in client.get("/v3/settings/search-index").get_json()["fields"]}
+    with_panels = found()
+    monkeypatch.setattr(pages_v3, "is_network", lambda _config: True)
+    without = found()
+    pages_v3._SEARCH_INDEX_CACHE["sig"] = None
+    gone = with_panels - without
+    assert "setting-display-hardware_mapping" in gone
+    assert all(anchor.startswith("setting-display-") for anchor in gone)
+    assert "setting-display-brightness" in without
+
+
 def test_in_docker_the_picture_always_goes_to_a_network_display(client):
     body = client.get("/v3/partials/display").get_data(as_text=True)
     assert '<select id="display_role"' in body
