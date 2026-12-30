@@ -929,6 +929,10 @@ class _InstallMixin:
         Returns:
             True if successful, False to trigger ZIP fallback
         """
+        # Downloaded next to the target under a hidden name, which discovery
+        # skips, and renamed when complete: a power cut or restart half-way
+        # must not leave a plugin with files missing.
+        staging = target_path.with_name(f".downloading-{target_path.name}")
         try:
             owner_repo = github_owner_repo(repo_url)
             if owner_repo is None:
@@ -970,24 +974,26 @@ class _InstallMixin:
 
             self.logger.info(f"Downloading {len(file_entries)} files for {plugin_subpath} via API")
 
-            # Step 3: Create target directory and download each file
+            # Step 3: Download each file, then put the plugin in place
             ensure_directory_permissions(target_path.parent, get_plugin_dir_mode())
-            target_path.mkdir(parents=True, exist_ok=True)
+            if staging.exists() and not self._safe_remove_directory(staging):
+                self.logger.error(f"Cannot remove an unfinished download at {staging}")
+                return False
+            staging.mkdir(parents=True)
 
             prefix_len = len(prefix)
-            target_root = target_path.resolve()
+            target_root = staging.resolve()
             for entry in file_entries:
                 # Relative path within the plugin directory
                 rel_path = entry['path'][prefix_len:]
-                dest_file = target_path / rel_path
+                dest_file = staging / rel_path
 
                 # Guard against path traversal
                 if not dest_file.resolve().is_relative_to(target_root):
                     self.logger.error(
                         f"Path traversal detected: {entry['path']!r} resolves outside target directory"
                     )
-                    if target_path.exists():
-                        self._safe_remove_directory(target_path)
+                    self._safe_remove_directory(staging)
                     return False
 
                 # Create parent directories
@@ -999,11 +1005,12 @@ class _InstallMixin:
                 if file_response.status_code != 200:
                     self.logger.error(f"Failed to download {entry['path']}: HTTP {file_response.status_code}")
                     # Clean up partial download
-                    if target_path.exists():
-                        self._safe_remove_directory(target_path)
+                    self._safe_remove_directory(staging)
                     return False
 
                 dest_file.write_bytes(file_response.content)
+
+            staging.rename(target_path)
 
             self.logger.info(f"Successfully installed {plugin_subpath} via API ({len(file_entries)} files)")
             return True
@@ -1011,8 +1018,8 @@ class _InstallMixin:
         except Exception as e:
             self.logger.debug(f"API-based monorepo install failed: {e}")
             # Clean up partial download
-            if target_path.exists():
-                self._safe_remove_directory(target_path)
+            if staging.exists():
+                self._safe_remove_directory(staging)
             return False
 
     def _install_from_monorepo_zip(self, download_url: str, plugin_subpath: str, target_path: Path) -> bool:
