@@ -89,8 +89,13 @@ are intentional rather than vulnerabilities:
 - **Plugins run unsandboxed.** Installed plugins execute in the same
   Python process as the display loop with full file-system and
   network access. Review plugin code (especially third-party plugins
-  from arbitrary GitHub URLs) before installing. The Plugin Store
-  marks community plugins as **Custom** to highlight this.
+  from arbitrary GitHub URLs) before installing. The Plugin Store marks
+  plugins from a repository you added yourself as **Custom**. Plugins by
+  other authors in the official store do not get that mark.
+- **A network display trusts the network.** A device set up to show another
+  LEDMatrix's picture takes it over UDP port 4048 without a password. It ignores
+  packets that don't come from its server's address, but that address can be
+  forged on the same network.
 - **The display service runs as root** for hardware GPIO access. This
   is required by `rpi-rgb-led-matrix`.
 - **`config_secrets.json` is plaintext.** API keys and tokens are
@@ -103,7 +108,7 @@ Pi, open a discussion — we're interested.
 
 ## Supported versions
 
-LEDMatrix is rolling-release on `main`. Security fixes land on `main`
-and become available the next time users run **Update Code** from the
-web UI's Overview tab (which does a `git pull`). There are no LTS
-branches.
+Security fixes land on `main` and reach devices with the next release:
+**Update Code** and the automatic updates install the newest release on the
+default **Stable** channel, and the newest code on `main` on **Beta**. Only the
+newest release is supported; there are no LTS branches.

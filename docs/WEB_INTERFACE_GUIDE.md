@@ -71,8 +71,8 @@ The Overview tab provides at-a-glance information and quick actions:
 **System Stats:**
 - CPU usage and temperature
 - Memory usage
-- Disk usage
-- Network status
+- Whether the display is running
+- LEDMatrix version
 
 **Quick Actions** (verified in `web_interface/templates/v3/partials/overview.html`):
 - **Start Display** / **Stop Display** — control the display service
@@ -92,7 +92,6 @@ The Overview tab provides at-a-glance information and quick actions:
 
 Configure basic system settings:
 
-- **Automatic Updates** — weekly updates with a health check and rollback
 - **Update Channel** — **Stable** (default) installs releases; **Beta**
   installs the newest code on `main` before it is released. Switching to
   Stable never installs an older version: a device ahead of the newest
@@ -102,6 +101,7 @@ Configure basic system settings:
   plugins
 - **Plugin System Settings** — including the `plugins_directory` (default
   `plugin-repos/`) used by the plugin loader
+- **Start Display on Boot** — whether the panel starts with the system
 - **Web Display Autostart** — whether the web interface service starts
   with the system (`web_display_autostart`)
 - **Automatic updates** — once a week, update LEDMatrix and every installed
@@ -303,8 +303,8 @@ View real-time system logs:
 1. Open the plugin's tab in the second nav row (each installed plugin
    has its own tab)
 2. Edit the auto-generated form
-3. Click **Save**
-4. Restart the display service from **Overview**
+3. Click **Save**. The running plugin gets the new settings; no restart is needed
+   unless you turned hot reload off (`LEDMATRIX_HOT_RELOAD=false`)
 
 ### Setting Favorite Sports Teams
 
@@ -315,7 +315,7 @@ separate "Sports Configuration" tab. For example:
 2. Open the **Hockey Scoreboard** tab in the second nav row
 3. Add your favorites under `favorite_teams.<league>` (e.g.
    `favorite_teams.nhl`)
-4. Click **Save** and restart the display service
+4. Click **Save**
 
 ### Troubleshooting Display Issues
 

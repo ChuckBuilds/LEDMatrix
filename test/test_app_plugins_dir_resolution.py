@@ -4,7 +4,7 @@
 relative-path case). SchemaManager and composer_bp are wired up with
 `project_root` further down the same module, so a device configured with an
 *absolute* `plugin_system.plugins_directory` (a supported value -- see
-CLAUDE.md) hit `UnboundLocalError` importing web_interface.app at all, taking
+AGENTS.md) hit `UnboundLocalError` importing web_interface.app at all, taking
 the whole web UI down.
 
 app.py isn't imported directly by the test suite -- it has real side effects

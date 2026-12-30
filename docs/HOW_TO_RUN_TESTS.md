@@ -9,8 +9,9 @@ This guide explains how to use the test suite for the LEDMatrix project.
 Make sure you have the testing packages installed:
 
 ```bash
-# Install all dependencies including test packages
-pip install -r requirements.txt -r requirements-test.txt
+python3 -m venv .venv && source .venv/bin/activate   # once
+pip install -r requirements.txt -r web_interface/requirements.txt \
+            -r requirements-emulator.txt -r requirements-test.txt
 ```
 
 ### 2. Set Environment Variables
@@ -294,7 +295,8 @@ If tests fail due to missing packages:
 
 ```bash
 # Install all dependencies
-pip install -r requirements.txt -r requirements-test.txt
+pip install -r requirements.txt -r web_interface/requirements.txt \
+            -r requirements-emulator.txt -r requirements-test.txt
 
 # Or install specific missing package
 pip install <package-name>
@@ -328,13 +330,14 @@ pytest --cov=src --cov=web_interface --cov-report=html
 
 The repo runs the pytest suite via
 [`.github/workflows/test.yml`](../.github/workflows/test.yml) on every
-push and pull request: a plugin-safety job that runs `test/plugins/`, and a
-core unit-test job that runs the whole `test/` tree except `test/plugins/`
+pull request and every push to `main`: a plugin-safety job that runs `test/plugins/`,
+jobs for the JavaScript tests, the built CSS and the types (mypy), a report on the
+sports plugins that never fails the run, and a core unit-test job that runs the whole `test/` tree except `test/plugins/`
 with `-m "not hardware"` and enforces coverage (`--cov-fail-under=52`). New
 test files are picked up automatically. Release version consistency is checked by
 [`.github/workflows/release-version-check.yml`](../.github/workflows/release-version-check.yml).
-Bandit, flake8, mypy and gitleaks run as pre-commit hooks (see
-`.pre-commit-config.yaml`), not in CI.
+Bandit, flake8 and gitleaks run only as pre-commit hooks (see
+`.pre-commit-config.yaml`); mypy runs both there and in CI.
 
 ## Best Practices
 

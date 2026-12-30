@@ -1,0 +1,25 @@
+# LEDMatrix
+
+> Open-source software that shows sports, weather, clocks, music and more on RGB LED matrix panels. It runs on a Raspberry Pi, has a web interface for all settings, and is extended with plugins written in Python.
+
+## Using it
+
+- [Overview and installation](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/README.md): what it does, hardware, installing
+- [Getting started](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/GETTING_STARTED.md): first setup, step by step
+- [Web interface](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/WEB_INTERFACE_GUIDE.md): every tab explained
+- [Settings](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/CONFIG_REFERENCE.md): every key in config.json
+- [Troubleshooting](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/TROUBLESHOOTING.md): common problems and fixes
+
+## Making a plugin
+
+- [Plugin guide for AI assistants](https://raw.githubusercontent.com/ChuckBuilds/ledmatrix-plugins/main/docs/LLM_PLUGIN_GUIDE.md): everything in one file, with two complete examples
+- [Plugin API reference](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/PLUGIN_API_REFERENCE.md): every method a plugin can use
+- [Manifest schema](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/schema/manifest_schema.json): fields of manifest.json
+- [Settings form widgets](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/web_interface/static/v3/js/widgets/README.md): x-widget names and options
+- [Adaptive layout](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/ADAPTIVE_LAYOUT.md): regions, fitted text and images
+
+## Optional
+
+- [Architecture](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/ARCHITECTURE.md): processes, display loop, plugin system
+- [REST API](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/REST_API_REFERENCE.md): control the display from other software
+- [Working on LEDMatrix itself](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/AGENTS.md): layout, tests and pitfalls

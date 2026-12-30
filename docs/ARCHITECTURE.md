@@ -24,20 +24,22 @@ few privileged things it does; see [PERMISSIONS.md](PERMISSIONS.md).
 
 ## How the two main processes share state
 
-The display and the web interface are separate processes that never call
-each other. They share three things:
+The display and the web interface are separate processes. They share four things:
 
-1. **`config/config.json` and `config/config_secrets.json`.** The web
+1. **The control socket**, `/run/ledmatrix/control.sock`. The web interface sends
+   the display commands over it and gets its state back
+   ([IPC_CONTROL_SOCKET.md](IPC_CONTROL_SOCKET.md)).
+2. **`config/config.json` and `config/config_secrets.json`.** The web
    interface writes them through `ConfigManager`
    ([`src/config_manager.py`](../src/config_manager.py)); the display
    notices through `ConfigService` (below).
-2. **The disk cache**, `/var/cache/ledmatrix` (owned `root:ledmatrix`,
+3. **The disk cache**, `/var/cache/ledmatrix` (owned `root:ledmatrix`,
    setgid, files `0660`), read and written through `CacheManager`
    ([`src/cache_manager.py`](../src/cache_manager.py),
    [`src/cache/disk_cache.py`](../src/cache/disk_cache.py)). Readers in the
    other process pass `memory_ttl=0` so they do not serve a stale in-memory
    copy.
-3. **A few files in `/tmp`.**
+4. **A few files in `/tmp`.**
 
 | State | Where | Written by | Read by |
 |---|---|---|---|
@@ -91,7 +93,7 @@ How a web-side change reaches the running plugins:
 | Plugin enabled or disabled | `ConfigService` → `_controller_config_change` flags a reconcile; `_reconcile_enabled_plugins` loads it (fresh from disk) or unloads it on the render thread |
 | Plugin uninstalled (config removed) | the removed section flips its `enabled` flag, and the reconcile unloads it |
 | Plugin installed, not enabled | nothing to do until it is enabled, which loads it |
-| Plugin updated while enabled | the update route asks the display over the control socket (`plugin.reload`) to reload it on the render thread, and answers `restart_required: false` once the new code runs. Without the socket, as the next row |
+| Plugin updated while enabled | the update route asks the display over the control socket (`plugin.reload`) to reload it: the new code is loaded on a thread of its own, and only the change in the rotation happens on the render thread. It answers `restart_required: false` once the new code runs. Without the socket, as the next row |
 | Plugin installed while already enabled, updated while enabled and not reloaded, or uninstalled with its config kept | **not picked up**: the display keeps running what it loaded. The route answers `restart_required: true` and the UI shows its restart banner |
 
 `display_restart_required()` in `plugin_catalog.py` holds that last rule;
@@ -199,10 +201,14 @@ the scheduler), and sets up Vegas mode.
 
 `run()` is the main loop. Each pass, in order: apply a pending plugin
 enable/disable, poll on-demand requests, run scheduled plugin updates, check
-the on/off schedule and brightness, then show one screen. Priority is
-on-demand, then WiFi status messages, then live priority, then Vegas mode,
-then normal rotation. [RUN_LOOP_REDESIGN.md](RUN_LOOP_REDESIGN.md) is the
-plan for restructuring this loop and lists its golden trace tests.
+the on/off schedule and brightness, then show one screen. `Arbiter`
+([`src/display_arbiter.py`](../src/display_arbiter.py)) decides which:
+the off hours of the schedule first (only on-demand overrides them), then a sync
+leader's picture, on-demand, WiFi status messages, live priority, Vegas mode, and
+normal rotation. `ScreenRunner`
+([`src/screen_runner.py`](../src/screen_runner.py)) then shows it.
+[RUN_LOOP_REDESIGN.md](RUN_LOOP_REDESIGN.md) has the design and the golden trace
+tests.
 
 - **Rotation.** `available_modes` is the ordered list of display modes;
   `current_mode_index` advances after each screen.
@@ -251,7 +257,7 @@ plan for restructuring this loop and lists its golden trace tests.
 - **Multi-display sync.** `DisplaySyncManager`
   ([`src/common/sync_manager.py`](../src/common/sync_manager.py)), enabled by
   `sync.role`: a leader sends a follower its share of each frame over UDP
-  (port 5765).
+  (port 5765), and the Vegas scroll image over TCP (port 5766).
 
 ### Liveness
 
@@ -327,7 +333,8 @@ everything else through `_reinstall_with_rollback()`.
 
 - **App.** [`web_interface/app.py`](../web_interface/app.py) builds the
   Flask `app` at import time, creates the managers -- a `PluginCatalog`,
-  never a `PluginManager` -- and registers two blueprints.
+  never a `PluginManager` -- and registers the blueprints for the pages, the API
+  and the Plugin Composer, plus the login pages.
   `web_interface/start.py` runs it on port 5000.
 - **Pages.** [`blueprints/pages_v3.py`](../web_interface/blueprints/pages_v3.py)
   serves the shell `templates/v3/base.html` at `/` and each tab as a

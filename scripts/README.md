@@ -25,7 +25,7 @@ display; **diagnostic** — run by hand on a Pi when something is wrong.
 | `build_rgbmatrix_nogil.sh` | keep | Rebuilds the rgbmatrix Python binding so `SwapOnVSync` releases the GIL (docs/SCROLL_PERFORMANCE.md) |
 | `check_plugin.py` | dev-only | Renders a plugin across every mode and matrix size and fails on crashes, overflow or golden-image drift |
 | `check_release_version.py` | keep | Checks a release tag, CHANGELOG and `src.__version__` agree (release-version-check workflow) |
-| `check_system_compatibility.sh` | diagnostic | Pre-install check of hardware, OS (Trixie only), kernel, Python, packages, disk and network |
+| `check_system_compatibility.sh` | diagnostic | Pre-install check of hardware, OS (Trixie or Bookworm), kernel, Python, packages, disk and network |
 | `dev_server.py` | dev-only | Browser preview server for plugins without the display loop (http://localhost:5001) |
 | `diagnose_dependencies.sh` | diagnostic | Investigates pip installs stuck on "Preparing metadata" |
 | `diagnose_web_interface.sh` | diagnostic | Checks why the web interface is not reachable |
