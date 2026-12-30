@@ -238,8 +238,10 @@ directory is the only place the core serves plugin widgets from.
         render: function (container, config, value, options) {
             const fieldId = options.fieldId || container.id;
             const safeId = sanitizeId(fieldId);
+            // The form posts fields by name, so without one nothing is saved.
+            const name = options.name || fieldId;
             container.innerHTML = `
-                <input type="text" id="${safeId}_input"
+                <input type="text" id="${safeId}_input" name="${escapeHtml(name)}"
                        value="${escapeHtml(value || '')}"
                        class="w-full px-3 py-2 border border-gray-300 rounded">`;
             const input = container.querySelector(`#${safeId}_input`);
@@ -339,9 +341,10 @@ widget on one of those is ignored.
 `render()` arguments:
 
 - `container` — element to render into
-- `config` — the field's schema, including `x-widget-config` / `x-options`
+- `config` — `type`, `enum`, `x-options` and `x-widget-config` of the field
 - `value` — current value
-- `options` — `fieldId`, `pluginId`, `fullKey` (dotted path of the field)
+- `options` — `fieldId`, `name` (dotted path of the field, for the input's
+  `name`), `pluginId`
 
 ## Guidelines
 
@@ -367,6 +370,6 @@ widget on one of those is ignored.
 - The field must be a non-enum `string` (see the limitation above).
 
 **Value not saving**
-- Fire a `widget-change` event on change.
+- The input needs `name="${options.name}"`: the form posts fields by name.
 - `getValue()` must return the type the schema expects.
 - Check the field name matches the schema property.

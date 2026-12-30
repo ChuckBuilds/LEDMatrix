@@ -369,3 +369,12 @@ def test_the_installer_accepts_beta_as_a_flag_and_from_the_environment():
     assert re.search(r"^\s*--beta\) UPDATE_CHANNEL=beta ;;", text, re.M)
     assert 'UPDATE_CHANNEL=$(printf \'%s\' "${LEDMATRIX_CHANNEL:-}"' in text
     assert "LEDMATRIX_CHANNEL=stable|beta" in text, "documented in --help"
+
+
+def test_an_existing_folder_without_git_is_kept():
+    """A folder made from a ZIP file holds the user's settings."""
+    text = ONE_SHOT.read_text(encoding="utf-8")
+    branch = text[text.index("Directory exists but is not a git repository"):]
+    branch = branch[:branch.index("retry _lm_clone")]
+    assert 'mv "$REPO_DIR" "$OLD_DIR"' in branch
+    assert "rm " not in branch

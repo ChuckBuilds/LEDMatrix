@@ -407,7 +407,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   setRole('leader');
   await tick(20);
   ok('choosing Leader shows the status bar', !$('sync_status_bar').classList.contains('hidden'));
-  ok('...hides Position', $('setting-display-sync_follower_position').style.display === 'none');
+  ok('...shows Position', $('setting-display-sync_follower_position').style.display === '');
   ok('...and asks for the status once', syncPolls() === 1, syncPolls());
   ok('...drawn as text', $('sync_status_content').textContent.includes('No follower detected'),
      $('sync_status_content').textContent);

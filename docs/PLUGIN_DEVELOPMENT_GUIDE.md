@@ -33,9 +33,9 @@ The solution uses **symbolic links** to connect plugin repositories to the `plug
 > generator uses to find `config_schema.json`). That's why plugins
 > installed via the Plugin Store still work even with symlinks in
 > `plugins/`, but your own dev plugin won't appear in the rotation
-> until you either move it to `plugin-repos/` or change
-> `plugin_system.plugins_directory` to `plugins` in the General tab
-> of the web UI. The latter is the smoother dev setup.
+> until you change `plugin_system.plugins_directory` to `plugins` in the
+> General tab of the web UI, or move the plugin to `plugin-repos/`. The first is
+> the smoother dev setup: **do it before the quick start below.**
 
 ## Quick Start
 
@@ -110,7 +110,7 @@ Pull latest changes from remote:
 ./scripts/dev/dev_plugin_setup.sh update
 
 # Or update a specific plugin
-./scripts/dev/dev_plugin_setup.sh update music
+./scripts/dev/dev_plugin_setup.sh update ledmatrix-music
 ```
 
 ### 6. Unlink When Done
@@ -118,7 +118,7 @@ Pull latest changes from remote:
 Remove the symlink (repository is preserved):
 
 ```bash
-./scripts/dev/dev_plugin_setup.sh unlink music
+./scripts/dev/dev_plugin_setup.sh unlink ledmatrix-music
 ```
 
 ## Detailed Commands
@@ -177,7 +177,7 @@ Removes the symlink for a plugin.
 
 **Example:**
 ```bash
-./scripts/dev/dev_plugin_setup.sh unlink music
+./scripts/dev/dev_plugin_setup.sh unlink ledmatrix-music
 ```
 
 **Notes:**
@@ -229,7 +229,7 @@ Updates plugin(s) by running `git pull` in their repositories.
 ./scripts/dev/dev_plugin_setup.sh update
 
 # Update specific plugin
-./scripts/dev/dev_plugin_setup.sh update music
+./scripts/dev/dev_plugin_setup.sh update ledmatrix-music
 ```
 
 ## Configuration
@@ -354,7 +354,7 @@ Always test your plugin changes in LEDMatrix before committing:
 
 ```bash
 # Make changes
-cd plugins/music
+cd plugins/ledmatrix-music
 # ... edit files ...
 
 # Test in LEDMatrix
@@ -362,7 +362,7 @@ cd ../..
 python run.py
 
 # If working, commit
-cd plugins/music
+cd plugins/ledmatrix-music
 git add .
 git commit -m "feat: new feature"
 ```
@@ -438,7 +438,7 @@ If you have conflicts when updating:
 
 2. **Or use the update command:**
    ```bash
-   ./scripts/dev/dev_plugin_setup.sh update music
+   ./scripts/dev/dev_plugin_setup.sh update ledmatrix-music
    ```
 
 ### Plugin Directory Already Exists
@@ -527,8 +527,8 @@ When developing plugins, you'll need to use the APIs provided by the LEDMatrix s
 - `get_cached_data_with_strategy()` - Advanced caching with strategies
 
 **Plugin Manager** (`self.plugin_manager`):
-- `get_plugin()`, `get_all_plugins()` - Access other plugins
-- `get_plugin_info()` - Get plugin information
+- `get_plugin()`, `plugins` - Access other plugins
+- `plugin_manifests` - Every plugin's manifest
 
 See [PLUGIN_API_REFERENCE.md](PLUGIN_API_REFERENCE.md) for complete
 documentation, and its [Deprecated APIs](PLUGIN_API_REFERENCE.md#deprecated-apis)
@@ -541,12 +541,11 @@ Want to create and share your own plugin? Here's everything you need to know.
 ### Getting Started
 
 1. **Review the documentation**:
-   - [Plugin Architecture Spec](PLUGIN_ARCHITECTURE_SPEC.md) - System architecture
    - [Plugin API Reference](PLUGIN_API_REFERENCE.md) - Available methods
    - [Advanced Plugin Development](ADVANCED_PLUGIN_DEVELOPMENT.md) - Patterns and examples
 
 2. **Start with a template**:
-   - Use the [Hello World plugin](https://github.com/ChuckBuilds/ledmatrix-plugins/tree/main/plugins/hello-world) as a starting point
+   - The [plugin development docs](https://github.com/ChuckBuilds/ledmatrix-plugins/tree/main/docs/plugin-development) have a template and a script, `new_plugin.py`, that fills it in
    - Or fork an existing plugin and modify it
 
 3. **Follow the plugin structure**:
@@ -694,7 +693,6 @@ For your plugin to work well in the plugin store:
 
 ## See Also
 
-- [Plugin Architecture Specification](PLUGIN_ARCHITECTURE_SPEC.md) - Complete system specification
 - [Plugin API Reference](PLUGIN_API_REFERENCE.md) - Complete API documentation
 - [Advanced Plugin Development](ADVANCED_PLUGIN_DEVELOPMENT.md) - Advanced patterns and examples
 - [Plugin Quick Reference](PLUGIN_QUICK_REFERENCE.md) - Quick development reference

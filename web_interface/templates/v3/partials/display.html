@@ -916,7 +916,7 @@ With this off a live game takes over the whole display with the full-screen scor
                 </div>
 
                 <div class="form-group" id="setting-display-sync_port" data-setting-key="sync.port">
-                    <label for="sync_port" class="block text-sm font-medium text-gray-700">UDP Port{{ ui.help_tip('UDP port the two displays use to exchange frames (1024–65535).\nDefault: 5765. Must match on both Pis. If the ufw firewall is active, allow it with: sudo ufw allow ' ~ main_config.get('sync', {}).get('port', 5765) ~ '/udp', 'Sync UDP Port') }}</label>
+                    <label for="sync_port" class="block text-sm font-medium text-gray-700">UDP Port{{ ui.help_tip('UDP port the two displays use to exchange frames (1024–65535).\nDefault: 5765. Must match on both Pis. Vegas scrolling also uses TCP on the next port. If the ufw firewall is active, allow both on both Pis: sudo ufw allow ' ~ main_config.get('sync', {}).get('port', 5765) ~ '/udp and sudo ufw allow ' ~ (main_config.get('sync', {}).get('port', 5765) | int(5765) + 1) ~ '/tcp', 'Sync UDP Port') }}</label>
                     <input type="number"
                            id="sync_port"
                            name="sync_port"
@@ -927,7 +927,7 @@ With this off a live game takes over the whole display with the full-screen scor
                 </div>
 
                 <div class="form-group" id="setting-display-sync_follower_position" data-setting-key="sync.follower_position" style="display:none">
-                    <label for="sync_follower_position" class="block text-sm font-medium text-gray-700">Position{{ ui.help_tip('Which side of the leader this follower display sits on.\nSets whether this unit shows the left or right half of the extended scroll.', 'Follower Position') }}</label>
+                    <label for="sync_follower_position" class="block text-sm font-medium text-gray-700">Follower Position{{ ui.help_tip('Which side of the leader the follower display sits on.\nChoose the same on both Pis: each uses its own copy of this setting.', 'Follower Position') }}</label>
                     <select id="sync_follower_position" name="sync_follower_position" class="form-control">
                         <option value="left"  {% if main_config.get('sync', {}).get('follower_position', 'left') == 'left'  %}selected{% endif %}>Left of leader</option>
                         <option value="right" {% if main_config.get('sync', {}).get('follower_position', 'left') == 'right' %}selected{% endif %}>Right of leader</option>

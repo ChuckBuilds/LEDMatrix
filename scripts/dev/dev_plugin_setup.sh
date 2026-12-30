@@ -115,9 +115,9 @@ is_symlink() {
     [[ -L "$1" ]]
 }
 
-# Check if plugin directory exists
+# Check if plugin directory exists (-e is false for a link to nowhere)
 plugin_exists() {
-    [[ -e "$PLUGINS_DIR/$1" ]]
+    [[ -e "$PLUGINS_DIR/$1" || -L "$PLUGINS_DIR/$1" ]]
 }
 
 # Get symlink target
@@ -407,8 +407,7 @@ check_status() {
     local dirty_count=0
     
     for item in "$PLUGINS_DIR"/*; do
-        [[ -e "$item" ]] || continue
-        [[ -d "$item" ]] || continue
+        [[ -d "$item" || -L "$item" ]] || continue
         
         local plugin_name=$(basename "$item")
         [[ "$plugin_name" =~ ^\.|^_ ]] && continue

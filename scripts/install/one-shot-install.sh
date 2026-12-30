@@ -459,12 +459,18 @@ main() {
             fi
         else
             print_warning "Directory exists but is not a git repository"
-            print_warning "Removing and cloning fresh..."
+            local OLD_DIR
+            OLD_DIR="${REPO_DIR}.old-$(date +%Y%m%d%H%M%S)"
             if ! cd "$HOME"; then
                 print_error "Failed to change to home directory: $HOME"
                 exit 1
             fi
-            rm -rf "$REPO_DIR"
+            # Never delete it: a copy made from a ZIP file holds the settings.
+            if ! mv "$REPO_DIR" "$OLD_DIR"; then
+                print_error "Could not rename $REPO_DIR"
+                exit 1
+            fi
+            print_warning "Kept as $OLD_DIR; your settings are in its config folder"
             print_success "Cloning repository..."
             retry _lm_clone
             (cd "$REPO_DIR" && _lm_checkout_release_after_clone) || print_warning "Could not choose a release; installing the newest code from main"
