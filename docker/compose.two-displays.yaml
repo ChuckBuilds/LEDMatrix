@@ -1,0 +1,34 @@
+# Two displays of different sizes, or with different plugins, from one server.
+# Each has a LEDMatrix of its own, with its own settings and web page:
+#
+#   docker compose -f compose.two-displays.yaml up -d
+#
+# then open http://<this machine>:5000 and http://<this machine>:5001. Two
+# displays of the same size with the same picture need only compose.yaml.
+x-ledmatrix: &ledmatrix
+  image: ghcr.io/chuckbuilds/ledmatrix:latest
+  restart: unless-stopped
+  stop_grace_period: 30s
+
+services:
+  first:
+    <<: *ledmatrix
+    ports: ["5000:5000"]
+    environment:
+      TZ: America/New_York
+      LEDMATRIX_DISPLAY_ADDRESS: ""   # address of the first Pi or ESP32
+      LEDMATRIX_DISPLAY_DEVICE: ""    # what it is: see compose.yaml
+    volumes: ["ledmatrix:/data"]      # the same as compose.yaml uses
+
+  second:
+    <<: *ledmatrix
+    ports: ["5001:5000"]
+    environment:
+      TZ: America/New_York
+      LEDMATRIX_DISPLAY_ADDRESS: ""   # address of the second one
+      LEDMATRIX_DISPLAY_DEVICE: ""
+    volumes: ["ledmatrix-2:/data"]
+
+volumes:
+  ledmatrix: {name: ledmatrix}
+  ledmatrix-2: {name: ledmatrix-2}

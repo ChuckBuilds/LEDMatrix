@@ -13,6 +13,7 @@ import requests
 import urllib3
 
 from src.display_geometry import compose_pixel_mapper_config
+from src.frame_stream.devices import running_wled
 
 TIMEOUT = (2, 4)  # seconds to connect, and for each part of the answer
 MAX_ANSWER = 256 * 1024
@@ -150,6 +151,7 @@ def look(address: str, width: int, height: int,
         'address': address, 'name': info.get('name'), 'version': info.get('ver'),
         'board': info.get('release') or info.get('arch'),
         'width': size.get('w'), 'height': size.get('h'),
+        'device': running_wled(info.get('release')),
         'receiving': bool(info.get('live')), 'signal': wifi.get('signal'),
         'free_memory': info.get('freeheap'), 'uptime': info.get('uptime'),
         'brightness': state.get('bri') if state.get('on') else 0,

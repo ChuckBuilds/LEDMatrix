@@ -31,7 +31,7 @@ function fakeElement(id) {
   const classes = new Set();
   return {
     id, value: '1', textContent: '', min: '', max: '', checked: false,
-    style: {}, dataset: {}, className: '',
+    style: {}, dataset: {}, className: '', selectedOptions: [{ dataset: {} }],
     classList: {
       add: c => classes.add(c), remove: c => classes.delete(c),
       contains: c => classes.has(c),

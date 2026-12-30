@@ -30,6 +30,17 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: starting settings for each kind of display
+- **Device with the panels** on the Display tab fills in settings that suit a
+  Raspberry Pi (Zero to 5) or an ESP32-S3 with WLED, and says which ones have been
+  tested. The list is `src/frame_stream/devices.py`; adding a device is one entry.
+  In Docker, `LEDMATRIX_DISPLAY_DEVICE` does the same on the first start.
+- `docker/compose.two-displays.yaml`: displays of different sizes, or with
+  different plugins, from one server.
+- `display.output.scroll_step`: how far scrolling text moves per frame. Below 40
+  frames per second it now moves at most 2 pixels at a time, also on panels with a
+  refresh limit that low.
+
 ### Added: ESP32 boards with WLED as displays
 - [docs/WLED.md](docs/WLED.md): setup guide. The Display tab shows a WLED
   display's state and corrects settings that don't suit LEDMatrix on request.

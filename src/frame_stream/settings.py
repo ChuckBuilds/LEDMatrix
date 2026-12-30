@@ -16,6 +16,7 @@ from src.frame_stream.ddp import DDP_PORT
 DEFAULT_FPS = 100
 MAX_FPS = 120
 MAX_DISPLAYS = 16
+MAX_SCROLL_STEP = 6
 MAX_WIDTH = 4096  # added next to the panels here; far more than anyone has
 #: display.output.type for panels here and network displays at the same time.
 BOTH = 'panels_and_network'
@@ -119,6 +120,18 @@ def network_fps(config: Any) -> Optional[int]:
                if isinstance(display, Mapping))
 
 
+def network_scroll_step(config: Any) -> Optional[int]:
+    """Most pixels a scroll moves per frame (display.output.scroll_step), at the
+    rate of the fastest display: a slower one skips frames.
+
+    None leaves it to scroll_config, also when panels here set the pace. Never
+    raises, like network_fps().
+    """
+    if not is_network(config):
+        return None
+    return whole_number(_output(config).get('scroll_step'), 1, MAX_SCROLL_STEP)
+
+
 def network_output(config: Any) -> Optional[NetworkOutput]:
     """The network display to send to, or None for panels on this device.
 
@@ -137,6 +150,10 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
             or not all(isinstance(display, Mapping) for display in more)):
         raise ValueError("display.output.more_displays is not a list of up to "
                          f"{MAX_DISPLAYS - 1} displays.")
+    step = output.get('scroll_step')
+    if step is not None and whole_number(step, 1, MAX_SCROLL_STEP) is None:
+        raise ValueError(f"display.output.scroll_step {step!r} is not a whole number "
+                         f"from 1 to {MAX_SCROLL_STEP}.")
     arrangement = output.get('arrangement', 'same')
     if arrangement not in ('same', 'side_by_side'):
         raise ValueError(f"display.output.arrangement {arrangement!r} is not 'same' or "
