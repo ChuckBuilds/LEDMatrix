@@ -22,7 +22,11 @@ MAX_PANELS = 4
 
 
 class WledError(Exception):
-    """A sentence for the web interface."""
+    """``sentence`` is ours, for the web interface."""
+
+    def __init__(self, sentence: str) -> None:
+        super().__init__(sentence)
+        self.sentence = sentence
 
 
 class Panels(NamedTuple):

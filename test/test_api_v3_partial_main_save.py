@@ -499,6 +499,15 @@ class TestNetworkDisplay:
             assert post(**body) == 400, body
         assert len(boards) == 2
 
+    def test_what_wled_refuses_is_said(self, api_v3_client, boards, monkeypatch):
+        from web_interface.blueprints.api_v3 import misc
+
+        def refuse(*_args):
+            raise misc.wled.WledError('locked with a PIN')
+        monkeypatch.setattr(misc.wled, 'set_up', refuse)
+        resp = api_v3_client.post('/api/v3/display/wled', json={'address': 'a', 'action': 'set_up'})
+        assert (resp.status_code, resp.get_json()['message']) == (409, 'locked with a PIN')
+
     def test_the_offer_to_copy_panels_needs_no_mapper_here(self, api_v3_client, api_v3_module,
                                                            monkeypatch):
         from web_interface.blueprints.api_v3 import misc

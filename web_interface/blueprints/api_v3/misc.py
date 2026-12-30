@@ -290,7 +290,7 @@ def get_wled_displays():
         try:
             return wled.look(*display)
         except wled.WledError as e:
-            return {'address': display[0], 'error': str(e)}
+            return {'address': display[0], 'error': e.sentence}
     if not asked:
         return jsonify({'status': 'success', 'data': {'displays': []}})
     with ThreadPoolExecutor(max_workers=len(asked)) as pool:
@@ -323,8 +323,7 @@ def set_wled_display():
                             "Send action 'set_up' or a brightness from 1 to 255"}), 400
     except wled.WledError as e:
         logger.error("Changing the WLED display failed", exc_info=True)
-        return jsonify({'status': 'error', 'message': str(e),
-                        'details': describe_exception(e)}), 502
+        return jsonify({'status': 'error', 'message': e.sentence}), 409
     return jsonify({'status': 'success', 'message': message})
 
 

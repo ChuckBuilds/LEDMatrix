@@ -2388,7 +2388,7 @@ The network displays that run [WLED](WLED.md): `data.displays` is a list of
 
 `{"address": "...", "action": "set_up"}` corrects what `problems` lists;
 `{"address": "...", "brightness": 90}` sets WLED's brightness, 1–255. The address
-must be one in the saved settings. 502 with a message when WLED refuses or can't
+must be one in the saved settings. 409 with a message when WLED refuses or can't
 be reached.
 
 ### Sync Status
