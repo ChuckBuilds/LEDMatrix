@@ -343,9 +343,9 @@ It takes 10 to 30 minutes, longest on a Pi 3 and other boards with 1GB or less.
 At the end it prints the address of the web interface and **reboots the Pi**, so
 your SSH session disconnects. After the restart the panel shows that address
 too (a single panel shows only part of it until you set Chain Length to 1). The installer is safe to run again if something goes wrong,
-and it says what failed and how to fix it. One exception: if you made
-`~/LEDMatrix` from a ZIP file instead of with git, it is replaced, settings
-included.
+and it says what failed and how to fix it.
+If you made `~/LEDMatrix` from a ZIP file instead of with git, that folder is
+renamed and a new one is made; copy your settings over from the old one.
 
 **4. Set it up.** Open `http://ledpi:5000`, or the Pi's IP address with `:5000`.
 On the Display tab, enter your panel size, the number of panels (Chain Length)
