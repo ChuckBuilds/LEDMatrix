@@ -116,3 +116,15 @@ def test_advice_offers_nothing_faster_than_the_step_allows():
     advice = speed_advice(180, 100, 10, 200, 1)
     assert advice["applied"]["pixels_per_second"] == 100
     assert {a["pixels_per_frame"] for a in advice["alternatives"]} == {1}
+
+
+@pytest.mark.parametrize("model,board", [
+    ("Raspberry Pi 4 Model B Rev 1.5", {"id": "pi-4", "model": "Raspberry Pi 4 Model B", "low": 2, "high": 4}),
+    ("Raspberry Pi Model B Plus Rev 1.2", {}), ("", {})])
+def test_this_board(monkeypatch, model, board):
+    monkeypatch.setattr(devices, "board_model", lambda: model)
+    assert devices.this_board() == board
+
+
+def test_every_pi_has_a_usual_slowdown():
+    assert set(devices.USUAL_SLOWDOWN) == {d.id for d in devices.DEVICES if d.id.startswith("pi-")}
