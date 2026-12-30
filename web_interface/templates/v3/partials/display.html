@@ -66,8 +66,8 @@
                     <option value="panels_and_network" {% if role == 'panels_and_network' %}selected{% endif %}>Runs plugins on its own panels and on network displays</option>
                     <option value="receiver" {% if role == 'receiver' %}selected{% endif %}>Shows the picture of another LEDMatrix</option>
                 </select>
-                {% if board and board.id == 'pi-zero' and role != 'receiver' %}
-                <p class="text-sm text-yellow-700 mt-1">A {{ board.model }} has one processor core, which is little for plugins. It works well showing the picture of a LEDMatrix that runs on a computer or a faster Pi.</p>
+                {% if board and board.id == 'pi-zero' %}
+                <p id="pi_zero_note" class="text-sm text-yellow-700 mt-1" {% if role == 'receiver' %}style="display: none;"{% endif %}>A {{ board.model }} has one processor core, which is little for plugins. It works well showing the picture of a LEDMatrix that runs on a computer or a faster Pi.</p>
                 {% endif %}
             </div>
             {% endif %}

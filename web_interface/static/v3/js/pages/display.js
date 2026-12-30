@@ -298,7 +298,8 @@ function showDisplayRole(root) {
     if (!select) return;
     const both = 'panels_and_network';
     const shown = { network_output_settings: ['network', both], network_device_note: ['network', both], network_output_note: ['network'],
-                    network_both_note: [both], network_receiver_settings: ['receiver'] };
+                    network_both_note: [both], network_receiver_settings: ['receiver'],
+                    pi_zero_note: ['panels', 'network', both] };
     Object.entries(shown).forEach(function([id, roles]) {
         const el = root.querySelector('#' + id);
         if (el) el.style.display = roles.includes(select.value) ? '' : 'none';
@@ -385,8 +386,10 @@ function showSlowdownHint(root) {
     if (!out || !field) return;
     const rio = root.querySelector('#rp1_rio');
     const low = Number(out.dataset.low), high = Number(out.dataset.high);
-    const value = field.value === '' ? NaN : Number(field.value);
-    if (out.dataset.board === 'pi-5' && rio && rio.value === '1') {
+    const pi5 = out.dataset.board === 'pi-5';
+    let value = field.value === '' ? NaN : Number(field.value);
+    if (pi5 && value === 0) value = 1;  // the library does the same
+    if (pi5 && rio && rio.value === '1') {
         out.textContent = '';
         return;
     }
