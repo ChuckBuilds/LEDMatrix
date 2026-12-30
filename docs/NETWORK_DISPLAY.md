@@ -43,6 +43,8 @@ flowchart TB
     d1["Pi: display and web interface"] -->|"GPIO"| d2["LED panels"]
     d1 -->|"DDP, UDP 4048"| d3["Network display"]
   end
+  classDef group fill:transparent,stroke:#888
+  class a,b,c,d group
 ```
 
 ## Which device for the panels?

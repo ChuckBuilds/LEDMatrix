@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/d10212c9-0d45-4f87-b61d-0a33afb9f160" alt="A live NFL score on two LED panels" width="100%">
+  <img src="https://github.com/user-attachments/assets/d10212c9-0d45-4f87-b61d-0a33afb9f160" alt="The next NFL game, with both team logos, on two LED panels" width="100%">
 </p>
 
 LEDMatrix is free, open source software for HUB75 LED panels. Install it with one

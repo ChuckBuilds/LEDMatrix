@@ -6,40 +6,25 @@ they talk to each other, and where to start reading for common changes.
 ## The whole system
 
 ```mermaid
-flowchart LR
-  browser["Browser, scripts"] -->|"HTTP and SSE, port 5000"| web
-  mqtt["MQTT bridge<br/>(optional)"] -->|"REST API"| web
-
+flowchart TB
+  browser["Browser, scripts,<br/>MQTT bridge"] -->|"HTTP, port 5000"| web
   subgraph host["Raspberry Pi or Docker"]
-    web["Web interface<br/>ledmatrix-web"]
-    display["Display<br/>ledmatrix"]
-    wifi["WiFi monitor"]
-    config[("config.json<br/>config_secrets.json")]
-    cache[("Disk cache")]
-    tmp[("Status and preview files<br/>in /tmp")]
-    socket{{"Control socket"}}
-    plugins[("Plugin folders")]
-
-    web -->|"saves settings"| config
-    config -->|"checked every 2 s"| display
-    web -->|"commands"| socket
-    socket --> display
-    display -.->|"state stream"| web
-    display <-->|"data, health, errors"| cache
-    cache <--> web
-    display -->|"writes"| tmp
-    tmp --> web
-    web -->|"installs, updates"| plugins
-    plugins -->|"loads"| display
-    wifi -->|"wifi_status.json"| display
+    web["Web interface"] -->|"saves"| config["config.json,<br/>config_secrets.json"]
+    web <-->|"commands, live state"| socket["Control socket"]
+    web -->|"installs, updates"| plugins["Plugin folders"]
+    config -->|"checked every 2 s"| display["Display service"]
+    socket <--> display
+    plugins -->|"loaded by"| display
   end
-
-  display -->|"RGBMatrix"| panel["LED panels"]
-  display -->|"DDP, UDP 4048"| remote["Network display<br/>Pi or WLED"]
+  display --> panel["LED panels"]
+  display -->|"DDP, UDP 4048"| remote["Network display:<br/>a Pi or WLED"]
+  style host fill:transparent,stroke:#888
 ```
 
-In Docker, `docker/supervisor.py` runs the web interface and the display, and there is
-no WiFi monitor.
+The two services also share the disk cache, and the display writes the preview picture
+and its status to `/tmp` for the web interface. The WiFi monitor is a third, small
+service. In Docker, `docker/supervisor.py` runs the web interface and the display, and
+there is no WiFi monitor.
 
 ## Processes
 
@@ -394,6 +379,8 @@ flowchart TD
 
   enable --> notice
   update -->|"plugin.reload over the control socket"| reload
+  style webp fill:transparent,stroke:#888
+  style disp fill:transparent,stroke:#888
 ```
 
 [`src/plugin_system/`](../src/plugin_system/):
