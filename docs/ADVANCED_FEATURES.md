@@ -46,8 +46,8 @@ Enable Vegas mode in `config/config.json`:
       "enabled": true,
       "scroll_speed": 50,
       "separator_width": 32,
-      "plugin_order": ["clock", "weather", "sports"],
-      "excluded_plugins": ["debug_plugin"],
+      "plugin_order": ["clock-simple", "ledmatrix-weather", "hockey-scoreboard"],
+      "excluded_plugins": ["static-image"],
       "target_fps": 125,
       "buffer_ahead": 2
     }
@@ -449,8 +449,9 @@ Vegas mode consists of four core components working together to provide smooth 1
 - **Frame Rate Control:** Precise timing to maintain 125 FPS
 - **Pre-rendered Content:** Plugins pre-render during update()
 
-**Scroll Speed Calculation:** motion is by elapsed time; `target_fps` paces
-the render loop, not the speed.
+**Scroll Speed Calculation:** by default (`smooth_scroll`) the ticker moves a whole
+number of pixels per panel refresh, at the speed closest to `scroll_speed` that the
+panel can show that way. Only with `smooth_scroll` off is motion by elapsed time:
 ```python
 # frame_based_scrolling: false
 scroll_position += scroll_speed * elapsed_time            # scroll_speed in px/s
@@ -582,7 +583,7 @@ POST /api/v3/display/on-demand/start
 
 # Body:
 {
-  "plugin_id": "weather",
+  "plugin_id": "ledmatrix-weather",
   "duration": 30,        # Optional: seconds (0 = indefinite, null = default)
   "pinned": false        # Optional: keep until manually cleared
 }
@@ -591,7 +592,7 @@ POST /api/v3/display/on-demand/start
 # 30-second preview
 curl -X POST http://localhost:5000/api/v3/display/on-demand/start \
   -H "Content-Type: application/json" \
-  -d '{"plugin_id": "weather", "duration": 30}'
+  -d '{"plugin_id": "ledmatrix-weather", "duration": 30}'
 
 # Pin indefinitely
 curl -X POST http://localhost:5000/api/v3/display/on-demand/start \
@@ -633,7 +634,7 @@ curl http://localhost:5000/api/v3/display/on-demand/status
   "data": {
     "state": {
       "active": true,
-      "plugin_id": "weather",
+      "plugin_id": "ledmatrix-weather",
       "mode": "weather",
       "duration": 30,
       "pinned": false,
@@ -714,8 +715,8 @@ click **Run On-Demand** in the plugin's tab.
 ### Security Considerations
 
 **Authentication:**
-- Add authentication to API endpoints
-- Restrict on-demand to authorized users
+- Set a login for the web interface; other devices then need an API token. See
+  [WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md)
 
 **Rate Limiting:**
 - Prevent abuse from rapid requests
@@ -744,7 +745,7 @@ Requests are not cache keys: they go over the control socket. The
 earlier releases are no longer written or read; a leftover file is
 harmless and can be deleted.
 
-**1. display_on_demand_config** (No TTL)
+**1. display_on_demand_config** (for the length of the session, at most an hour)
 ```json
 {
   "mode": "mode-name",
@@ -756,7 +757,7 @@ harmless and can be deleted.
 **When Set:** Controller processes start request
 **Auto-Cleared:** When on-demand stops
 
-**2. display_on_demand_state** (Continuously updated)
+**2. display_on_demand_state** (updated on every change)
 ```json
 {
   "active": true,
@@ -767,8 +768,8 @@ harmless and can be deleted.
 }
 ```
 **Purpose:** Real-time state for web interface status card
-**When Set:** Every display loop iteration
-**Auto-Cleared:** Never (continuously updated)
+**When Set:** Whenever the state changes
+**Auto-Cleared:** Never
 
 ### When Manual Clearing is Needed
 
@@ -844,9 +845,7 @@ cache.clear_cache('display_on_demand_state')
 
 The display controller automatically handles cleanup:
 - **Config key**: Cleared when on-demand stops
-- **State key**: Updated every display loop iteration
-- **Request key**: Expires after 1 hour TTL (or after processing)
-- **Processed ID**: Expires after 1 hour TTL
+- **State key**: Updated whenever the state changes
 
 ---
 
@@ -922,11 +921,10 @@ where they sit (top level or per league) are defined by each plugin's
 
 ### Plugins using the background service
 
-The background data service is used by all of the sports scoreboard
-plugins (football, hockey, baseball/MLB, basketball, soccer, lacrosse,
-F1, UFC), the odds ticker, and the leaderboard plugin. Each plugin reads
-its own `background_service` block (under its own config namespace); check
-that plugin's `config_schema.json` for the keys it accepts.
+Many plugins that download data use the background data service, among them most
+sports scoreboards. Such a plugin reads its own `background_service` block (under
+its own config namespace); check that plugin's `config_schema.json` for the keys
+it accepts.
 
 ### Error Handling & Fallback
 

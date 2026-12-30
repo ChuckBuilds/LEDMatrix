@@ -16,10 +16,10 @@ that needs the beta channel, described under [Install LEDMatrix](#1-install-ledm
 
 **Hardware:**
 - Raspberry Pi (3, 4, or 5 recommended)
-- RGB LED Matrix panel (32x64 or 64x64)
+- One or more HUB75 RGB LED matrix panels (64x32 or 64x64)
 - Adafruit RGB Matrix HAT or similar
 - Power supply (5V, 4A minimum recommended)
-- MicroSD card (16GB minimum)
+- MicroSD card (8GB minimum, 16GB or more recommended)
 
 **Software:**
 - Raspberry Pi OS Lite, Trixie (Debian 13) or Bookworm (Debian 12). Trixie
@@ -42,8 +42,13 @@ Raspberry Pi OS Lite yourself:
 
 1. Flash Raspberry Pi OS Lite (Trixie, or Bookworm) to the MicroSD card
    (Raspberry Pi Imager)
-2. Connect the LED matrix to your Raspberry Pi, insert the card, and
-   power on
+2. With the power off, connect the panel:
+   - put the HAT or Bonnet on the Pi's GPIO pins
+   - run the ribbon cable from it to the panel's **input**. The arrows on the back
+     of the panel point from input to output; a second panel goes on the output
+   - connect the panel's power cable to the 5 V supply, red to +5 V and black to
+     ground
+   - insert the card and power on
 3. SSH into the Pi and run the one-shot installer:
    ```bash
    curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash
@@ -64,7 +69,12 @@ Raspberry Pi OS Lite yourself:
    the General tab.
 
 **Expected Behavior after install:**
-- LED matrix will light up
+- After the restart the panel shows the address of the web interface, which the
+  installer also printed. LEDMatrix starts out set up for two 64x32 panels, so a
+  single panel shows only part of the address until you set Chain Length to 1 in
+  Step 1. If the panel stays dark or shows garbage, go on
+  with Step 1 below and
+  [the panel is blank, garbled or flickers](TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers)
 - A fresh install ships only the bundled `starlark-apps` and
   `web-ui-info` plugins — clock, weather, sports, etc. must be
   installed from the Plugin Store (web UI → Plugin Manager) before
@@ -111,9 +121,12 @@ You should see:
      from 8 to 64
    - **Columns**: match your panel — commonly 64 or 96; at least 16,
      with no upper limit
-   - **Chain Length**: Number of panels chained horizontally
-   - **Hardware Mapping**: usually `adafruit-hat-pwm` (with the PWM jumper
-     mod) or `adafruit-hat` (without). See the root README for the full list.
+   - **Chain Length**: number of panels in a row. The default is 2; set it to 1
+     for a single panel
+   - **Hardware Mapping**: `adafruit-hat` (the default) for an Adafruit HAT or
+     Bonnet, `adafruit-hat-pwm` only if you soldered the PWM jumper, `regular` for
+     direct wiring and the Triple Bonnet
+   - **GPIO Slowdown**: raise it if the picture flickers or shows garbage
    - **Brightness**: 70–90 is fine for indoor use
 3. Click **Save**
 4. From the **Overview** tab, click **Restart Display Service** to apply
@@ -121,7 +134,7 @@ You should see:
 **Tip:** if the display shows garbage or nothing, the most common culprits
 are an incorrect `hardware_mapping`, a `gpio_slowdown` value that doesn't
 match your Pi model, or panels needing the E-line mod. See
-[TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+[the panel is blank, garbled or flickers](TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers).
 
 ### Step 2: Set Timezone and Location
 
@@ -156,16 +169,12 @@ You can also install community plugins straight from a GitHub URL using the
    new settings to the running plugin, so no restart is needed. If a plugin
    still shows old settings, restart the display service from **Overview**
 
-**Note:** how long each plugin stays on screen is not set in the
-plugin's own tab — use the **Rotation** tab's **Screen Durations**
-section instead (saved to `display.display_durations` in
-`config.json`).
+**Note:** set how long each screen stays on in the **Rotation** tab, under
+**Screen Durations** (saved to `display.display_durations` in `config.json`). A
+screen left empty there uses the plugin's own duration.
 
 **Example: Weather Plugin**
-- Set your location (city, state, country)
-- Add an API key from OpenWeatherMap (free signup) to
-  `config/config_secrets.json` or directly in the plugin's config screen
-- Set the update interval (300 seconds is reasonable)
+- Set your location (city, state, country). That is all: no API key is needed
 
 ---
 
@@ -234,14 +243,11 @@ The fastest way to verify a plugin works without waiting for the rotation:
 ### Weather Plugin Shows "No Data"
 
 **Check:**
-1. API key configured (OpenWeatherMap)
-2. Location is correct (city, state, country)
-3. Internet connection working
+1. Location is correct (city, state, country), or set latitude and longitude
+2. Internet connection working
 
-**Fix:**
-1. Sign up at openweathermap.org (free)
-2. Add API key to config_secrets.json or plugin config
-3. Restart display
+The plugin needs no API key. More in
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#weather-shows-no-data).
 
 ---
 

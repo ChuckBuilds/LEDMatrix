@@ -62,11 +62,8 @@ If the script reboots the Pi (which it recommends), network services may restart
    # Check WiFi status
    nmcli device status
    
-   # Disable AP mode manually
-   sudo systemctl stop hostapd
-   sudo systemctl stop dnsmasq
-   
-   # Connect to your WiFi network (replace with your SSID and password)
+   # Join your WiFi network. This ends the hotspot, and with it this SSH
+   # connection: reconnect over your own network.
    sudo nmcli device wifi connect "YourWiFiSSID" password "YourPassword"
    
    # Or use the web interface at http://192.168.4.1:5000
@@ -75,7 +72,9 @@ If the script reboots the Pi (which it recommends), network services may restart
 
 ### Option 2: Disable WiFi Monitor Service Temporarily
 
-If you have physical access to the Pi or can connect via AP mode:
+Use this with a keyboard and monitor, or over Ethernet. **Not over the
+`LEDMatrix-Setup` network:** it ends your connection halfway, and if joining your WiFi
+then fails, the Pi can no longer be reached. Over that network, use Option 1.
 
 ```bash
 # Stop the WiFi monitor service
@@ -84,9 +83,11 @@ sudo systemctl stop ledmatrix-wifi-monitor
 # Disable it from starting on boot (optional)
 sudo systemctl disable ledmatrix-wifi-monitor
 
-# Stop AP mode services
-sudo systemctl stop hostapd
-sudo systemctl stop dnsmasq
+# Turn the setup hotspot off
+curl -X POST http://localhost:5000/api/v3/wifi/ap/disable
+# or, if the web interface is not running:
+sudo systemctl stop hostapd dnsmasq
+sudo nmcli connection down LEDMatrix-Setup-AP
 
 # Reconnect to your WiFi network
 sudo nmcli device wifi connect "YourWiFiSSID" password "YourPassword"
@@ -145,12 +146,7 @@ curl -X POST http://<pi-ip-address>:5000/api/v3/wifi/ap/auto-enable \
 ```
 
 Or set `"auto_enable_ap_mode": false` in `config/wifi_config.json` by hand.
-The monitor daemon reads `wifi_config.json` when it starts, so whichever way
-you change the setting, restart it afterwards:
-
-```bash
-sudo systemctl restart ledmatrix-wifi-monitor
-```
+The WiFi monitor notices the change by itself; no restart is needed.
 
 ## Verification Steps
 
@@ -191,8 +187,11 @@ sudo journalctl -u ledmatrix-wifi-monitor -f
 # Connect to WiFi
 sudo nmcli device wifi connect "SSID" password "password"
 
-# Disable AP mode
+# Turn the setup hotspot off
+curl -X POST http://localhost:5000/api/v3/wifi/ap/disable
+# or, if the web interface is not running:
 sudo systemctl stop hostapd dnsmasq
+sudo nmcli connection down LEDMatrix-Setup-AP
 
 # Restart network services
 sudo systemctl restart NetworkManager

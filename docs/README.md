@@ -20,7 +20,14 @@ Not sure which setup you want? The README [compares them](../README.md#choose-yo
 
 ## I want to write a plugin
 
-Start here:
+**Without writing code:** build it in the browser with the
+[Plugin Composer](PLUGIN_COMPOSER.md), or have an AI assistant write it. Paste the
+[plugin guide for AI assistants](https://github.com/ChuckBuilds/ledmatrix-plugins/blob/main/docs/LLM_PLUGIN_GUIDE.md)
+into ChatGPT, Claude or Gemini and say what you want to see.
+[More ways](https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it), including Claude Code, Codex
+and Cursor.
+
+**Writing it yourself:** start here:
 
 1. [PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md) — end-to-end workflow
 2. [PLUGIN_QUICK_REFERENCE.md](PLUGIN_QUICK_REFERENCE.md) — cheat sheet
@@ -81,10 +88,12 @@ Going deeper:
 - [ARCHITECTURE.md](ARCHITECTURE.md) — processes, display loop, plugin system, web UI; where to start reading
 - [WEB_FRONTEND_ARCHITECTURE.md](WEB_FRONTEND_ARCHITECTURE.md) — the web UI's ES modules, page lifecycle and form model, and the page-by-page migration to them
 - [IPC_CONTROL_SOCKET.md](IPC_CONTROL_SOCKET.md) — the display's control socket: protocol, security model, stage plan
-- [DEVELOPMENT.md](DEVELOPMENT.md) — environment setup
+- [DEVELOPMENT.md](DEVELOPMENT.md) — the rgbmatrix submodule and plugin folders; to set up an environment see [CONTRIBUTING.md](../CONTRIBUTING.md)
+- [RUN_LOOP_REDESIGN.md](RUN_LOOP_REDESIGN.md) — design of the display's main loop
+- [DEPRECATIONS_3.8.md](DEPRECATIONS_3.8.md) — scan of who still uses old Python functions; they now go away in 3.11.0
 - [HOW_TO_RUN_TESTS.md](HOW_TO_RUN_TESTS.md) — running the test suite
 - [MULTI_ROOT_WORKSPACE_SETUP.md](MULTI_ROOT_WORKSPACE_SETUP.md) — multi-repo workspace
-- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) — breaking changes between releases
+- [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) — where the scripts moved to; for other changes see the [changelog](../CHANGELOG.md)
 - [SPORTS_UNIFICATION.md](SPORTS_UNIFICATION.md) — how shared sports scoreboard code moves into `src/common`
 
 ## Audits

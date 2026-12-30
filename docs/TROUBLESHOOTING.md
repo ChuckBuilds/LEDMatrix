@@ -1,5 +1,38 @@
 # Troubleshooting Guide
 
+- [The panel is blank, garbled or flickers](#the-panel-is-blank-garbled-or-flickers)
+- [Quick checks](#quick-diagnosis-steps)
+- [Problems by category](#common-issues-by-category): web interface, WiFi, plugins, weather
+- [Can't reach the Pi over SSH after installing](SSH_UNAVAILABLE_AFTER_INSTALL.md)
+
+## The panel is blank, garbled or flickers
+
+A new installation shows its own web address on the panel. If you see that, the
+wiring and settings are right, and only plugins are missing.
+
+Otherwise, first look at the **Display** tab of the web interface
+(`http://<your-pi>:5000`). A "simulation mode" banner there means that the panel
+could not be started; `sudo journalctl -u ledmatrix -n 50` says why, after
+`Failed to initialize RGB Matrix`.
+
+All settings below are on the Display tab. Save, then click **Restart Display
+Service** on the **Overview** tab.
+
+| What you see | Try, in this order |
+|---|---|
+| Nothing at all | Panel power on? Ribbon cable in the panel's **input** (the arrows on the back point away from it)? Then **Hardware Mapping**: `adafruit-hat` for an Adafruit HAT or Bonnet, `adafruit-hat-pwm` only if you soldered the PWM jumper, `regular` for direct wiring and the Triple Bonnet. Then **Panel Type** (`FM6126A` or `FM6127`), for panels with those driver chips |
+| Only one of several panels works | **Chain Length** is the number of panels in a row. The default is 2: set it to 1 for a single panel |
+| Garbage, sparkles, jumping rows | Raise **GPIO Slowdown** one step at a time. Usual: Pi Zero and 1: 0-1, Pi 2 and 3: 1-3, Pi 4: 2-4, Pi 5: 1-3 |
+| The top and bottom halves show the same, or every other part is missing, on a 64 row panel | The panel needs the **E line**: solder the E jumper on the HAT (see the panel's or HAT's guide) |
+| Scrambled in a repeating pattern | **Multiplexing**, then **Row Address Type**. Most indoor panels use 0 for both |
+| Wrong colours | **LED RGB Sequence**, for example `RBG` or `BGR` |
+| Flicker | GPIO Slowdown one step up; a stronger 5 V supply; lower brightness. Set **Disable Hardware Pulsing** off if you soldered the PWM jumper |
+| Dim, or it restarts on bright pictures | The power supply is too weak. A 64x32 panel can take up to 4 A at full white, a 64x64 panel up to 8 A |
+
+What each setting does is in
+[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displayhardware--matrix-panel-hardware). For a display fed over
+the network, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md).
+
 ## Quick Diagnosis Steps
 
 Run these checks first to quickly identify common issues:
@@ -12,9 +45,8 @@ sudo systemctl status ledmatrix
 sudo systemctl status ledmatrix-web
 sudo systemctl status ledmatrix-wifi-monitor
 
-# Check AP mode services (if using WiFi)
-sudo systemctl status hostapd
-sudo systemctl status dnsmasq
+# Is the setup hotspot on?
+nmcli connection show --active
 ```
 
 **Note:** Look for `active (running)` status and check for error messages in the output.
@@ -52,9 +84,8 @@ bash scripts/diagnose_web_interface.sh
 ```
 
 > Weather is provided by the `ledmatrix-weather` plugin (installed via the
-> Plugin Store). To troubleshoot weather, check that plugin's tab in the
-> web UI for its API key and recent error messages, then watch the
-> **Logs** tab.
+> Plugin Store). It needs no API key; see
+> [Weather shows no data](#weather-shows-no-data).
 
 ### 4. Check Configuration
 
@@ -278,10 +309,8 @@ sudo systemctl restart ledmatrix-web
    sudo kill -9 <PID>
    ```
 
-3. **Or change the port in start.py:**
-   ```python
-   app.run(host='0.0.0.0', port=5051)
-   ```
+   Leave the web interface itself on port 5000: the setup hotspot sends people
+   there, and an edited `start.py` stops automatic updates.
 
 #### Permission Issues
 
@@ -488,7 +517,7 @@ then restore only that file, for example
 
 2. **Use correct IP address and port:**
    - Correct: `http://192.168.4.1:5000`
-   - NOT: `http://192.168.4.1` (port 80 — nothing listens there)
+   - `http://192.168.4.1` without the port may not work
 
 3. **Check wlan0 has correct IP:**
    ```bash
@@ -496,11 +525,12 @@ then restore only that file, for example
    # Should show: inet 192.168.4.1/24
    ```
 
-4. **Verify hostapd and dnsmasq are running:**
+4. **Verify the hotspot is on:**
    ```bash
-   sudo systemctl status hostapd
-   sudo systemctl status dnsmasq
+   nmcli connection show --active   # LEDMatrix-Setup-AP
    ```
+   Where hostapd is used instead, `systemctl is-active hostapd dnsmasq` says
+   `active` twice.
 
 5. **Test from the Pi itself:**
    ```bash
@@ -524,7 +554,9 @@ then restore only that file, for example
 
 2. **Verify DNS configuration:**
    ```bash
-   cat /etc/dnsmasq.conf | grep -v "^#" | grep -v "^$"
+   # One of the two, depending on how the hotspot was started
+   cat /etc/NetworkManager/dnsmasq-shared.d/ledmatrix-captive.conf
+   cat /etc/dnsmasq.d/ledmatrix-captive.conf
    ```
 
 3. **Test DNS resolution:**
@@ -738,148 +770,20 @@ stack into the log, so it says which plugin was stuck.
 
 ---
 
-### Weather Plugin Specific Issues
+### Weather shows no data
 
-#### Missing or Invalid API Key
+The `ledmatrix-weather` plugin uses Open-Meteo, which is free and needs no API key
+or account. An `api_key` left from an older version is ignored.
 
-**Symptoms:**
-- "No Weather Data" message on display
-- Logs show API authentication errors
-
-**Solutions:**
-
-1. **Get OpenWeatherMap API key:**
-   - Sign up at https://openweathermap.org/api
-   - Free tier: 1,000 calls/day, 60 calls/minute
-   - Copy your API key
-
-2. **Add to config_secrets.json (recommended):**
-   ```json
-   {
-     "openweathermap_api_key": "your-api-key-here"
-   }
-   ```
-
-3. **Or add to config.json:**
-   ```json
-   {
-     "ledmatrix-weather": {
-       "enabled": true,
-       "openweathermap_api_key": "your-api-key-here",
-       ...
-     }
-   }
-   ```
-
-4. **Secure the API key file:**
+1. In the plugin's tab, check **city**, **state** and **country**
+   (`location_city`, `location_state`, `location_country`), or set latitude and
+   longitude instead.
+2. Watch the **Logs** tab for lines with `ledmatrix-weather`.
+3. Check that the Pi reaches the service:
    ```bash
-   chmod 640 config/config_secrets.json
+   curl -s "https://api.open-meteo.com/v1/forecast?latitude=40.7&longitude=-74&current=temperature_2m"
    ```
-
-5. **Restart display:**
-   ```bash
-   sudo systemctl restart ledmatrix
-   ```
-
-#### API Rate Limits Exceeded
-
-**Symptoms:**
-- Weather works initially then stops
-- Logs show HTTP 429 errors (Too Many Requests)
-- Error message: "Rate limit exceeded"
-
-**Solutions:**
-
-1. **Increase update interval:**
-   ```json
-   {
-     "ledmatrix-weather": {
-       "update_interval": 300,
-       ...
-     }
-   }
-   ```
-   **Note:** Minimum recommended: 300 seconds (5 minutes)
-
-   How often the core calls the plugin's `update()` comes from the plugin
-   itself first: its `get_update_interval()` if it has one, then
-   `update_interval` in its `manifest.json`. The `update_interval` in
-   `config.json` is used by the scheduler only when the manifest sets none.
-   Many plugins also read their own config `update_interval` and skip the
-   API call inside `update()` until it has elapsed, which is what makes the
-   setting above effective; check the plugin's settings form or
-   `config_schema.json` for the option it actually honours.
-
-2. **Check current rate limit usage:**
-   - OpenWeatherMap free tier: 1,000 calls/day, 60 calls/minute
-   - With 300s interval: 288 calls/day (well within limits)
-
-3. **Monitor API calls:**
-   ```bash
-   sudo journalctl -u ledmatrix -f | grep "openweathermap"
-   ```
-
-#### Invalid Location Configuration
-
-**Symptoms:**
-- "No Weather Data" message
-- Logs show location not found errors
-
-**Solutions:**
-
-1. **Use correct location format:**
-   ```json
-   {
-     "ledmatrix-weather": {
-       "city": "Tampa",
-       "state": "FL",
-       "country": "US"
-     }
-   }
-   ```
-
-2. **Use ISO country codes:**
-   - US = United States
-   - GB = United Kingdom
-   - CA = Canada
-   - etc.
-
-3. **Test API call manually:**
-   ```bash
-   API_KEY="your-key-here"
-   curl "http://api.openweathermap.org/data/2.5/weather?q=Tampa,FL,US&appid=${API_KEY}"
-   ```
-
-#### Network Connectivity to OpenWeatherMap
-
-**Symptoms:**
-- Other internet features work
-- Weather specifically fails
-- Connection timeout errors
-
-**Solutions:**
-
-1. **Test connectivity:**
-   ```bash
-   ping api.openweathermap.org
-   ```
-
-2. **Test DNS resolution:**
-   ```bash
-   nslookup api.openweathermap.org
-   ```
-
-3. **Test API endpoint:**
-   ```bash
-   curl -I https://api.openweathermap.org
-   # Should return HTTP 200 or 301
-   ```
-
-4. **Check firewall:**
-   ```bash
-   # Ensure HTTPS (443) is allowed for outbound connections
-   sudo ufw status
-   ```
+   It should answer with a line of JSON that contains a temperature.
 
 ---
 
@@ -1034,11 +938,10 @@ sudo ./scripts/install/install_service.sh
 sudo ./scripts/install/install_web_service.sh
 ```
 
-Note that `ledmatrix-web.service` runs as root via
-`scripts/utils/start_web_conditionally.py` — root is needed for
-system operations (service control, WiFi management), and the wrapper
-honors the `web_display_autostart` config flag before actually
-starting the web server.
+`ledmatrix-web.service` runs as the user who installed LEDMatrix, not as root. For
+service control and WiFi it uses a short list of `sudo` rules; see
+[PERMISSIONS.md](PERMISSIONS.md). `scripts/utils/start_web_conditionally.py` starts
+the web server only if `web_display_autostart` is on.
 
 ---
 
@@ -1102,9 +1005,7 @@ A properly functioning system should show:
 
 3. **Logs Show Normal Operation:**
    ```
-   INFO: Web interface started on port 5000
-   INFO: Loaded X plugins
-   INFO: Display rotation active
+   Starting LED Matrix Web Interface V3, binding to 0.0.0.0:5000
    ```
 
 4. **Process Listening on Port:**

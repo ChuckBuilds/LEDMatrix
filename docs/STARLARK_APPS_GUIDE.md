@@ -91,7 +91,7 @@ Pixlet is the rendering engine that executes Starlark apps. The plugin will atte
 
 #### Auto-Install via Web UI
 
-Navigate to: **Plugin Manager → Starlark Apps tab (in the second nav row) → Status → Install Pixlet**
+Open the **Plugin Manager** tab, in the **Starlark Apps** section (click **Show**), and click **Install Pixlet**.
 
 This runs the bundled installation script which downloads the appropriate binary for your platform.
 
@@ -123,13 +123,14 @@ Verify installation:
 4. Enable the plugin (it then gets its own tab in the second nav row)
 5. Configure settings:
    - **Magnify**: Auto-calculated based on your display size (or set manually)
-   - **Render Interval**: How often apps re-render (default: 300s)
-   - **Display Duration**: How long each app shows (default: 15s)
    - **Cache Output**: Enable to reduce re-rendering (recommended)
+
+   How often an app renders and how long it shows are set per app, on the app's own
+   settings page.
 
 ### 3. Browse and Install Apps
 
-1. Navigate to **Plugin Manager → Starlark Apps tab (in the second nav row) → App Store**
+1. Open the **Plugin Manager** tab, in the **Starlark Apps** section (click **Show**)
 2. Browse available apps (974+ options)
 3. Filter by category: Weather, Sports, Finance, Games, Clocks, etc.
 4. Click **Install** on desired apps
@@ -231,7 +232,7 @@ Examples:
 
 **Center vs Scale:**
 - `scale_output=true`: Stretch to fill display (may distort aspect ratio)
-- `center_small_output=true`: Center output without stretching (preserves aspect ratio)
+- `scale_output=true` with `center_small_output=true`: Center output without stretching (preserves aspect ratio). It has no effect with `scale_output` off
 
 ## Configuration Schema Extraction
 
@@ -296,7 +297,7 @@ Many apps require API keys for external services:
 
 ### Common API Services
 
-- **Weather**: OpenWeatherMap, Weather.gov, Dark Sky
+- **Weather**: OpenWeatherMap, Weather.gov
 - **Sports**: ESPN, The Sports DB, SportsData.io
 - **Finance**: Alpha Vantage, CoinGecko, Yahoo Finance
 - **Transit**: TransitLand, NextBus, local transit APIs
@@ -317,7 +318,7 @@ Many apps require API keys for external services:
 **Symptom**: "Pixlet binary not found" error
 
 **Solutions**:
-1. Run auto-installer: **Plugin Manager → Starlark Apps tab (in the second nav row) → Install Pixlet**
+1. Run auto-installer: **Plugin Manager** tab, in the **Starlark Apps** section (click **Show**), **Install Pixlet**
 2. Manual install: `bash scripts/download_pixlet.sh`
 3. Check permissions: `chmod +x bin/pixlet/pixlet-*`
 4. Verify architecture: `uname -m` matches binary name
@@ -348,8 +349,8 @@ Many apps require API keys for external services:
 **Symptom**: Content appears stretched, squished, or cropped
 
 **Solutions**:
-1. Check magnify setting: **Plugin Manager → Starlark Apps tab (in the second nav row) → Config**
-2. Try `center_small_output=true` to preserve aspect ratio
+1. Check the magnify setting on the **Starlark Apps** plugin's own tab
+2. Try `center_small_output=true` together with `scale_output=true` to preserve aspect ratio
 3. Adjust `magnify` manually (1-8) for your display size
 4. Some apps assume 64×32 - may not scale perfectly to all sizes
 
@@ -359,7 +360,7 @@ Many apps require API keys for external services:
 
 **Solutions**:
 1. Check render interval: **App Config → Render Interval** (300s default)
-2. Force re-render: **Plugin Manager → Starlark Apps tab (in the second nav row) → {App} → Render Now**
+2. Force re-render: **Force Render** on the app's settings page
 3. Clear cache: Restart LEDMatrix service
 4. API rate limits: Some services throttle requests
 5. Check app logs for API errors
@@ -420,7 +421,7 @@ Apps designed for 64×32 may not utilize larger displays fully:
 ### Manual App Installation
 
 Upload custom `.star` files:
-1. Navigate to **Starlark Apps → Upload**
+1. Open the **Plugin Manager** tab, in the **Starlark Apps** section (click **Show**), and click **Upload .star File**
 2. Select `.star` file from disk
 3. Configure app ID and metadata
 4. Set render/display timing
@@ -437,7 +438,7 @@ While LEDMatrix runs Tronbyte apps, you can also create your own:
 
 ### Configuration Reference
 
-**Plugin Config** (`config/config.json` → `plugins.starlark-apps`):
+**Plugin Config** (`config/config.json` → `starlark-apps`, at the top level):
 
 ```json
 {
@@ -461,11 +462,12 @@ While LEDMatrix runs Tronbyte apps, you can also create your own:
 {
   "location": "{\"lat\":\"40.7128\",\"lng\":\"-74.0060\",\"timezone\":\"America/New_York\"}",
   "units": "imperial",
-  "api_key": "your-api-key-here",
-  "render_interval": 300,          // App-specific override
-  "display_duration": 15           // App-specific override
+  "api_key": "your-api-key-here"
 }
 ```
+
+An app's render interval and display duration are not in this file, where they would
+be ignored: set them on the app's settings page.
 
 ## Resources
 

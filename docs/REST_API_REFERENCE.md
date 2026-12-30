@@ -1274,7 +1274,7 @@ reported with `fix_action: "no_action"`.
 
 **GET** `/api/v3/plugins/reconciliation-status`
 
-Result of the last startup reconciliation, as written by the display service.
+Result of the last startup reconciliation, as written by the web interface when it starts.
 
 **Response**:
 ```json

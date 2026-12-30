@@ -966,7 +966,7 @@ class BasePlugin(ABC):
         if isinstance(requested, int) and requested > 0:
             return requested
 
-        # display_manager.width first, as CLAUDE.md asks of every plugin: it
+        # display_manager.width first, as AGENTS.md asks of every plugin: it
         # already reads matrix.width when there is a matrix. matrix.width is
         # only the fallback for a display_manager without a width (a test
         # double, an older wrapper).
