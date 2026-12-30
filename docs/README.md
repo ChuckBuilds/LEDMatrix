@@ -64,6 +64,7 @@ Going deeper:
 - [OFFSCREEN_RENDERING.md](OFFSCREEN_RENDERING.md) — rendering plugin content off the render thread
 - [DOCKER.md](DOCKER.md) — running LEDMatrix on a PC, NAS or home server, with the panels on a Pi
 - [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md) — showing one LEDMatrix's picture on another device: setup, troubleshooting, frame format
+- [WLED.md](WLED.md) — an ESP32 board with WLED as the display: installing, panel settings, troubleshooting
 - [PERMISSIONS.md](PERMISSIONS.md) — file ownership, sudo rules, repair scripts
 - [MQTT bridge](../integrations/mqtt_bridge/README.md) — control the display from Home Assistant over MQTT
 

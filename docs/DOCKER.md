@@ -5,7 +5,7 @@ or to try a branch, [build it yourself](#build-it-yourself).
 
 The Docker image runs your plugins and the web interface on a PC, NAS or
 home server, and sends the picture to a Pi with panels
-([NETWORK_DISPLAY.md](NETWORK_DISPLAY.md)). It can't drive panels itself. For a
+([NETWORK_DISPLAY.md](NETWORK_DISPLAY.md)) or an ESP32 board ([WLED.md](WLED.md)). It can't drive panels itself. For a
 Pi that does everything on its own, use the normal installation instead.
 
 The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
@@ -13,7 +13,8 @@ The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
 ## Set it up
 
 You need Docker with Compose on the server, and a Pi with LEDMatrix installed and
-its panels working.
+its panels working. (With an ESP32, do step 1 of [WLED.md](WLED.md) instead of
+step 1 here, and its steps 2 and 3 once the container runs.)
 
 1. In the Pi's web interface, under Display > Network Display, choose "Shows the
    picture of another LEDMatrix", enter the server's address, save, and restart
@@ -38,6 +39,9 @@ again under Display: the backup has the Pi's settings.
 
 `TZ` and `LEDMATRIX_DISPLAY_ADDRESS` are only used on the very first start.
 After that the settings are in `config/config.json`, as on a Pi.
+
+The Overview tab shows the processor and memory use of the container, not of the
+whole computer. Settings that only matter for panels on a Pi are hidden.
 
 ## Updates
 
@@ -99,7 +103,7 @@ mounted folder (`-v ./data:/data:Z`); a named volume needs nothing.
   That is the server's address, not the container's.
 - Plugins that need the machine's own hardware or network discovery may not
   work with Docker's default network. `network_mode: host` helps with discovery.
-- The Overview page's temperature, disk and memory figures are the server's.
+- The Overview page's temperature and disk figures are the server's.
 - Logs: the Logs tab, or `docker compose logs -f`.
 
 ## If something is wrong

@@ -15,6 +15,7 @@ from web_interface.blueprints.api_v3 import (
 import threading
 
 from src.common.container import UPDATE_MESSAGE, in_container
+from src.plugin_system.plugin_dirs import is_ignored_dir_name
 from web_interface import git_index_lock
 from web_interface.cache import get_cached, set_cached
 from web_interface.system_metrics import collect_system_metrics, format_uptime
@@ -758,7 +759,7 @@ def execute_system_action():
             if plugins_dir.exists():
                 for p in sorted(plugins_dir.iterdir()):
                     req = p / 'requirements.txt'
-                    if p.is_dir() and req.exists():
+                    if p.is_dir() and not is_ignored_dir_name(p.name) and req.exists():
                         try:
                             r = _pip_install_requirements(req, timeout=60)
                             results.append({

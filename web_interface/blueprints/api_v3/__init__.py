@@ -36,6 +36,7 @@ from urllib.parse import urlparse, urlunparse
 logger = logging.getLogger(__name__)
 # Import new infrastructure
 from web_interface import git_index_lock
+from src.common.container import in_container
 from src.web_interface.api_helpers import (success_response, error_response,
                                            exception_error_response, validate_request_json)
 from src.web_interface.errors import ErrorCode
@@ -1583,6 +1584,8 @@ def _resolve_backup_export_dir() -> Path:
     """
     preferred = PROJECT_ROOT.parent / "ledmatrix-backups"
     fallback = PROJECT_ROOT / "config" / "backups" / "exports"
+    if in_container():  # config/ is on the volume, which outlives the container
+        return fallback
     try:
         preferred.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=preferred, prefix=".writetest-"):
@@ -1894,6 +1897,27 @@ def _read_starlark_schema(app_dir: Path) -> Optional[Dict[str, Any]]:
     return schema if isinstance(schema, dict) else None
 
 
+def _starlark_magnify(full_config: Dict[str, Any]) -> int:
+    """The Pixlet magnification: the user's 1-8, or the largest that fits.
+
+    0, the default, means automatic, as it does for the display.
+    """
+    try:
+        magnify = int(full_config.get('starlark-apps', {}).get('magnify') or 0)
+    except (TypeError, ValueError):
+        magnify = 0
+    if magnify >= 1:
+        return min(8, magnify)
+    # The size DisplayManager renders at (shared defaults, double-sided
+    # applied), so the Pixlet render matches the screen it lands on
+    from src.display_geometry import logical_size
+    try:
+        width, height = logical_size(full_config)
+    except (TypeError, ValueError):
+        width, height = 64, 32
+    return max(1, min(8, int(min(width / 64, height / 32))))
+
+
 def _standalone_render_starlark_app(app_id: str) -> Tuple[bool, int, Optional[str]]:
     """Render a Starlark app via pixlet directly (no plugin required).
 
@@ -1929,21 +1953,7 @@ def _standalone_render_starlark_app(app_id: str) -> Tuple[bool, int, Optional[st
     if not pixlet_path:
         return False, 503, "Pixlet binary not found — install pixlet first"
 
-    magnify = plugin_config.get('magnify')
-    if magnify is None:
-        # The size DisplayManager renders at (shared defaults, double-sided
-        # applied), so the Pixlet render matches the screen it lands on
-        from src.display_geometry import logical_size
-        try:
-            width, height = logical_size(full_config)
-        except (TypeError, ValueError):
-            width, height = 64, 32
-        magnify = max(1, min(8, int(min(width / 64, height / 32))))
-    else:
-        try:
-            magnify = max(1, min(8, int(magnify)))
-        except (ValueError, TypeError):
-            magnify = 1
+    magnify = _starlark_magnify(full_config)
 
     config_file = app_dir / 'config.json'
     app_config: Dict[str, Any] = {}
@@ -1987,7 +1997,7 @@ def _standalone_render_starlark_app(app_id: str) -> Tuple[bool, int, Optional[st
         return False, 502, f"Pixlet failed (exit {result.returncode}): {result.stderr.strip()}"
     except subprocess.TimeoutExpired:
         return False, 504, "Render timed out after 30s"
-    except Exception as e:
+    except Exception:
         logger.exception("Starlark render failed for %r", app_id)
         return False, 500, "Render error"
 def _write_starlark_manifest(manifest: Dict[str, Any]) -> bool:

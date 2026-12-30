@@ -25,6 +25,7 @@ Each module is 64×32; entries are real panel-grid arrangements (cols × rows):
 |---------|------|--------------------------------------------|
 | 64×32   | 1×1  | single panel — tightest common rectangle   |
 | 128×32  | 2×1  | the baseline most plugins are tuned for    |
+| 96×48   | —    | a single 96×48 panel — in-between height    |
 | 64×64   | 1×2  | stacked — tall-narrow centering            |
 | 128×64  | 2×2  | block — icon scaling / vertical centering  |
 | 256×32  | 4×1  | long strip — wide horizontal layout        |
@@ -44,7 +45,7 @@ LEDMATRIX_TEST_SIZES="8x16,128x128" pytest test/plugins/test_plugin_matrix.py
 #   { "sizes": [[8, 16], [64, 64]] }
 ```
 
-Precedence: `LEDMATRIX_TEST_SIZES` env (global) → per-plugin `harness.json`
+Precedence: `--sizes` → `LEDMATRIX_TEST_SIZES` env (global) → per-plugin `harness.json`
 `sizes` → the default sample. Bounds checking adapts to whatever sizes a run
 uses — the backing canvas is padded out to the **largest** panel in the run, so
 a coordinate meant for a big build is still caught when rendering a small one.

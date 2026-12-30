@@ -2374,6 +2374,23 @@ several displays it has a line for each, and `state` is the worst of them.
 `orientation`, for copying. It is there only when the two sizes differ, the
 display has sent valid settings, and neither device uses a pixel mapper.
 
+### WLED Displays
+
+**GET** `/api/v3/display/wled`
+
+The network displays that run [WLED](WLED.md): `data.displays` is a list of
+`address`, `name`, `version`, `board`, `width`, `height`, `receiving`, `signal`
+(percent), `free_memory` (bytes), `uptime` (seconds), `brightness` (0–255),
+`problems` (sentences) and `can_set_up`. One that can't be asked has only
+`address` and `error`.
+
+**POST** `/api/v3/display/wled`
+
+`{"address": "...", "action": "set_up"}` corrects what `problems` lists;
+`{"address": "...", "brightness": 90}` sets WLED's brightness, 1–255. The address
+must be one in the saved settings. 409 with a message when WLED refuses or can't
+be reached.
+
 ### Sync Status
 
 **GET** `/api/v3/sync/status`

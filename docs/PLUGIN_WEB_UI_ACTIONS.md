@@ -52,9 +52,19 @@ Add a `web_ui_actions` array to your plugin's `manifest.json`:
 - **`step2_prompt`**: Prompt text for step 2 redirect URL input
 - **`step2_button_text`**: Button text for step 2 (defaults to "Complete Authentication")
 
-The status messages shown after an action runs come from the action's
-response (`message`), with built-in fallbacks such as "Action completed
-successfully"; there are no manifest fields for them.
+- **`success_message`** / **`error_message`**: Used when the script's output is not JSON,
+  and always for step 2 of a sign-in. `error_message` is also used when a failed script
+  prints JSON without a `message`
+- **`step1_message`**: Shown when step 1 of a two-step sign-in is done
+
+What the script exchanges with the web interface depends on how it is started:
+
+| Started by | Input | Answer | Time limit |
+|---|---|---|---|
+| The button on the plugin's page | None. The page sends no form values | JSON such as `{"status": "success", "message": "Done"}`. Without `"status": "success"` the page shows an error. Plain text also works | 60 seconds |
+| An API call with `params` | The params, as JSON on standard input | The same | 120 seconds |
+| `oauth_flow`, step 1 | None. The script is imported and its `get_auth_url()` is called, so guard code that should only run as a script with `if __name__ == "__main__":` | The address that `get_auth_url()` returns | None, so give your own requests a timeout |
+| `oauth_flow`, step 2 | The address the user pasted, as one line of plain text on standard input | Only the exit code counts: 0 is success | 120 seconds |
 
 ## Action Types
 

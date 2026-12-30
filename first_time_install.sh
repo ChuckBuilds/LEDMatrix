@@ -1639,7 +1639,6 @@ SUDOERS_FILE="/etc/sudoers.d/ledmatrix_web"
 SUDOERS_TMP=$(mktemp "${TMPDIR:-/tmp}/ledmatrix_web_sudoers.XXXXXX")
 
 # Get command paths
-PYTHON_PATH=$(which python3)
 SYSTEMCTL_PATH=$(which systemctl)
 REBOOT_PATH=$(which reboot)
 POWEROFF_PATH=$(which poweroff)
@@ -2202,7 +2201,7 @@ else
     # Get primary IP for web UI access
     PRIMARY_IP=""
     if command -v hostname >/dev/null 2>&1; then
-        PRIMARY_IP=$(hostname -I 2>/dev/null | awk '{print $1}' | grep -v '^$' || echo "")
+        PRIMARY_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -m1 '\.' || echo "")
     fi
     
     if [ -n "$PRIMARY_IP" ] && [ "$PRIMARY_IP" != "127.0.0.1" ] && [ "$PRIMARY_IP" != "192.168.4.1" ]; then

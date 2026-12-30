@@ -13,7 +13,7 @@ from web_interface.blueprints.api_v3 import (
 from src.common.path_safety import resolve_under
 from src.display_geometry import ORIENTATION_ROTATE_DEGREES
 from src.frame_stream.settings import (
-    check_layout, is_network, network_output, parse_displays, receiver_settings, whole_number)
+    BOTH, check_layout, is_network, network_output, parse_displays, receiver_settings, whole_number)
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -1016,10 +1016,10 @@ def save_main_config():
             receiver = display['receiver'] = dict(display.get('receiver') or {})
             role = data.get('display_role')
             if role is not None:
-                if role not in ('panels', 'network', 'receiver'):
+                if role not in ('panels', 'network', BOTH, 'receiver'):
                     return jsonify({'status': 'error', 'message':
-                                    "display_role must be 'panels', 'network' or 'receiver'"}), 400
-                output['type'] = 'network' if role == 'network' else 'panels'
+                                    f"display_role must be 'panels', 'network', '{BOTH}' or 'receiver'"}), 400
+                output['type'] = role if role in ('network', BOTH) else 'panels'
                 receiver['enabled'] = role == 'receiver'
             for field, section, key in (
                     ('network_address', output, 'address'), ('network_port', output, 'port'),
@@ -1048,7 +1048,7 @@ def save_main_config():
                         output['more_displays'] = parse_displays(
                             str(data['network_more_displays']), output.get('more_displays'))
                     except ValueError:
-                        if is_network(current_config):
+                        if output.get('type', 'panels') != 'panels':
                             raise
                 network_output(current_config)
                 receiver_settings(current_config)

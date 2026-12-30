@@ -241,7 +241,7 @@ These are not required and you can probably rig up something basic with stuff yo
 | **One Pi does everything.** Start here if you are not sure | A Raspberry Pi with panels | [The one-line installer](#one-pi) |
 | **Server + Pi** (beta). Plugins and the web interface run on a PC, NAS or home server; the Pi only shows the picture | The same Pi with panels, and a server with Docker | [The one-line installer on the Pi, Docker on the server](#server-and-pi-beta) |
 | **Server + display-only Pi** (beta). As above, on a Pi that does nothing else. Also for an original Pi Zero W, which is too weak for the other two | A Pi with panels, and a server with Docker | [The display-only installation](docs/NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture) on the Pi, Docker on the server |
-| **Server + ESP32** (not ready yet). As above, with a small ESP32 board instead of the Pi | | Not tested yet, so there is no guide |
+| **Server + ESP32** (beta). As above, with a small ESP32 board running WLED instead of the Pi. Fast scrolling is less smooth than on a Pi | An ESP32 board for HUB75 panels, and a server with Docker | [WLED on the board](docs/WLED.md), Docker on the server |
 
 The Pi is set up the same way in the first two. If you want a server, get
 the Pi working on its own first and add the server afterwards: nothing you did

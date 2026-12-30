@@ -1,5 +1,5 @@
 {% import 'v3/partials/_macros.html' as ui %}
-<div class="bg-white rounded-lg shadow p-6" data-page="display">
+<div class="bg-white rounded-lg shadow p-6" data-page="display"{% if main_config.display.get('output', {}).get('type') == 'network' and not main_config.display.get('receiver', {}).get('enabled') %} data-no-panels{% endif %}>
     <div class="border-b border-gray-200 pb-4 mb-6">
         <h2 class="text-lg font-semibold text-gray-900">Display Settings</h2>
         <p class="mt-1 text-sm text-gray-600">Configure LED matrix hardware settings and display options.</p>
@@ -49,7 +49,7 @@
         <!-- Network display -->
         {% set output = main_config.display.get('output') or {} %}
         {% set receiver = main_config.display.get('receiver') or {} %}
-        {% set role = 'network' if in_container else 'receiver' if receiver.get('enabled') else 'network' if output.get('type') == 'network' else 'panels' %}{# receiver first, as run.py #}
+        {% set role = 'network' if in_container else 'receiver' if receiver.get('enabled') else output.type if output.get('type') in ('network', 'panels_and_network') else 'panels' %}{# receiver first, as run.py #}
         <div class="bg-gray-50 rounded-lg p-4">
             <h3 class="text-md font-medium text-gray-900 mb-1">Network Display <span class="text-xs font-normal text-gray-500">beta</span></h3>
             <p class="text-sm text-gray-600 mb-4">Run the plugins on one device and show the picture on another. Takes effect after a display restart.</p>
@@ -59,10 +59,11 @@
             <input type="hidden" id="display_role" name="display_role" value="network">
             {% else %}
             <div class="form-group mb-4" id="setting-display-display_role" data-setting-key="display.output.type">
-                <label for="display_role" class="block text-sm font-medium text-gray-700">This device{{ ui.help_tip('What this device does.\nIts own panels: the usual setup (default).\nSends the picture: plugins run here, the panels are on another device.\nShows another\'s picture: panels here, plugins on another LEDMatrix. Plugins and schedules on this device are then not used, but kept.', 'This device') }}</label>
+                <label for="display_role" class="block text-sm font-medium text-gray-700">This device{{ ui.help_tip('What this device does.\nIts own panels: the usual setup (default).\nSends the picture: plugins run here, the panels are on another device.\nBoth: its own panels, and one or more displays elsewhere, such as an ESP32 with WLED.\nShows another\'s picture: panels here, plugins on another LEDMatrix. Plugins and schedules on this device are then not used, but kept.', 'This device') }}</label>
                 <select id="display_role" name="display_role" class="form-control">
                     <option value="panels" {% if role == 'panels' %}selected{% endif %}>Runs plugins on its own panels</option>
                     <option value="network" {% if role == 'network' %}selected{% endif %}>Runs plugins and sends the picture to a network display</option>
+                    <option value="panels_and_network" {% if role == 'panels_and_network' %}selected{% endif %}>Runs plugins on its own panels and on network displays</option>
                     <option value="receiver" {% if role == 'receiver' %}selected{% endif %}>Shows the picture of another LEDMatrix</option>
                 </select>
             </div>
@@ -70,7 +71,7 @@
 
             <!-- Hidden (not disabled) while unused, so the values are kept. -->
             <div id="network_output_settings" class="grid grid-cols-1 md:grid-cols-3 gap-4"
-                 {% if role != 'network' %}style="display: none;"{% endif %}>
+                 {% if role not in ('network', 'panels_and_network') %}style="display: none;"{% endif %}>
                 <div class="form-group" id="setting-display-network_address" data-setting-key="display.output.address">
                     <label for="network_address" class="block text-sm font-medium text-gray-700">Display address{{ ui.help_tip('IP address or host name of the device with the panels.\nExample: 192.168.1.50. Reserve the address in your router so that it doesn\'t change.', 'Display address') }}</label>
                     <input type="text" id="network_address" name="network_address"
@@ -83,7 +84,7 @@
                            value="{{ output.get('port', 4048) }}" min="1" max="65535" class="form-control">
                 </div>
                 <div class="form-group" id="setting-display-network_fps" data-setting-key="display.output.fps">
-                    <label for="network_fps" class="block text-sm font-medium text-gray-700">Frames per second{{ ui.help_tip('How often the picture is sent while something moves, 1 to 120.\nDefault: 100, like panels here. Lower values make scrolling look jumpy; try 50 if the network can\'t keep up.', 'Frames per second') }}</label>
+                    <label for="network_fps" class="block text-sm font-medium text-gray-700">Frames per second{{ ui.help_tip('How often the picture is sent while something moves, 1 to 120.\nDefault: 100, like panels here. Lower values make scrolling look jumpy; try 50 if the network can\'t keep up, and for an ESP32 with WLED.', 'Frames per second') }}</label>
                     <input type="number" id="network_fps" name="network_fps"
                            value="{{ output.get('fps', 100) }}" min="1" max="120" class="form-control">
                 </div>
@@ -96,13 +97,14 @@
 {%- endfor %}</textarea>
                 </div>
                 <div class="form-group" id="setting-display-network_arrangement" data-setting-key="display.output.arrangement">
-                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same picture (default): all of them must be the same size.\nOne wide picture: the displays stand side by side, the first one on the left. The size below is that of all of them together.', 'With more than one') }}</label>
+                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same picture (default): all of them must be the same size.\nOne wide picture: the displays stand side by side, the first one on the left. The size below is that of all of them together. With panels on this device too, those come first, on the left, and the size below is theirs alone.', 'With more than one') }}</label>
                     <select id="network_arrangement" name="network_arrangement" class="form-control">
                         <option value="same" {% if output.get('arrangement') != 'side_by_side' %}selected{% endif %}>All show the same picture</option>
                         <option value="side_by_side" {% if output.get('arrangement') == 'side_by_side' %}selected{% endif %}>One wide picture, side by side</option>
                     </select>
                 </div>
             </div>
+            <p id="network_both_note" class="text-sm text-gray-600 mt-3" {% if role != 'panels_and_network' %}style="display: none;"{% endif %}>Displays that show the same picture must be the same size as the panels here. In one wide picture, the network displays stand to the right of these panels.</p>
             <p id="network_output_note" class="text-sm text-gray-600 mt-3" {% if role != 'network' %}style="display: none;"{% endif %}>The panels are set up on the other device; the settings below must be the same as there. If the size differs, a button to copy them usually appears here.</p>
 
             <div id="network_receiver_settings" class="grid grid-cols-1 md:grid-cols-2 gap-4"
@@ -122,6 +124,7 @@
 
             <p id="network_display_status" class="text-sm mt-3" style="white-space: pre-line;" role="status"></p>
             <p id="network_display_match" class="text-sm mt-1" aria-live="polite"></p>
+            <div id="wled_displays" class="space-y-3 mt-3"></div>
         </div>
 
         <!-- Hardware Settings -->
@@ -194,7 +197,7 @@
                     </div>
                 </div>
 
-                <div class="form-group" id="setting-display-hardware_mapping" data-setting-key="display.hardware.hardware_mapping">
+                <div data-pi-only class="form-group" id="setting-display-hardware_mapping" data-setting-key="display.hardware.hardware_mapping">
                     <label for="hardware_mapping" class="block text-sm font-medium text-gray-700">Hardware Mapping{{ ui.help_tip('How the LED panel is wired to the Pi.\nUse "Adafruit HAT PWM" for an Adafruit RGB Matrix HAT/Bonnet with the PWM solder mod; "Adafruit HAT" without it (no hardware pulsing, so expect a little more flicker); "Regular" for direct GPIO wiring and for the Adafruit Triple LED Matrix Bonnet.', 'Hardware Mapping') }}</label>
                     {#- Saving posts what is selected, so a stored value must render selected
                         even when it isn't one of the usual choices. The library matches
@@ -226,7 +229,7 @@
                     </select>
                 </div>
 
-                <div class="form-group" id="setting-display-led_rgb_sequence" data-setting-key="display.hardware.led_rgb_sequence">
+                <div data-pi-only class="form-group" id="setting-display-led_rgb_sequence" data-setting-key="display.hardware.led_rgb_sequence">
                     <label for="led_rgb_sequence" class="block text-sm font-medium text-gray-700">LED RGB Sequence{{ ui.help_tip('Order the panel expects color channels in.\nChange this only if reds/greens/blues look swapped (red shows as blue: try BGR). Default: RGB. The Waveshare 96x48 V2 needs BGR.', 'LED RGB Sequence') }}</label>
                     <select id="led_rgb_sequence" name="led_rgb_sequence" class="form-control">
                         <option value="RGB" {% if main_config.display.hardware.get('led_rgb_sequence', 'RGB') == "RGB" %}selected{% endif %}>RGB</option>
@@ -252,16 +255,16 @@
                         data-section="display-section-advanced-hardware">
                     <div class="flex-1">
                         <h4 class="font-semibold text-gray-900">
-                            <i class="fas fa-sliders-h mr-1 text-gray-500"></i>Advanced Hardware &amp; Display Options (15)
+                            <i class="fas fa-sliders-h mr-1 text-gray-500"></i>Advanced Hardware &amp; Display Options
                         </h4>
-                        <p class="text-sm text-gray-600 mt-1">Multiplexing, panel variants, PWM tuning, and display options &mdash; the defaults work for standard HUB75 panels.</p>
+                        <p class="text-sm text-gray-600 mt-1"><span data-pi-only>Multiplexing, panel variants, PWM tuning, and display options &mdash; the defaults work for standard HUB75 panels.</span></p>
                     </div>
                     <i id="display-section-advanced-hardware-icon" class="fas fa-chevron-right text-gray-500 transition-transform"></i>
                 </button>
                 <div id="display-section-advanced-hardware" class="nested-content bg-gray-50 px-4 py-4 space-y-4 hidden" style="display: none;">
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div class="form-group" id="setting-display-multiplexing" data-setting-key="display.hardware.multiplexing">
+                <div data-pi-only class="form-group" id="setting-display-multiplexing" data-setting-key="display.hardware.multiplexing">
                     <label for="multiplexing" class="block text-sm font-medium text-gray-700">Multiplexing{{ ui.help_tip('How the pixels are wired on outdoor/specialty panels (P10, P8, P4 and P3 outdoor modules and similar), whose LEDs are not laid out in straight rows.\nLeave at 0 (Direct) for most indoor panels. If the image is scrambled in a repeating pattern, try the value named after your panel first, then the others.', 'Multiplexing') }}</label>
                     <select id="multiplexing" name="multiplexing" class="form-control">
                         <option value="0" {% if main_config.display.hardware.get('multiplexing', 0)|int == 0 %}selected{% endif %}>0 - Direct</option>
@@ -290,7 +293,7 @@
                     </select>
                 </div>
 
-                <div class="form-group" id="setting-display-panel_type" data-setting-key="display.hardware.panel_type">
+                <div data-pi-only class="form-group" id="setting-display-panel_type" data-setting-key="display.hardware.panel_type">
                     <label for="panel_type" class="block text-sm font-medium text-gray-700">Panel Type{{ ui.help_tip('Special initialization for panels with a specific driver chip (e.g. FM6126A, FM6127).\nLeave on Standard unless your panel stays blank or shows only the first pixel. FM6124 / FM6124D / FM6124DJ panels need no initialization: use Standard.', 'Panel Type') }}</label>
                     <select id="panel_type" name="panel_type" class="form-control">
                         <option value="" {% if not main_config.display.hardware.get('panel_type', '') %}selected{% endif %}>Standard</option>
@@ -299,7 +302,7 @@
                     </select>
                 </div>
 
-                <div class="form-group" id="setting-display-row_address_type" data-setting-key="display.hardware.row_address_type">
+                <div data-pi-only class="form-group" id="setting-display-row_address_type" data-setting-key="display.hardware.row_address_type">
                     <label for="row_address_type" class="block text-sm font-medium text-gray-700">Row Address Type{{ ui.help_tip('Row addressing scheme used by the panel.\nLeave at 0 (Default) unless your panel needs AB/ABC addressing — a wrong value shows a garbled or shifted image.\nABC panels (no E line, common on 128x64 FM6124 boards): try 3. Panels with SM5368 row drivers, such as the Waveshare 96x48 V2 (back silkscreen 24S-A1), need 5 with RGB sequence BGR. If rows then jump up and down, or the bottom row shows a copy of other rows, raise GPIO Slowdown (6–8 on a Pi 4). On a Raspberry Pi 5 the rgbmatrix library supports only 0 and 2, so only those are offered there.', 'Row Address Type') }}</label>
                     {% set stored_row_address_type = main_config.display.hardware.get('row_address_type', 0)|int %}
                     <select id="row_address_type" name="row_address_type" class="form-control">
@@ -321,7 +324,7 @@
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div class="form-group" id="setting-display-gpio_slowdown" data-setting-key="display.runtime.gpio_slowdown">
+                <div data-pi-only class="form-group" id="setting-display-gpio_slowdown" data-setting-key="display.runtime.gpio_slowdown">
                     <label for="gpio_slowdown" class="block text-sm font-medium text-gray-700">GPIO Slowdown{{ ui.help_tip('Slows GPIO writes so the panel electronics keep up (0–10); higher is more reliable but lowers the refresh rate.\nStarting points: Pi Zero / Pi 1 → 0–1, Pi 2 / Pi 3 → 1–3, Pi 4 → 2–4, Pi 5 (PIO) → 1–3, starting at 1 (0 acts as 1 there). Panels on Row Address Type 5 (SM5368 row drivers) can need 6–8 on a Pi 4. Raise it if the display shows garbage, jumping rows or flicker; in RIO mode higher values may improve performance.', 'GPIO Slowdown') }}</label>
                     <input type="number"
                            id="gpio_slowdown"
@@ -332,7 +335,7 @@
                            class="form-control">
                 </div>
 
-                <div class="form-group" id="setting-display-rp1_rio" data-setting-key="display.runtime.rp1_rio">
+                <div data-pi-only class="form-group" id="setting-display-rp1_rio" data-setting-key="display.runtime.rp1_rio">
                     <label for="rp1_rio" class="block text-sm font-medium text-gray-700">
                         RP1 Backend <span class="text-xs text-gray-400 font-normal">(Pi 5 only)</span>{{ ui.help_tip('Pi 5 RP1 coprocessor driver mode.\nPIO (0) is the default and uses less CPU. RIO (1) can push a higher refresh rate but inverts the GPIO Slowdown behavior. Ignored on every other Pi model.', 'RP1 Backend') }}
                     </label>
@@ -342,7 +345,7 @@
                     </select>
                 </div>
 
-                <div class="form-group" id="setting-display-scan_mode" data-setting-key="display.hardware.scan_mode">
+                <div data-pi-only class="form-group" id="setting-display-scan_mode" data-setting-key="display.hardware.scan_mode">
                     <label for="scan_mode" class="block text-sm font-medium text-gray-700">Scan Mode{{ ui.help_tip('Order rows are refreshed in.\n0 = progressive (default), 1 = interlaced. Interlaced can look a little smoother when the refresh rate is very low, but usually shows a comb effect on anything moving. Leave at 0 unless you are tuning a slow setup.', 'Scan Mode') }}</label>
                     <input type="number"
                            id="scan_mode"
@@ -355,7 +358,7 @@
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="form-group" id="setting-display-pwm_bits" data-setting-key="display.hardware.pwm_bits">
+                <div data-pi-only class="form-group" id="setting-display-pwm_bits" data-setting-key="display.hardware.pwm_bits">
                     <label for="pwm_bits" class="block text-sm font-medium text-gray-700">PWM Bits{{ ui.help_tip('Color depth per channel (1–11).\nHigher means smoother color but a lower refresh rate; lower drops the subtlest shades for a faster refresh (1 = 8 colors). Default: 9.', 'PWM Bits') }}</label>
                     <input type="number"
                            id="pwm_bits"
@@ -366,7 +369,7 @@
                            class="form-control">
                 </div>
 
-                <div class="form-group" id="setting-display-pwm_dither_bits" data-setting-key="display.hardware.pwm_dither_bits">
+                <div data-pi-only class="form-group" id="setting-display-pwm_dither_bits" data-setting-key="display.hardware.pwm_dither_bits">
                     <label for="pwm_dither_bits" class="block text-sm font-medium text-gray-700">PWM Dither Bits{{ ui.help_tip('Time-dithers the lowest color bits (0–2): their brightness comes from showing them on only some frames, which raises the refresh rate.\nDefault: 1. 0 gives the steadiest dim colors; 2 is fastest but dark shades can shimmer. The rgbmatrix library accepts only 0–2.', 'PWM Dither Bits') }}</label>
                     <input type="number"
                            id="pwm_dither_bits"
@@ -379,7 +382,7 @@
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="form-group" id="setting-display-pwm_lsb_nanoseconds" data-setting-key="display.hardware.pwm_lsb_nanoseconds">
+                <div data-pi-only class="form-group" id="setting-display-pwm_lsb_nanoseconds" data-setting-key="display.hardware.pwm_lsb_nanoseconds">
                     <label for="pwm_lsb_nanoseconds" class="block text-sm font-medium text-gray-700">PWM LSB Nanoseconds{{ ui.help_tip('On-time of the least-significant color bit (50–3000 ns); each higher bit doubles it.\nDefault: 130. Lower allows a higher refresh rate but can cost color accuracy or add ghosting; raise it if bright text on black leaves faint trails.', 'PWM LSB Nanoseconds') }}</label>
                     <input type="number"
                            id="pwm_lsb_nanoseconds"
@@ -390,7 +393,7 @@
                            class="form-control">
                 </div>
 
-                <div class="form-group" id="setting-display-limit_refresh_rate_hz" data-setting-key="display.hardware.limit_refresh_rate_hz">
+                <div data-pi-only class="form-group" id="setting-display-limit_refresh_rate_hz" data-setting-key="display.hardware.limit_refresh_rate_hz">
                     <label for="limit_refresh_rate_hz" class="block text-sm font-medium text-gray-700">Limit Refresh Rate (Hz){{ ui.help_tip('Caps the panel refresh rate (0–1000 Hz; 0 = no cap).\nDefault: 100. A steady cap reduces flicker from other activity on the Pi and in camera recordings. Scroll speeds are worked out against this value (against 100 Hz when it is 0), so a cap the panel can actually hold keeps scrolling even.', 'Limit Refresh Rate') }}</label>
                     <input type="number"
                            id="limit_refresh_rate_hz"
@@ -408,7 +411,7 @@
             <h3 class="text-md font-medium text-gray-900 mb-4">Display Options</h3>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="form-group" id="setting-display-disable_hardware_pulsing" data-setting-key="display.hardware.disable_hardware_pulsing">
+                <div data-pi-only class="form-group" id="setting-display-disable_hardware_pulsing" data-setting-key="display.hardware.disable_hardware_pulsing">
                     <label class="flex items-center">
                         <input type="checkbox"
                                name="disable_hardware_pulsing"
@@ -420,7 +423,7 @@
                     </label>
                 </div>
 
-                <div class="form-group" id="setting-display-inverse_colors" data-setting-key="display.hardware.inverse_colors">
+                <div data-pi-only class="form-group" id="setting-display-inverse_colors" data-setting-key="display.hardware.inverse_colors">
                     <label class="flex items-center">
                         <input type="checkbox"
                                name="inverse_colors"
@@ -432,7 +435,7 @@
                     </label>
                 </div>
 
-                <div class="form-group" id="setting-display-show_refresh_rate" data-setting-key="display.hardware.show_refresh_rate">
+                <div data-pi-only class="form-group" id="setting-display-show_refresh_rate" data-setting-key="display.hardware.show_refresh_rate">
                     <label class="flex items-center">
                         <input type="checkbox"
                                name="show_refresh_rate"
@@ -884,7 +887,7 @@ With this off a live game takes over the whole display with the full-screen scor
                 </div>
 
                 <div class="form-group" id="setting-display-sync_port" data-setting-key="sync.port">
-                    <label for="sync_port" class="block text-sm font-medium text-gray-700">UDP Port{{ ui.help_tip('UDP port the two displays use to exchange frames (1024–65535).\nDefault: 5765. Must match on both Pis. If the ufw firewall is active, allow it with: sudo ufw allow ' ~ main_config.get('sync', {}).get('port', 5765) ~ '/udp', 'Sync UDP Port') }}</label>
+                    <label for="sync_port" class="block text-sm font-medium text-gray-700">UDP Port{{ ui.help_tip('UDP port the two displays use to exchange frames (1024–65535).\nDefault: 5765. Must match on both Pis. Vegas scrolling also uses TCP on the next port. If the ufw firewall is active, allow both on both Pis: sudo ufw allow ' ~ main_config.get('sync', {}).get('port', 5765) ~ '/udp and sudo ufw allow ' ~ (main_config.get('sync', {}).get('port', 5765) | int(5765) + 1) ~ '/tcp', 'Sync UDP Port') }}</label>
                     <input type="number"
                            id="sync_port"
                            name="sync_port"
@@ -895,7 +898,7 @@ With this off a live game takes over the whole display with the full-screen scor
                 </div>
 
                 <div class="form-group" id="setting-display-sync_follower_position" data-setting-key="sync.follower_position" style="display:none">
-                    <label for="sync_follower_position" class="block text-sm font-medium text-gray-700">Position{{ ui.help_tip('Which side of the leader this follower display sits on.\nSets whether this unit shows the left or right half of the extended scroll.', 'Follower Position') }}</label>
+                    <label for="sync_follower_position" class="block text-sm font-medium text-gray-700">Follower Position{{ ui.help_tip('Which side of the leader the follower display sits on.\nChoose the same on both Pis: each uses its own copy of this setting.', 'Follower Position') }}</label>
                     <select id="sync_follower_position" name="sync_follower_position" class="form-control">
                         <option value="left"  {% if main_config.get('sync', {}).get('follower_position', 'left') == 'left'  %}selected{% endif %}>Left of leader</option>
                         <option value="right" {% if main_config.get('sync', {}).get('follower_position', 'left') == 'right' %}selected{% endif %}>Right of leader</option>

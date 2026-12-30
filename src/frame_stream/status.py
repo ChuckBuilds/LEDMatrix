@@ -7,7 +7,7 @@ import logging
 import os
 import tempfile
 import time
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Collection, Dict, Mapping, Optional
 
 from src.display_geometry import physical_size
 from src.matrix_support import INT_SETTING_LIMITS
@@ -72,11 +72,12 @@ def _panels(display: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     return found if size == (display.get('width'), display.get('height')) else None
 
 
-def describe(role: str, status: Mapping[str, Any],
-             now: Optional[float] = None) -> Dict[str, Any]:
+def describe(role: str, status: Mapping[str, Any], now: Optional[float] = None,
+             wled: Collection[str] = ()) -> Dict[str, Any]:
     """``{state, message}``, a line per display, for a device sending ('network') or showing
     ('receiver') a picture. States: ok, waiting, problem. With ``panels``, the
-    display's panel settings, when the ones here don't match."""
+    display's panel settings, when the ones here don't match. ``wled`` holds the
+    addresses where WLED said it is receiving a picture."""
     now = time.time() if now is None else now
     if status.get('role') != role or not _recent(status.get('written_at'), now):
         return {'state': 'waiting',
@@ -90,7 +91,7 @@ def describe(role: str, status: Mapping[str, Any],
     displays = [d for d in status.get('displays') or [] if isinstance(d, dict)]
     if not displays:
         return {'state': 'waiting', 'message': 'Not sending yet.'}
-    found = [_one_display(display, now) for display in displays]
+    found = [_one_display(display, now, wled) for display in displays]
     if len(found) == 1:
         return found[0]
     # Without panels to copy: what suits one display would not suit the others.
@@ -101,12 +102,15 @@ def describe(role: str, status: Mapping[str, Any],
 _WORSE = ('ok', 'waiting', 'problem')
 
 
-def _one_display(status: Mapping[str, Any], now: float) -> Dict[str, Any]:
+def _one_display(status: Mapping[str, Any], now: float,
+                 wled: Collection[str]) -> Dict[str, Any]:
     """The same for one of the displays being sent to."""
     address = status.get('address')
     if status.get('problem'):
         return {'state': 'problem', 'message': f"Can't send to {address}: {status['problem']}"}
     display = status.get('display')
+    if address in wled:
+        return {'state': 'ok', 'message': f'WLED at {address} is receiving the picture.'}
     if not isinstance(display, dict) or not _recent(status.get('answered_at'), now):
         return {'state': 'waiting', 'message':
                 f'Sending to {address}. It has not answered; displays that are not '
