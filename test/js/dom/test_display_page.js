@@ -200,6 +200,28 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   fire($('brightness'), 'input');
   ok('the brightness value follows the slider', $('brightness-value').textContent === '42', $('brightness-value').textContent);
 
+  // ── the power supply ────────────────────────────────────────────────────
+  const role0 = $('display_role') && $('display_role').value;
+  const power = (cols, chain, parallel, brightness) => {
+    if ($('display_role')) $('display_role').value = 'panels';
+    Object.entries({ cols, chain_length: chain, parallel, brightness })
+      .forEach(([id, value]) => { $(id).value = String(value); });
+    fire($('brightness'), 'input');
+    return $('power_hint').textContent;
+  };
+  ok('two panels get 10 A, and what ordinary screens use',
+     /5 V, 10 A is always enough/.test(power(64, 2, 1, 100)) && /about 3\.5 A/.test($('power_hint').textContent), $('power_hint').textContent);
+  ok('...less at a lower brightness, but the same supply',
+     /5 V, 10 A/.test(power(64, 2, 1, 80)) && /about 2\.5 A/.test($('power_hint').textContent), $('power_hint').textContent);
+  ok('...rows of panels count', /5 V, 20 A/.test(power(64, 2, 2, 90)), $('power_hint').textContent);
+  ok('...a panel 128 wide counts as two', power(128, 1, 1, 100) === power(64, 2, 1, 100));
+  ok('...a very big display needs several supplies', /several of 5 V, together 74 A/.test(power(64, 6, 3, 100)), $('power_hint').textContent);
+  ok('...and nothing is said while a field is empty', power('', 2, 1, 100) === '');
+  const watts = board => displayPage.powerNeeded({ cols: 64, panels: 2, brightness: 50, board });
+  ok('...a Pi 5 needs more itself', watts('pi-5').always === 13 && watts('pi-4').always === 10);
+  ok('...and WLED has a brightness of its own', watts('esp32').ordinary > watts('pi-4').ordinary);
+  if ($('display_role')) { $('display_role').value = role0; fire($('display_role'), 'change'); }
+
   $('rows').value = '32'; $('cols').value = '64'; $('chain_length').value = '3'; $('parallel').value = '2';
   fire($('parallel'), 'input');
   ok('the resolution readout is cols x chain by rows x parallel',

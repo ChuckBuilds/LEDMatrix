@@ -7,7 +7,7 @@
  * call to the shared showSaveResult, as the Rotation and General forms
  * keep). This module does what the partial's inline scripts did:
  *   - the brightness value next to its slider
- *   - the live "Your display: W x H pixels" readout
+ *   - the live "Your display: W x H pixels" readout, and the power supply for it
  *   - showing the Vegas and double-sided settings only while each is on
  *   - the scroll-speed hint (what the panel really does with a speed), asked
  *     of the server 150 ms after the slider stops; a newer answer wins
@@ -63,6 +63,48 @@ function showResolution(root) {
         [w, h] = [h, w];
     }
     out.textContent = w + ' × ' + h + ' pixels';
+}
+
+// ── the power supply ─────────────────────────────────────────────────────────
+// docs/HARDWARE.md#power explains the numbers. A panel lights two rows at a
+// time, so its width counts, not its height.
+const PANEL_AMPS = 4;           // all white at full brightness, as makers state
+const WIDEST_SINGLE_PANEL = 96; // wider ones light as many LEDs as two
+const ORDINARY_PICTURE = 0.28;  // light of the brightest plugin pictures; 1 is all white
+const SUPPLY_AMPS = [10, 15, 20, 30, 40, 60];
+
+/** The amps that are always enough, and those ordinary screens use at most. */
+export function powerNeeded({ cols, panels, brightness, board }) {
+    const full = panels * PANEL_AMPS * (cols > WIDEST_SINGLE_PANEL ? 2 : 1);
+    // As the panel library dims (CIE 1931). WLED has a brightness of its own.
+    const light = board === 'esp32' ? 1 : Math.pow((brightness + 16) / 116, 3);
+    return {
+        always: full + (board === 'pi-5' ? 5 : 2),
+        ordinary: full * light * ORDINARY_PICTURE + (board === 'pi-5' ? 2.5 : 1.25),
+    };
+}
+
+function showPower(root) {
+    const out = root.querySelector('#power_hint');
+    if (!out) return;
+    const read = id => parseInt((root.querySelector('#' + id) || {}).value, 10);
+    const cols = read('cols'), panels = read('chain_length') * read('parallel');
+    const brightness = read('brightness');
+    if (![cols, panels, brightness].every(n => n > 0)) {
+        out.textContent = '';
+        return;
+    }
+    const role = root.querySelector('#display_role'), device = root.querySelector('#network_device');
+    const slowdown = root.querySelector('#slowdown_hint');  // only on a Pi
+    const sends = role && role.value === 'network';
+    const board = sends ? (device && device.value.startsWith('esp32') ? 'esp32' : device && device.value)
+        : slowdown && slowdown.dataset.board;
+    const need = powerNeeded({ cols, panels, brightness, board });
+    const supply = SUPPLY_AMPS.find(amps => amps >= need.always);
+    out.textContent = 'Power supply: ' + (supply ? '5 V, ' + supply + ' A' : 'several of 5 V, together ' + need.always + ' A,')
+        + ' is always enough, even for an all white picture at full brightness. Ordinary screens at '
+        + (board === 'esp32' ? 'full brightness' : 'this brightness') + ' use at most about '
+        + need.ordinary.toFixed(1) + ' A, so a smaller one can do.';
 }
 
 // ── the scroll-speed hint ────────────────────────────────────────────────────
@@ -631,6 +673,14 @@ export function init(root, ctx) {
     const orientation = $('orientation');
     if (orientation) orientation.addEventListener('change', function() { showResolution(root); }, on);
     showResolution(root);
+    ['cols', 'chain_length', 'parallel', 'brightness', 'display_role', 'network_device'].forEach(function(id) {
+        const el = $(id);
+        if (!el) return;
+        ['input', 'change'].forEach(function(kind) {
+            el.addEventListener(kind, function() { showPower(root); }, on);
+        });
+    });
+    showPower(root);
 
     // Hidden rather than disabled, so the fields keep submitting and the
     // server still sees an "off" state to persist.
