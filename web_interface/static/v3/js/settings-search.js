@@ -396,7 +396,7 @@
         var inContainer = document.documentElement.hasAttribute('data-container');
 
         fields.forEach(function (fg) {
-            var show = !(inContainer && fg.hasAttribute('data-pi-only')) &&
+            var show = !((inContainer || fg.closest('[data-no-panels]')) && fg.hasAttribute('data-pi-only')) &&
                 (!terms.length || termsMatch(fieldHay(fg), terms));
             fg.style.display = show ? '' : 'none';
             if (show) {

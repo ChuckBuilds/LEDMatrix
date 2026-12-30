@@ -72,6 +72,7 @@ function fakeElement(id) {
     },
     addEventListener: (type, fn) => { (rootListeners[type] ||= []).push(fn); },
     contains: () => true,
+    toggleAttribute() {},
   };
   const never = () => new Promise(() => {});
   const polls = [];

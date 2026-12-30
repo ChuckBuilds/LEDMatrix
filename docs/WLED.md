@@ -13,10 +13,9 @@ tickers matter most to you, use a Pi ([NETWORK_DISPLAY.md](NETWORK_DISPLAY.md)).
 ## What you need
 
 - A board with a HUB75 connector that WLED 16.1 or newer supports. Tested:
-  **Waveshare ESP32-S3-RGB-Matrix** with two 64x32 panels, as 128x32 and as
-  64x64. WLED also lists the Adafruit MatrixPortal S3 and others; we have not
-  tried those.
-- HUB75 panels with a 5 V power supply that is strong enough for them. Don't run
+  **Waveshare ESP32-S3-RGB-Matrix** with two 64x32 panels. WLED also lists the
+  Adafruit MatrixPortal S3 and others; we have not tried those.
+- Up to four HUB75 panels, the most WLED drives, with a 5 V power supply that is strong enough for them. Don't run
   panels from the computer's USB port.
 - A computer with Chrome or Edge, and a USB data cable.
 - LEDMatrix on a server: see [DOCKER.md](DOCKER.md).
@@ -34,31 +33,10 @@ This replaces what is on the board now.
 4. Open the board's address in a browser. Reserve that address in your router so
    that it doesn't change.
 
-## 2. Tell WLED about the panels
+## 2. Choose the panel type in WLED
 
 In WLED, under **Config > LED Preferences**, set the LED output to the HUB75
-type and enter:
-
-| Setting | 128x32: two 64x32 panels side by side | 64x64: the same two, one above the other |
-| --- | --- | --- |
-| Panel (width x height) | 64 x 32 | 64 x 32 |
-| No. of panels | 2 | 2 |
-| Rows x columns | 1 x 2 | 2 x 1 |
-| Automatic brightness limiter | off | off |
-| Target refresh rate | 0 | 0 |
-
-The brightness limiter estimates power for LED strips and only darkens panels.
-Your power supply has to be strong enough without it.
-
-Under **Config > 2D Configuration**, choose **2D Matrix** with one panel of the
-whole size, 128 x 32 or 64 x 64. Is the picture upside down? Set **1st LED** to
-**Bottom** and **Right**.
-
-Under **Config > Sync Interfaces**, **Receive UDP realtime** has to be on, and
-**Disable realtime gamma correction** has to be **off**. It is on in a new WLED,
-and then colours look washed out.
-
-Save, and restart the board if WLED asks for it.
+type and save. This has to be done once by hand; LEDMatrix can do the rest.
 
 ## 3. Point LEDMatrix at it
 
@@ -70,25 +48,71 @@ In LEDMatrix's web interface, on the **Display** tab:
 | Port | 4048 |
 | Frames per second | 50 |
 | Rows, Columns | One panel: 32 and 64 |
-| Chain length, Parallel | 2 and 1 for 128x32; 1 and 2 for 64x64 |
-| Brightness | 100. WLED's own slider then sets the brightness |
+| Chain length, Parallel | For two panels: 2 and 1 side by side (128x32), 1 and 2 one above the other (64x64) |
+| Brightness | 100. WLED's own brightness then decides |
 
-Save, then choose **Restart Display Service** on the Overview tab. The panel
-shows the picture within a few seconds.
+Save, then choose **Restart Display Service** on the Overview tab.
 
-**Why 50?** The panel refreshes about 100 times a second with these two panels,
-and motion is even only when that is a multiple of the frame rate. 30 and 60
-wobble. In our tests 50 looked better than 100, too.
+After a few seconds the board appears under **Network Display**, with its size,
+Wi-Fi signal and free memory. (WLED doesn't report how busy its processor is.) If
+some of its settings don't suit LEDMatrix, they are listed there. Choose **Correct
+these in WLED**, and LEDMatrix sets:
+
+- the size and arrangement of the panels, from the values above; the board then
+  restarts;
+- receiving pictures from the network: on;
+- colour correction for them: on. A new WLED has it off, and colours look washed
+  out;
+- the brightness limiter: off, which can restart the board too. It estimates power for LED strips and only darkens
+  panels. **Your power supply has to be strong enough without it**;
+- the frame rate limit: off.
+
+It changes nothing until you choose that, and nothing else. The slider sets
+WLED's brightness.
+
+**Upside down?** In WLED, under **Config > 2D Configuration**, set **1st LED** to
+**Bottom** and **Right**. LEDMatrix keeps that.
+
+**More than one row of panels.** WLED expects every second row to be mounted
+upside down, so that the cable snakes from row to row. (We have tested 64x64
+pictures, but not with the panels really mounted that way.)
+
+**Frames per second.** Slower scrolling text looks better at some rates than at
+others, and it depends on the panels. 50 is a good start; 30 and 60 wobbled in our
+tests with two 64x32 panels.
+
+## Together with other displays
+
+One server can send to [several displays](NETWORK_DISPLAY.md#several-displays),
+WLED or Pi. A Pi can also use [its own panels and network
+displays](NETWORK_DISPLAY.md#a-pis-own-panels-and-more) at the same time.
+
+## Setting WLED up by hand
+
+This is what the button does. Use it when WLED is locked with a PIN, or when the
+picture is rotated in LEDMatrix, which then can't tell how the panels stand.
+
+| Where in WLED | Setting | 128x32 | 64x64 |
+| --- | --- | --- | --- |
+| LED Preferences | Panel (width x height) | 64 x 32 | 64 x 32 |
+| | No. of panels | 2 | 2 |
+| | Rows x columns | 1 x 2 | 2 x 1 |
+| | Automatic brightness limiter | off | off |
+| | Target refresh rate | 0 | 0 |
+| 2D Configuration | 2D Matrix, one panel of | 128 x 32 | 64 x 64 |
+| Sync Interfaces | Receive UDP realtime | on | on |
+| | Disable realtime gamma correction | off | off |
 
 ## Troubleshooting
 
 | Problem | Try |
 | --- | --- |
 | The panel shows a WLED effect, not LEDMatrix | Check the address, that **Receive UDP realtime** is on, and that the server can reach UDP port 4048 on the board. Guest networks and VLANs often block it |
-| Colours look washed out | Turn **Disable realtime gamma correction** off (step 2) |
+| Colours look washed out | Choose **Correct these in WLED** (step 3) |
+| No card for the board on the Display tab | The server can't open the board's web page (TCP port 80), or the settings aren't saved yet |
 | Dark parts disappear | Raise WLED's brightness slider: low brightness costs detail in dark colours |
 | The picture is scrambled or cut into halves | Rows x columns in WLED, or the panel settings in LEDMatrix, don't match how the panels stand |
-| Upside down | **1st LED**: Bottom and Right (step 2) |
+| Upside down | **1st LED**: Bottom and Right (step 3) |
 | Red and blue are swapped | Change the colour order in WLED |
 | Scrolling stutters | Use 50 frames per second, and place the board where its Wi-Fi is strong. WLED shows the signal under **Info** |
 | The board restarts when the picture gets bright | The power supply is too weak |

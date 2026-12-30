@@ -26,6 +26,15 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: ESP32 boards with WLED as displays
+- [docs/WLED.md](docs/WLED.md): setup guide. The Display tab shows a WLED
+  display's state and corrects settings that don't suit LEDMatrix on request.
+- `display.output.type: "panels_and_network"`: a Pi's own panels and network
+  displays together, as copies or as one wide picture.
+- Settings that only matter for panels on this device are hidden without them, and
+  in Docker the CPU and memory shown are the container's own.
+- New module: `src.frame_stream.wled`.
+
 ### Added: several network displays
 - One server can send its picture to up to 16 displays: the same picture on each,
   or one wide picture across displays side by side. Each has its own frame rate.

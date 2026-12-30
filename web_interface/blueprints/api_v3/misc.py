@@ -4,6 +4,8 @@ cache, sync, logs, health and hardware.
 Routes decorate the shared `api_v3` Blueprint from the package `__init__`,
 so their endpoint names are unchanged by living here.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 from web_interface.blueprints.api_v3 import (
     _coerce_to_bool, _discovered_plugin_manifests,
     ErrorCode, _JOURNALCTL, _MQTT_BRIDGE_CONFIG, _MQTT_BRIDGE_DEFAULTS,
@@ -16,7 +18,9 @@ from web_interface.blueprints.api_v3 import (
 from src.common.path_safety import safe_path_component
 from src import display_watchdog
 from src.common import sync_manager as _sync
-from src.frame_stream.settings import network_output, receiver_settings
+from src.display_geometry import physical_size
+from src.frame_stream import wled
+from src.frame_stream.settings import network_output, receiver_settings, whole_number
 from src.frame_stream.status import describe, read_status
 from src import error_aggregator as _errors
 from web_interface import display_preview, display_state
@@ -244,6 +248,86 @@ def get_network_display_status():
     if hardware.get('pixel_mapper_config'):
         data.pop('panels', None)  # with a mapper here, copying them would not be enough
     return jsonify({'status': 'success', 'data': data})
+def _network_displays(config):
+    """``{address: (width, height, panels or None)}`` of what is sent to; empty
+    when nothing is, or the settings can't be used."""
+    try:
+        if receiver_settings(config) is not None:
+            return {}
+    except ValueError:
+        pass  # as run.py: it goes on to send
+    try:
+        output = network_output(config)
+        if output is None:
+            return {}
+        width, height = physical_size(config)
+        if output.side_by_side:
+            width = sum(d.width for d in output.displays) if all(
+                d.width for d in output.displays) else width
+        parts = output.parts(width)
+    except (TypeError, ValueError):
+        return {}
+    panels = wled.panels_from(config)
+    found = {}
+    for display, (_, part) in zip(output.displays, parts):
+        fits = panels and part % panels.cols == 0
+        found[display.address] = (part, height, panels._replace(
+            chain_length=part // panels.cols) if fits else None)
+    return found
+
+
+@api_v3.route('/display/wled', methods=['GET'])
+def get_wled_displays():
+    """The network displays that run WLED: how they are, and which of their
+    settings don't suit LEDMatrix."""
+    config = api_v3.config_manager.load_config() if api_v3.config_manager else {}
+    # Ours answer the picture itself, so there is no need to ask them.
+    ours = {d.get('address') for d in read_status().get('displays') or []
+            if isinstance(d, dict) and d.get('display')}
+    asked = [(a, *rest) for a, rest in _network_displays(config).items() if a not in ours]
+
+    def look(display):
+        try:
+            return wled.look(*display)
+        except wled.WledError as e:
+            return {'address': display[0], 'error': str(e)}
+    if not asked:
+        return jsonify({'status': 'success', 'data': {'displays': []}})
+    with ThreadPoolExecutor(max_workers=len(asked)) as pool:
+        displays = [found for found in pool.map(look, asked) if found]
+    return jsonify({'status': 'success', 'data': {'displays': displays}})
+
+
+@api_v3.route('/display/wled', methods=['POST'])
+def set_wled_display():
+    """Correct a WLED display's settings (``action: set_up``) or set its
+    ``brightness``. Only for an address the picture is sent to."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    config = api_v3.config_manager.load_config() if api_v3.config_manager else {}
+    address = data.get('address')
+    display = _network_displays(config).get(address) if isinstance(address, str) else None
+    if display is None:
+        return jsonify({'status': 'error', 'message':
+                        "That display isn't in the saved settings. Save first."}), 400
+    brightness = whole_number(data.get('brightness'), 1, 255)
+    try:
+        if data.get('action') == 'set_up':
+            wled.set_up(address, *display)
+            message = 'WLED is set up. It may restart now, which takes a few seconds.'
+        elif brightness is not None:
+            wled.set_brightness(address, brightness)
+            message = 'Brightness set'
+        else:
+            return jsonify({'status': 'error', 'message':
+                            "Send action 'set_up' or a brightness from 1 to 255"}), 400
+    except wled.WledError as e:
+        logger.error("Changing the WLED display failed", exc_info=True)
+        return jsonify({'status': 'error', 'message': str(e),
+                        'details': describe_exception(e)}), 502
+    return jsonify({'status': 'success', 'message': message})
+
+
 @api_v3.route('/logs', methods=['GET'])
 def get_logs():
     """Get system logs from journalctl"""
