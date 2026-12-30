@@ -10,6 +10,8 @@ improvements, and code changes.
   in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/).
 - **Real-time discussion**: the
   [LEDMatrix Discord](https://discord.gg/RdrC37rEag).
+- **Make a plugin with an AI assistant** (no Python needed):
+  [start here](https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it).
 - **Plugin development**:
   [`docs/PLUGIN_DEVELOPMENT_GUIDE.md`](docs/PLUGIN_DEVELOPMENT_GUIDE.md)
   and the [`ledmatrix-plugins`](https://github.com/ChuckBuilds/ledmatrix-plugins)

@@ -484,7 +484,11 @@ You can also install plugins directly from GitHub repositories:
 
 See the [Plugin Store documentation](https://github.com/ChuckBuilds/ledmatrix-plugins) for detailed installation instructions.
 
-For plugin development, the `plugins/hello-world/` plugin in the [ledmatrix-plugins](https://github.com/ChuckBuilds/ledmatrix-plugins) repository is a starter template.
+**Make your own plugin**, even if you don't write code:
+
+- Build it in the browser with the [Plugin Composer](docs/PLUGIN_COMPOSER.md).
+- Have an AI assistant write it: paste the [plugin guide for AI assistants](https://github.com/ChuckBuilds/ledmatrix-plugins/blob/main/docs/LLM_PLUGIN_GUIDE.md) into ChatGPT, Claude or Gemini and say what you want to see. For Claude Code, Codex and Cursor, see [the other ways](https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it).
+- Write it yourself from the [starter template](https://github.com/ChuckBuilds/ledmatrix-plugins/blob/main/CONTRIBUTING.md#adding-a-new-plugin).
 
 **Built-in Managers Deprecated**: The built-in managers (hockey, football, stocks, etc.) are now deprecated and have been moved to the plugin system. **You must install replacement plugins from the Plugin Store** in the web interface instead. The plugin system provides the same functionality with better maintainability and extensibility.
 </details>

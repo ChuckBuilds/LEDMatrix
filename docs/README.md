@@ -20,7 +20,14 @@ Not sure which setup you want? The README [compares them](../README.md#choose-yo
 
 ## I want to write a plugin
 
-Start here:
+**Without writing code:** build it in the browser with the
+[Plugin Composer](PLUGIN_COMPOSER.md), or have an AI assistant write it. Paste the
+[plugin guide for AI assistants](https://github.com/ChuckBuilds/ledmatrix-plugins/blob/main/docs/LLM_PLUGIN_GUIDE.md)
+into ChatGPT, Claude or Gemini and say what you want to see.
+[More ways](https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it), including Claude Code, Codex
+and Cursor.
+
+**Writing it yourself:** start here:
 
 1. [PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md) — end-to-end workflow
 2. [PLUGIN_QUICK_REFERENCE.md](PLUGIN_QUICK_REFERENCE.md) — cheat sheet
