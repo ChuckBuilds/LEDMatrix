@@ -23,7 +23,7 @@ COPY --chown=ledmatrix:ledmatrix . .
 RUN set -e; mkdir -p docker/bundled /data /var/cache; \
     keep() { mkdir -p "$2"; mv "$2" "docker/bundled/$1"; ln -s "/data/$1" "$2"; }; \
     keep config config; keep plugins plugin-repos; keep fonts assets/fonts; \
-    keep uploads assets/plugins; keep starlark-apps starlark-apps; keep bin bin; \
+    keep uploads assets/plugins; keep starlark-apps starlark-apps; keep bin bin; keep data data; \
     ln -s /data/cache /var/cache/ledmatrix; \
     mkdir -m 1777 /run/ledmatrix; \
     chmod 755 docker/supervisor.py scripts/download_pixlet.sh; \

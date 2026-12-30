@@ -33,14 +33,16 @@ step 1 here, and its steps 2 and 3 once the container runs.)
    picture of another LEDMatrix", enter the server's address, save, and restart
    the display. The panel now says "No signal" and shows the Pi's address.
 2. On the server, save [`docker/compose.yaml`](../docker/compose.yaml), set your
-   time zone, the Pi's address and what kind of device it is in it, and start it:
+   time zone in it, and start it:
 
    ```bash
    docker compose up -d
    ```
 
-3. Open `http://<server>:5000`. On the Display tab, the status line under Network
-   Display says whether the picture arrives. If it says that the sizes differ,
+3. Open `http://<server>:5000`. On the Display tab, under Network Display, enter the
+   Pi's address and what kind of device it is, or choose **Find displays on my
+   network**. Save, and choose Restart Display Service on the Overview tab. The status
+   line under Network Display then says whether the picture arrives. If it says that the sizes differ,
    choose **Use the display's panel settings** below it, save, and choose Restart
    Display Service on the Overview tab. Without that button, or for anything
    else, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#set-it-up).
@@ -50,9 +52,7 @@ To move an existing setup, make a backup on the Pi (Backup & Restore) and
 restore it in the container's web interface. Then enter the display's address
 again under Display: the backup has the Pi's settings.
 
-`TZ`, `LEDMATRIX_DISPLAY_ADDRESS` and `LEDMATRIX_DISPLAY_DEVICE` are only used on
-the very first start.
-After that the settings are in `config/config.json`, as on a Pi.
+`TZ` is only used on the very first start. After that the settings are in `config/config.json`, as on a Pi.
 
 The Overview tab shows the processor and memory use of the container, not of the
 whole computer. Settings that only matter for panels on a Pi are hidden.
@@ -88,9 +88,10 @@ curl -fsSL -o /boot/config/plugins/dockerMan/templates-user/my-LEDMatrix.xml \
   https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/installers/unraid/ledmatrix.xml
 ```
 
-Then on the Docker tab choose **Add Container**, pick LEDMatrix under Template, enter
-the display's address and device, and apply. If port 5000 is taken (Frigate uses it,
-too), change it there. Your data is in `/mnt/user/appdata/ledmatrix`. To update, use the
+Then on the Docker tab choose **Add Container**, pick LEDMatrix under Template, and
+apply. If port 5000 is taken (Frigate uses it, too), change it there. Then open the
+WebUI from the container's icon, and enter the display's address on the Display tab.
+Your data is in `/mnt/user/appdata/ledmatrix`. To update, use the
 Docker tab.
 
 ## Proxmox VE
@@ -102,7 +103,8 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/ma
 ```
 
 This creates an unprivileged Debian container (LXC) with Docker and LEDMatrix in it.
-It asks for the display's address, and shows what it will create before it does.
+It shows what it will create and asks before it does. At the end it says where the web
+interface is.
 [Read the script](../installers/proxmox/ledmatrix.sh) first if you like. To choose
 something yourself, put it in front of the command, as in
 `STORAGE=local-zfs VLAN=20 bash -c ...`:
@@ -111,10 +113,9 @@ something yourself, put it in front of the command, as in
 | --- | --- |
 | `CTID`, `CT_HOSTNAME` | The next free number, `ledmatrix` |
 | `CORES`, `MEMORY` (MB), `DISK` (GB) | 2, 1024, 8 |
-| `STORAGE`, `TEMPLATE_STORAGE` | The first that takes containers, and the first that takes templates |
+| `STORAGE`, `TEMPLATE_STORAGE` | `local-lvm`, `local-zfs` or `local` if it takes containers or templates, else the first that does |
 | `BRIDGE`, `VLAN` | `vmbr0`, none |
 | `IP`, `GATEWAY` | `dhcp`; or as in `192.168.1.60/24` and `192.168.1.1` |
-| `DISPLAY_ADDRESS`, `DISPLAY_DEVICE` | Asked, none. The devices are listed in [`compose.yaml`](../docker/compose.yaml) |
 
 To update LEDMatrix, run `pct exec <number> -- update` on the host. Debian itself is
 updated separately, with `apt` in the container.
@@ -158,8 +159,8 @@ put it in `compose.yaml` instead of `latest`, without the `v`:
 ## What is kept
 
 Everything of yours is in the volume mounted on `/data`: `config`, `plugins`,
-`fonts`, `uploads`, `starlark-apps`, `cache`, and `python` (packages your plugins
-need). Bundled fonts, plugins and config templates in there follow the image.
+`fonts`, `uploads`, `starlark-apps`, `data` (such as the history of plugin updates),
+`cache`, and `python` (packages your plugins need). Bundled fonts, plugins and config templates in there follow the image.
 `config` holds your API keys, so treat a copy of the volume as private.
 
 To use a folder instead of the named volume, create it first and make it
@@ -198,8 +199,7 @@ From a checkout of this repository:
 ```bash
 docker build -f docker/Dockerfile -t ledmatrix .
 docker run -d --name ledmatrix --restart unless-stopped -p 5000:5000 \
-  -v ledmatrix:/data -e TZ=America/New_York \
-  -e LEDMATRIX_DISPLAY_ADDRESS=192.168.1.50 ledmatrix
+  -v ledmatrix:/data -e TZ=America/New_York ledmatrix
 ```
 
 Podman works the same way. On Fedora and others with SELinux, add `:Z` to a
