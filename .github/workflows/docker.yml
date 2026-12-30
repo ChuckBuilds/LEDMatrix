@@ -6,7 +6,7 @@ on:
   pull_request:
     paths: ["docker/**", ".dockerignore", "requirements.txt",
             "web_interface/requirements.txt", ".github/workflows/docker.yml",
-            ".github/workflows/home-assistant.yml", "installers/**"]
+            "installers/**"]
   release:
     types: [published]
 
@@ -35,12 +35,13 @@ jobs:
             docker exec lm systemctl is-active ledmatrix || { docker logs lm; exit 1; }
             docker rm -f lm
           done
-      - name: The installers' scripts
-        run: shellcheck installers/*.sh installers/*/*.sh installers/*/*/*.sh
+      - name: The installer's script
+        run: shellcheck installers/*/*.sh
       # Each with a /data as that system creates it.
       - name: Start it as Home Assistant and Unraid do
         run: |
-          docker build --build-arg IMAGE=ledmatrix:test -t ha installers/home-assistant/ledmatrix
+          docker build --build-arg IMAGE=ledmatrix:test -t ha \
+            "https://github.com/ChuckBuilds/home-assistant-apps.git#main:ledmatrix"
           mkdir -p "$RUNNER_TEMP/ha" "$RUNNER_TEMP/unraid"
           echo '{}' > "$RUNNER_TEMP/ha/options.json"
           sudo chown -R 0:0 "$RUNNER_TEMP/ha"
@@ -86,14 +87,3 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             -f docker/Dockerfile "${tags[@]}" .
-
-  # Home Assistant offers what is on this branch, so only finished releases.
-  home-assistant:
-    name: Home Assistant app
-    if: github.event_name == 'release' && !github.event.release.prerelease
-    needs: publish
-    permissions:
-      contents: write
-    uses: ./.github/workflows/home-assistant.yml
-    with:
-      version: ${{ github.event.release.tag_name }}
