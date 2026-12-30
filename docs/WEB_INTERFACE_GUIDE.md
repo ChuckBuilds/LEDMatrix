@@ -187,8 +187,8 @@ Configure your LED matrix hardware:
 
 The collapsed **Advanced Hardware & Display Options** section holds
 multiplexing, panel type, row address type, scan mode, PWM tuning, the
-refresh-rate cap and hardware pulsing. Every field has a help tip, and the
-README's Display Settings section describes each one with its allowed range.
+refresh-rate cap and hardware pulsing. Every field has a help tip, and [Display settings](DISPLAY_SETTINGS.md)
+describes each one with its allowed range.
 
 **Vegas Scroll Mode:** the Display tab also has a full Vegas Scroll
 Mode section — enable toggle, scroll speed, separator width, dynamic

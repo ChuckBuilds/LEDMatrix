@@ -2,21 +2,22 @@
 
 This directory contains guides, references, and architectural notes for the
 LEDMatrix project. If you are setting up a Pi for the first time, start with
-the [project root README](../README.md) — it covers hardware, OS imaging, and
-the one-shot installer. The pages here go deeper.
+the [project root README](../README.md). The pages here go deeper.
 
 ## I'm a new user
 
 Not sure which setup you want? The README [compares them](../README.md#choose-your-setup).
 
-1. [GETTING_STARTED.md](GETTING_STARTED.md) — first-time setup walkthrough
-2. [WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md) — using the web UI
-3. [PLUGIN_STORE_GUIDE.md](PLUGIN_STORE_GUIDE.md) — installing and managing plugins
-4. [WIFI_NETWORK_SETUP.md](WIFI_NETWORK_SETUP.md) — WiFi and AP-mode setup
-5. [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — common issues and fixes ([PERMISSIONS.md](PERMISSIONS.md) for "Permission denied")
-6. [SSH_UNAVAILABLE_AFTER_INSTALL.md](SSH_UNAVAILABLE_AFTER_INSTALL.md) — recovering SSH after install
-7. [CONFIG_DEBUGGING.md](CONFIG_DEBUGGING.md) — diagnosing config problems
-8. [LOW_MEMORY_BOARDS.md](LOW_MEMORY_BOARDS.md) — Pi Zero 2 W / 3B+ / 1GB Pi 4 memory limits
+1. [HARDWARE.md](HARDWARE.md) — what to buy, which panels need extra wiring, stands; [GALLERY.md](GALLERY.md) has photos
+2. [PREPARE_SD_CARD.md](PREPARE_SD_CARD.md) — putting Raspberry Pi OS on the card, with pictures
+3. [GETTING_STARTED.md](GETTING_STARTED.md) — first-time setup walkthrough
+4. [WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md) — using the web UI
+5. [PLUGIN_STORE_GUIDE.md](PLUGIN_STORE_GUIDE.md) — installing and managing plugins
+6. [WIFI_NETWORK_SETUP.md](WIFI_NETWORK_SETUP.md) — WiFi and AP-mode setup
+7. [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — common issues and fixes ([PERMISSIONS.md](PERMISSIONS.md) for "Permission denied")
+8. [SSH_UNAVAILABLE_AFTER_INSTALL.md](SSH_UNAVAILABLE_AFTER_INSTALL.md) — recovering SSH after install
+9. [CONFIG_DEBUGGING.md](CONFIG_DEBUGGING.md) — diagnosing config problems
+10. [LOW_MEMORY_BOARDS.md](LOW_MEMORY_BOARDS.md) — Pi Zero 2 W / 3B+ / 1GB Pi 4 memory limits
 
 ## I want to write a plugin
 
@@ -78,6 +79,8 @@ Going deeper:
 ## Reference
 
 - [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md) — every key in config.json and config_secrets.json
+- [DISPLAY_SETTINGS.md](DISPLAY_SETTINGS.md) — the panel itself: size, wiring, brightness, colour and timing
+- [OPERATIONS.md](OPERATIONS.md) — installing by hand, services and logs from the command line
 - [REST_API_REFERENCE.md](REST_API_REFERENCE.md) — all web-interface HTTP endpoints
 - [PLUGIN_API_REFERENCE.md](PLUGIN_API_REFERENCE.md) — Python APIs available to plugins
 - [src/common/README.md](../src/common/README.md) — shared helper modules plugins can import
