@@ -118,6 +118,14 @@ def _core_members(module, mixin):
     return {name: nodes[0] for name, nodes in _members(tree, lambda n: n == mixin).items()}
 
 
+def _extends_core(node, mixin, name):
+    """Whether the method calls the core's own by name: it adds to it, so it is no copy."""
+    return any(isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+               and call.func.attr == name and isinstance(call.func.value, ast.Name)
+               and call.func.value.id == mixin
+               for call in ast.walk(node))
+
+
 CASES = [(module.__name__.rsplit(".", 1)[1], mixin, name)
          for module, mixin, _file, _cls, carriers in PROMOTED
          for name in sorted(carriers)]
@@ -151,9 +159,8 @@ def test_every_remaining_plugin_copy_matches(module_name, mixin, name):
             if module.__name__ not in source:
                 missing.append(sport)
             continue
-        # A plugin that calls the core's method and adds to it holds no copy.
         drifted += [sport for c in copies if _fingerprint(c) != ours
-                    and f"{mixin}.{name}(" not in ast.unparse(c)]
+                    and not _extends_core(c, mixin, name)]
     assert missing == [], f"{name} not found in: {missing}"
     assert extra == [], (
         f"{name} appeared in {extra}, which had no copy when it moved; "
@@ -167,6 +174,18 @@ def test_the_drift_report_still_calls_them_identical():
     """The report's own verdict, per family, while any copy is left."""
     root = _plugins_root()
     families = DRIFT.build(root, ("sports.py", "manager.py"))
+    for _module, mixin, filename, wanted, carriers in PROMOTED:
+        for name in carriers:
+            extending = {
+                sport for sport in ALL
+                for node in _members(ast.parse((root / f"{sport}-scoreboard" / filename).read_text(
+                    encoding="utf-8")), wanted).get(name, [])
+                if _extends_core(node, mixin, name)}
+            if extending:
+                copies = [c for c in families.pop((filename, name), [])
+                          if c.plugin not in extending]
+                if copies:
+                    families[(filename, name)] = copies
     rows = {(r["file"], r["family"]): r
             for r in (DRIFT.summarise(k, v) for k, v in families.items())}
     not_identical = []

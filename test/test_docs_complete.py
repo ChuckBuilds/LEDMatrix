@@ -36,9 +36,32 @@ def _keys(section, path=()):
             yield from _keys(value, path + (key,))
 
 
+def _words_by_section(page):
+    """{the setting a section is about, "" for the rest: the words in its code}."""
+    sections = {}
+    for part in re.split(r"^## ", page, flags=re.M)[1:]:
+        heading = part.split("\n", 1)[0]
+        name = re.match(r"`([\w.]+)`", heading)
+        words = {word for code in CODE.findall(part) for word in re.findall(r"[\w-]+", code)}
+        sections.setdefault(name.group(1) if name else "", set()).update(words)
+    # "Same shape as `schedule`", says the page.
+    sections["dim_schedule"] |= sections["schedule"]
+    return sections
+
+
+def _is_documented(path, sections):
+    """Whether the closest section about ``path`` names it, or its own heading does."""
+    if ".".join(path) in sections:
+        return True
+    for length in range(len(path) - 1, -1, -1):
+        section = ".".join(path[:length])
+        if section in sections:
+            return path[-1] in sections[section]
+    return False
+
+
 def test_every_setting_is_documented():
-    page = (DOCS / "CONFIG_REFERENCE.md").read_text(encoding="utf-8")
-    words = {word for code in CODE.findall(page) for word in re.findall(r"[\w-]+", code)}
+    sections = _words_by_section((DOCS / "CONFIG_REFERENCE.md").read_text(encoding="utf-8"))
     missing = []
     for name in ("config.template.json", "config_secrets.template.json"):
         settings = json.loads((ROOT / "config" / name).read_text(encoding="utf-8"))
@@ -46,6 +69,15 @@ def test_every_setting_is_documented():
             # Named by the user, not by LEDMatrix: weekdays, and servers.
             if path[-1] in WEEKDAYS or path[:-1] == ("fetch_service", "rate_limits"):
                 continue
-            if path[-1] not in words:
+            if not _is_documented(path, sections):
                 missing.append(".".join(path))
-    assert not missing, "Add these to docs/CONFIG_REFERENCE.md"
+    assert not missing, "Add these to their section of docs/CONFIG_REFERENCE.md"
+
+
+def test_a_setting_counts_only_in_its_own_section():
+    sections = _words_by_section(
+        "## Top level\n`timezone`\n## `schedule` — hours\n`enabled`\n"
+        "## `dim_schedule` — dimming\n## `sync` — displays\n`role`\n")
+    assert _is_documented(("timezone",), sections)
+    assert _is_documented(("dim_schedule", "enabled"), sections)
+    assert not _is_documented(("sync", "enabled"), sections)

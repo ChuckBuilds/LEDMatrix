@@ -639,8 +639,10 @@ boards with panels. Takes a few seconds.
 }
 ```
 
-`address` is any address of the network to search. Without it, the network this request
-came through is searched.
+Searched are the 254 addresses that share their first three numbers with `address`: for
+`192.168.1.1`, that is `192.168.1.1` to `192.168.1.254`. On a larger network, give an
+address close to the display's. Without `address`, the network this request came through
+is searched.
 
 **Response**:
 ```json

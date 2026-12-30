@@ -21,7 +21,20 @@ Clone LEDMatrix and the plugins next to each other:
 git clone https://github.com/ChuckBuilds/LEDMatrix.git
 git clone https://github.com/ChuckBuilds/ledmatrix-plugins.git
 cd LEDMatrix
+```
+
+Then, on Linux or macOS:
+
+```bash
 python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r requirements-emulator.txt
+```
+
+On Windows, in PowerShell:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-emulator.txt
 ```
 

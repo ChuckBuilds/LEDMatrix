@@ -218,7 +218,7 @@ flowchart TD
   start["Start of a pass"] --> pending["Apply pending work:<br/>plugins on/off, reloads, on-demand"]
   pending --> updates["Queue plugin updates that are due"]
   updates --> decide{"Arbiter:<br/>who gets the panel?"}
-  decide -->|"schedule is off"| blank["Blank panel"]
+  decide -->|"schedule is off,<br/>nothing on demand"| blank["Blank panel"]
   decide -->|"1. sync leader"| follower["Draw the leader's frame"]
   decide -->|"3. WiFi message"| notice["Show the message"]
   decide -->|"5. Vegas mode"| vegas["Scroll the ticker"]

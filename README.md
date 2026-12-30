@@ -61,7 +61,7 @@ interface. [See all plugins](https://github.com/ChuckBuilds/ledmatrix-plugins#av
 | **Raspberry Pi** | Pi 4 with 2 GB or more. A 3B and a 5 work too |
 | **LED panels** | Two 64x32 HUB75 panels, which make a 128x32 display |
 | **Adapter board** | [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211), which connects the Pi to the panels |
-| **Power supply** | 5 V, 4 A or more for two panels. The Pi cannot power them |
+| **Power supply** | 5 V. 4 A runs two panels at normal brightness; at full white they can take 8 A. The Pi cannot power them |
 | **Micro-SD card** | 8 GB or larger |
 
 Panels differ in quality and wiring, so read the [hardware guide](docs/HARDWARE.md)

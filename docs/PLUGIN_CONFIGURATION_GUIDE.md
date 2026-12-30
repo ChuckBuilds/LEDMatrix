@@ -148,8 +148,8 @@ Pro-only name shows as a blank space.
 3. It fills in missing defaults and checks the result against the schema. If something is
    wrong, it answers `400` with the errors and saves nothing.
 4. `x-secret` fields go to `config_secrets.json`, the rest to `config.json`. A secret
-   left masked or empty keeps its stored value. Both files are backed up and replaced in
-   one step.
+   left masked or empty keeps its stored value. The secrets are saved first, then the
+   rest. If the second save fails, the answer is an error, but the new secrets stay.
 5. The display service sees the changed file within seconds and calls the plugin's
    `on_config_change(new_config)`. No restart is needed.
 

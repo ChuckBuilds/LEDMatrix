@@ -480,6 +480,11 @@ curl -X POST http://localhost:5000/api/v3/wifi/ap/disable     # end the setup ne
 # or, if the web interface is not running:
 sudo systemctl stop hostapd dnsmasq
 sudo nmcli connection down LEDMatrix-Setup-AP
+```
+
+Then, either way, connect to your own network:
+
+```bash
 sudo nmcli device wifi connect "YourNetwork" password "YourPassword"
 ```
 
@@ -686,11 +691,12 @@ curl "http://localhost:5000/api/v3/plugins/config?plugin_id=football-scoreboard"
 #### Going Back to Earlier Settings
 
 Before each save, LEDMatrix copies the old settings to `config/backups/` and keeps the
-five newest copies:
+five newest copies. List them, then copy one back; replace the date and time in this
+example with those of the copy you want:
 
 ```bash
 ls -la config/backups/
-cp config/backups/config.json.backup.<date and time> config/config.json
+cp config/backups/config.json.backup.20261230_184502_123456 config/config.json
 ```
 
 #### Enable Debug Logging
