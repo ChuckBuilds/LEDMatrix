@@ -336,7 +336,7 @@
     <!-- Custom v3 styles -->
     <link rel="stylesheet" href="{{ url_for('static', filename='v3/app.css') }}">
     <!-- Settings of panels on this device, while it only sends to network displays. -->
-    <style>[data-no-panels] [data-pi-only] { display: none !important; }</style>
+    <style>[data-no-panels] [data-pi-only], [data-own-pace] [data-network-pace] { display: none !important; }</style>
     {% if in_container %}
     <!-- What only a Raspberry Pi has: WiFi setup, power, updating the code in place. -->
     <style>[data-pi-only] { display: none !important; }</style>

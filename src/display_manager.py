@@ -56,7 +56,7 @@ from src.display_geometry import (
 )
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream.settings import (
-    added_width, network_fps, network_output, wants_panels)
+    added_width, network_fps, network_output, network_scroll_step, wants_panels)
 from src.matrix_support import (
     DEFAULT_REFRESH_LIMIT_HZ, MatrixSettingsRefused, library_refusals, refusal_message,
 )
@@ -1644,6 +1644,11 @@ class DisplayManager:
         except (TypeError, ValueError):
             value = 0.0
         return value if value > 0 else float(DEFAULT_REFRESH_LIMIT_HZ)
+
+    @property
+    def max_scroll_step(self) -> Optional[int]:
+        """Most pixels a scroll may move per frame on the network display, or None."""
+        return network_scroll_step(self.config) if self._network_matrix is not None else None
 
     def _scrolling_now(self) -> bool:
         """Whether a scroll is running, without is_currently_scrolling()'s
