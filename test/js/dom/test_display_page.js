@@ -235,7 +235,8 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
          && $('network_both_note').style.display === (role === 'panels_and_network' ? '' : 'none')
          && $('network_receiver_settings').style.display === receiver);
     ok(`"${role}" ${role === 'network' ? 'hides' : 'shows'} the settings of panels here`,
-       root().hasAttribute('data-no-panels') === (role === 'network'));
+       root().hasAttribute('data-no-panels') === (role === 'network')
+         && root().hasAttribute('data-own-pace') === (role === 'panels_and_network'));
   }
   ok('a new role applies the filter box again', filtered > 0, filtered);
   ok('its status is drawn as text', $('network_display_status').textContent === HOSTILE
@@ -276,12 +277,19 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   note.querySelector('button').click();
   ok('...and can be put back', $('network_fps').value === '30' && !note.querySelector('button'));
   device.value = ''; fire(device, 'change');
-  networkAnswer.data.device = 'pi-4'; fireIntervals(); await tick(20);
+  $('network_address').value = 'pi'; fire($('network_address'), 'input');
+  networkAnswer.data.device = 'pi-4'; networkAnswer.data.address = 'other'; fireIntervals(); await tick(20);
+  ok('what another display runs on is not offered', !note.querySelector('button'), note.textContent);
+  networkAnswer.data.address = 'pi'; fireIntervals(); await tick(20);
   const offered = note.querySelector('button');
   ok('a display that says what it is offers its settings', offered && /Raspberry Pi 4/.test(offered.textContent), note.textContent);
   offered.click();
   ok('...which are filled in', device.value === 'pi-4' && $('network_fps').value === '100');
-  delete networkAnswer.data.device; delete device.dataset.found;
+  device.value = ''; fire(device, 'change');
+  ok('...again when it is not chosen', !!note.querySelector('button'));
+  delete networkAnswer.data.device;
+  $('network_address').value = 'new'; fire($('network_address'), 'input'); fireIntervals(); await tick(20);
+  ok('...but not for another address', !note.querySelector('button'), note.textContent);
   $('network_fps').value = '30'; device.value = ''; fire(device, 'change');
   ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
 

@@ -306,6 +306,8 @@ function showDisplayRole(root) {
     // Without panels here, their settings are hidden (base.html), not disabled:
     // they are kept for when the panels are used again.
     root.toggleAttribute('data-no-panels', select.value === 'network');
+    // Panels here set the pace of scrolling for the network displays too.
+    root.toggleAttribute('data-own-pace', select.value === both);
 }
 
 const SUPPORT = { tested: 'Tested by LEDMatrix\'s developers.',
@@ -367,9 +369,11 @@ function offerDevice(root, select, out) {
     out.appendChild(button);
 }
 
-function deviceFound(root, id) {
+/** What the display at an address runs on; only of use while it is the one chosen. */
+function deviceFound(root, id, address) {
     const select = root.querySelector('#network_device');
-    if (!select || !id || select.dataset.found === id) return;
+    const field = root.querySelector('#network_address');
+    if (!select || !id || !field || field.value.trim() !== address || select.dataset.found === id) return;
     select.dataset.found = id;
     showDevice(root);
 }
@@ -390,6 +394,13 @@ function showSlowdownHint(root) {
     out.className = 'text-sm mt-1 ' + (value < low ? 'text-yellow-700' : 'text-gray-600');
     out.textContent = range + (value < low ? ' Lower can show garbage or flicker.'
         : value > high ? ' Higher is fine if your panels need it, but refreshes them less often.' : '');
+}
+
+function forgetDevice(root) {
+    const select = root.querySelector('#network_device');
+    if (!select || !select.dataset.found) return;
+    delete select.dataset.found;
+    showDevice(root);
 }
 
 function useDevice(root) {
@@ -444,7 +455,7 @@ function pollNetworkDisplay(root, ctx) {
             out.textContent = d.message || '';
             out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
             offerPanels(root, d.panels);
-            deviceFound(root, d.device);
+            deviceFound(root, d.device, d.address);
         })
         .catch(function(error) {
             if (poll === networkPolls && !quiet(error)) out.textContent = '';
@@ -549,9 +560,7 @@ function pollWled(root, ctx) {
         .then(function(body) {
             if (poll !== wledPolls) return;
             const displays = (body.data || {}).displays || [];
-            const address = root.querySelector('#network_address');
-            const first = displays.find(function(d) { return address && d.address === address.value; });
-            if (first) deviceFound(root, first.device);
+            displays.forEach(function(d) { deviceFound(root, d.device, d.address); });
             showWledCards(out, displays.map(function(d) { return wledCard(root, ctx, d); }));
         })
         .catch(function() {});  // the status line above says when the service is down
@@ -654,6 +663,8 @@ export function init(root, ctx) {
     if (find) find.addEventListener('click', function() { findDisplays(root, ctx, find); }, on);
     const device = $('network_device');
     if (device) device.addEventListener('change', function() { useDevice(root); }, on);
+    const target = $('network_address');
+    if (target) target.addEventListener('input', function() { forgetDevice(root); }, on);
     ['network_fps', 'network_scroll_step'].forEach(function(id) {
         const el = $(id);
         if (el) el.addEventListener('change', function() { showDevice(root); }, on);
