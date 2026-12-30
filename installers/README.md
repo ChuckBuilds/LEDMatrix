@@ -12,10 +12,11 @@ This page is for maintaining what is in this folder. All of it runs the image fr
 
 ## When to change something
 
-- **A new device in `src/frame_stream/devices.py`:** add it to `unraid/ledmatrix.xml`.
-- **The image's port, `/data` or variables change:** all three.
+When the image's port, `/data` or variables change: all three. `test/test_installers.py`
+fails when one is forgotten.
 
-`test/test_installers.py` fails when one is forgotten.
+The display is set in the web interface only. As a variable it would count on the first
+start and then no longer, which is confusing.
 
 ## The Home Assistant branch
 

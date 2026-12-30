@@ -15,7 +15,6 @@ main() {
   local name=${CT_HOSTNAME:-ledmatrix}
   local cores=${CORES:-2} memory=${MEMORY:-1024} disk=${DISK:-8}
   local bridge=${BRIDGE:-vmbr0} vlan=${VLAN:-} ip=${IP:-dhcp} gateway=${GATEWAY:-}
-  local address=${DISPLAY_ADDRESS:-} device=${DISPLAY_DEVICE:-}
   local id storage template_storage template timezone net address_now
 
   [[ $EUID -eq 0 ]] || die "Run this as root."
@@ -30,15 +29,9 @@ main() {
 
   echo "LEDMatrix: container $id ($name) on $storage, $cores cores, $memory MB, $disk GB, network $bridge ($ip)"
   if [[ -t 0 ]]; then
-    if [[ -z $address ]]; then
-      read -rp "Address of the Pi or ESP32 with the panels (Enter: set it later): " address
-    fi
     read -rp "Create it? [Y/n] " answer
     [[ ${answer:-y} == [Yy]* ]] || die "Nothing was changed."
   fi
-  # Both end up in a file that Docker Compose reads.
-  [[ $address =~ ^[A-Za-z0-9.:-]*$ ]] || die "This is not an address: $address"
-  [[ $device =~ ^[a-z0-9-]*$ ]] || die "This is not a device: $device"
 
   step "Getting the Debian 13 template"
   pveam update >/dev/null
@@ -72,16 +65,16 @@ main() {
 
   step "Installing Docker and LEDMatrix (a few minutes)"
   timezone=$(timedatectl show --property=Timezone --value 2>/dev/null || echo UTC)
-  inside | pct exec "$id" -- bash -s -- "$timezone" "$address" "$device"
+  inside | pct exec "$id" -- bash -s -- "$timezone"
 
   address_now=$(pct exec "$id" -- hostname -I | awk '{print $1}')
   echo
   echo "LEDMatrix is running: http://$address_now:5000"
-  echo "On a Pi with panels, enter $address_now as the server."
+  echo "Enter your display on the Display tab there. On a Pi with panels, enter $address_now as the server."
   echo "To update LEDMatrix later: pct exec $id -- update"
 }
 
-# Runs in the container. Arguments: time zone, display address, display device.
+# Runs in the container. Argument: the time zone.
 inside() {
   cat <<'INSIDE'
 set -euo pipefail
@@ -93,8 +86,6 @@ mkdir -p /opt/ledmatrix
 cd /opt/ledmatrix
 cat > .env <<EOF
 TZ=$1
-LEDMATRIX_DISPLAY_ADDRESS=$2
-LEDMATRIX_DISPLAY_DEVICE=$3
 HOST_OS=Proxmox
 EOF
 cat > compose.yaml <<'EOF'
@@ -105,7 +96,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     ports: ["5000:5000"]
-    env_file: .env   # the display and time zone: only used on the first start
+    env_file: .env   # the time zone is only used on the first start
     volumes: ["ledmatrix:/data"]
 volumes:
   ledmatrix: {name: ledmatrix}

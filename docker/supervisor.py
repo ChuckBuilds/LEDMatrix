@@ -242,16 +242,6 @@ def ask(argv):
 
 # -- first start -----------------------------------------------------------
 
-def known_devices():
-    """The devices that have starting settings (src/frame_stream/devices.py)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    try:
-        from src.frame_stream.devices import BY_ID
-    finally:
-        sys.path.pop(0)
-    return BY_ID
-
-
 def prepare(app, data, environ):
     """Fill the volume with what the image brings; never touches your files.
 
@@ -297,19 +287,8 @@ def prepare(app, data, environ):
         return
     settings = json.loads((data / 'config' / 'config.template.json').read_text())
     display = settings.setdefault('display', {})
-    output = display.setdefault('output', {})
-    output['type'] = 'network'  # a container has no panels
-    output['address'] = environ.get('LEDMATRIX_DISPLAY_ADDRESS', '')
-    chosen = environ.get('LEDMATRIX_DISPLAY_DEVICE', '')
-    devices = known_devices()
-    device = devices.get(chosen)
-    if device:
-        output.update(device=device.id, fps=device.fps)
-        if device.scroll_step:
-            output['scroll_step'] = device.scroll_step
-    elif chosen not in ('', 'later'):  # Unraid's menu can't offer an empty choice
-        print(f'LEDMATRIX_DISPLAY_DEVICE {chosen!r} is not one of: '
-              + ', '.join(devices), flush=True)
+    # A container has no panels. Which display it is, is set in the web interface.
+    display.setdefault('output', {})['type'] = 'network'
     # The device with the panels dims the picture; not twice.
     display.setdefault('hardware', {})['brightness'] = 100
     if environ.get('TZ'):

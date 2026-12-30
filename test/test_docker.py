@@ -169,26 +169,15 @@ def image(tmp_path):
 
 def test_the_first_start_sets_up_a_network_display(image):
     app, data = image
-    supervisor.prepare(app, data, {"TZ": "Europe/Paris", "LEDMATRIX_DISPLAY_ADDRESS": "pi"})
+    supervisor.prepare(app, data, {"TZ": "Europe/Paris"})
     config = json.loads((data / "config" / "config.json").read_text())
     assert config["display"]["output"] == {
-        "type": "network", "address": "pi", "port": 4048, "fps": 100,
+        "type": "network", "address": "", "port": 4048, "fps": 100,
         "arrangement": "same", "more_displays": []}
     assert config["display"]["hardware"]["brightness"] == 100
     assert config["timezone"] == "Europe/Paris"
     # There before the services start, or Python leaves it out of its path.
     assert list((data / "python" / "lib").glob("python3.*/site-packages"))
-
-
-@pytest.mark.parametrize("device,expected", [
-    ("esp32-s3-waveshare", {"device": "esp32-s3-waveshare", "fps": 21, "scroll_step": 1}),
-    ("pi-4", {"device": "pi-4", "fps": 100}), ("later", {"fps": 100}), ("toaster", {"fps": 100})])
-def test_the_first_start_can_name_the_device(image, capsys, device, expected):
-    app, data = image
-    supervisor.prepare(app, data, {"LEDMATRIX_DISPLAY_DEVICE": device})
-    output = json.loads((data / "config" / "config.json").read_text())["display"]["output"]
-    assert {k: output[k] for k in ("device", "fps", "scroll_step") if k in output} == expected
-    assert ("is not one of" in capsys.readouterr().out) == (device == "toaster")
 
 
 def test_the_image_and_the_supervisor_keep_the_same_folders():
@@ -202,7 +191,7 @@ def test_an_update_keeps_what_is_yours(image):
     (data / "config" / "config.json").write_text("{}")
     (data / "plugins" / "mine").mkdir()
     (data / "plugins" / "web-ui-info" / "manifest.json").write_text("old")
-    supervisor.prepare(app, data, {"LEDMATRIX_DISPLAY_ADDRESS": "other"})
+    supervisor.prepare(app, data, {"TZ": "Europe/Paris"})
     assert (data / "config" / "config.json").read_text() == "{}"
     assert (data / "plugins" / "mine").is_dir()
     assert (data / "plugins" / "web-ui-info" / "manifest.json").read_text() == "new"

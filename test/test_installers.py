@@ -8,7 +8,6 @@ import pytest
 import yaml
 
 from src.common import container
-from src.frame_stream.devices import BY_ID
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALLERS = ROOT / "installers"
@@ -22,15 +21,10 @@ def unraid():
     return ET.parse(INSTALLERS / "unraid" / "ledmatrix.xml").getroot()
 
 
-def test_unraid_offers_every_device_and_the_settings_of_compose():
+def test_unraid_has_the_settings_of_compose():
     configs = {c.get("Target"): c for c in unraid().iter("Config")}
-    offered = configs["LEDMATRIX_DISPLAY_DEVICE"].get("Default").split("|")
-    # Unraid passes the whole list if the value is empty.
-    assert configs["LEDMATRIX_DISPLAY_DEVICE"].text == offered[0] == "later"
-    assert set(offered[1:]) == set(BY_ID)
     # Unraid passes TZ itself.
-    assert set(COMPOSE["environment"]) - {"TZ"} <= set(configs)
-    assert {"5000", "/data"} <= set(configs)
+    assert set(configs) == {"5000", "/data"} | set(COMPOSE["environment"]) - {"TZ"}
     assert unraid().findtext("Repository") == COMPOSE["image"]
 
 
