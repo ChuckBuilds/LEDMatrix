@@ -11,12 +11,21 @@ from test.test_doc_links import _anchors
 def wiki(tmp_path_factory):
     output = tmp_path_factory.mktemp("wiki")
     (output / "Old-page.md").write_text("out of date")
+    (output / "Old-page.mediawiki").write_text("out of date")
+    (output / ".git").mkdir()
     build_wiki.build(output)
     return output
 
 
 def test_old_pages_go(wiki):
-    assert not (wiki / "Old-page.md").exists()
+    assert not list(wiki.glob("Old-page.*"))
+    assert (wiki / ".git").is_dir()
+
+
+def test_links_have_readable_names():
+    text = "See [WLED.md](WLED.md#x), [`DOCKER.md`](DOCKER.md) and [AGENTS.md](../AGENTS.md)."
+    page = build_wiki.convert("NETWORK_DISPLAY.md", text)
+    assert "[ESP32 with WLED](" in page and "[Docker](" in page and "[AGENTS.md](" in page
 
 
 def test_links_between_pages_work(wiki):

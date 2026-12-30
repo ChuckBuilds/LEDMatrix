@@ -31,7 +31,7 @@ SECTIONS = {
         ("Web interface", "WEB_INTERFACE_GUIDE.md"),
         ("Plugin Store", "PLUGIN_STORE_GUIDE.md"),
         ("Starlark apps", "STARLARK_APPS_GUIDE.md"),
-        ("Advanced features", "ADVANCED_FEATURES.md"),
+        ("Vegas mode and on-demand", "ADVANCED_FEATURES.md"),
         ("Display settings", "DISPLAY_SETTINGS.md"),
         ("Command line", "OPERATIONS.md"),
         ("Gallery", "GALLERY.md"),
@@ -62,6 +62,7 @@ PAGES = {source: title for pages in SECTIONS.values() for title, source in pages
 PAGES[HOME] = "Home"
 
 LINK = re.compile(r"(\]\()([^)\s]+)(\))")
+FILE_NAME_LINK = re.compile(r"\[`?[\w./-]+\.md`?(\]\(([^)#\s]+))")
 FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -83,6 +84,12 @@ def address(source, target):
     return f"{REPO}/{kind}/main/{path}{section}"
 
 
+def with_title(source, link):
+    """A link named after a file is named after the wiki page instead."""
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(source), link[2]))
+    return f"[{PAGES[path]}{link[1]}" if path in PAGES else link[0]
+
+
 def convert(source, text):
     """A page of docs/ as a wiki page. The wiki shows the title itself."""
     lines = text.splitlines()
@@ -93,6 +100,7 @@ def convert(source, text):
         if FENCE.match(line):
             in_code = not in_code
         elif not in_code:
+            line = FILE_NAME_LINK.sub(lambda link: with_title(source, link), line)
             lines[number] = LINK.sub(
                 lambda link: link[1] + address(source, link[2]) + link[3], line)
     return "\n".join(lines).strip() + "\n"
@@ -116,8 +124,9 @@ FOOTER = (f"This wiki is made from the [documentation in the repository]({REPO}/
 
 def build(output):
     output.mkdir(parents=True, exist_ok=True)
-    for old in output.glob("*.md"):
-        old.unlink()
+    for old in output.iterdir():  # all formats; .git is a directory
+        if old.is_file():
+            old.unlink()
     for source, title in PAGES.items():
         text = (ROOT / "docs" / source).read_text(encoding="utf-8")
         (output / f"{file_name(title)}.md").write_text(convert(source, text), encoding="utf-8")

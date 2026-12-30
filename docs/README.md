@@ -7,9 +7,9 @@ to install it. Not sure which setup you want? It [compares them](../README.md#ch
 
 | Read | When you |
 |---|---|
-| [Hardware](HARDWARE.md) | choose parts, need extra wiring for a panel, or want a stand |
+| [Hardware](HARDWARE.md) | go shopping, need extra wiring for a panel, or want a stand |
 | [Prepare the SD card](PREPARE_SD_CARD.md) | put Raspberry Pi OS on a card for the first time (with pictures) |
-| [Getting Started](GETTING_STARTED.md) | install LEDMatrix and set up your first plugins |
+| [Build your first display](GETTING_STARTED.md) | start from nothing: wiring, installing, first plugins |
 | [WiFi](WIFI_NETWORK_SETUP.md) | connect the Pi to WiFi, or see a network called LEDMatrix-Setup |
 | [Low-memory boards](LOW_MEMORY_BOARDS.md) | use a Pi Zero 2 W, a Pi 3 or a Pi 4 with 1 GB |
 | [Docker](DOCKER.md) | run it on a PC, NAS or home server (beta) |
@@ -24,7 +24,7 @@ to install it. Not sure which setup you want? It [compares them](../README.md#ch
 | [Plugin Store](PLUGIN_STORE_GUIDE.md) | install, update or remove plugins |
 | [Plugin Composer](PLUGIN_COMPOSER.md) | want a display of your own without writing code |
 | [Starlark apps](STARLARK_APPS_GUIDE.md) | want to run Tidbyt apps |
-| [Advanced features](ADVANCED_FEATURES.md) | use Vegas scrolling, on-demand display or live priority |
+| [Vegas mode and on-demand](ADVANCED_FEATURES.md) | want one long ticker, or one plugin right now |
 | [Display settings](DISPLAY_SETTINGS.md) | tune the panel: size, wiring, brightness, colour, timing |
 | [Command line](OPERATIONS.md) | prefer a terminal, or install by hand |
 | [Home Assistant and MQTT](../integrations/mqtt_bridge/README.md) | control the display from home automation |
@@ -88,6 +88,7 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [Architecture](ARCHITECTURE
 | [Running the tests](HOW_TO_RUN_TESTS.md) | Tests, on your computer and in CI |
 | [The matrix library](DEVELOPMENT.md) | Building the driver for the panels yourself |
 | [Web interface code](WEB_FRONTEND_ARCHITECTURE.md) | JavaScript modules, page lifecycle, forms |
+| [Advanced features](ADVANCED_FEATURES_INTERNALS.md) | Vegas mode, on-demand, background downloads, file permissions |
 | [Control socket](IPC_CONTROL_SOCKET.md) | How the web interface talks to the display |
 | [Run loop](RUN_LOOP_REDESIGN.md) | Design of the display's main loop |
 | [Offscreen rendering](OFFSCREEN_RENDERING.md) | Drawing plugins off the render thread |

@@ -61,11 +61,12 @@ interface. [See all plugins](https://github.com/ChuckBuilds/ledmatrix-plugins#av
 | **Raspberry Pi** | Pi 4 with 2 GB or more. A 3B and a 5 work too |
 | **LED panels** | Two 64x32 HUB75 panels, which make a 128x32 display |
 | **Adapter board** | [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211), which connects the Pi to the panels |
-| **Power supply** | 5 V. 4 A runs two panels at normal brightness; at full white they can take 8 A. The Pi cannot power them |
-| **Micro-SD card** | 8 GB or larger |
+| **Power supply** | 5 V, 10 A. It plugs into the Bonnet and powers the panels and the Pi; the Pi's own supply cannot power panels |
+| **Micro-SD card** | 16 GB or larger |
 
-Panels differ in quality and wiring, so read the [hardware guide](docs/HARDWARE.md)
-before you buy: it lists tested parts, and which panels need extra soldering.
+The **[shopping list](docs/HARDWARE.md#shopping-list)** has links, complete sets (also with a
+server or an ESP32), and which panels need extra soldering. Read it before you buy:
+panels differ in quality and wiring.
 
 ## Install
 
@@ -84,9 +85,15 @@ is lost, and you can go back at any time.
 
 ### One Pi
 
+> **First time with a Raspberry Pi?** Follow
+> **[Build your first display](docs/GETTING_STARTED.md)** instead. It has the same steps,
+> with the wiring, what you should see after each one, and what to do if you don't.
+
 **1. Prepare the Pi.** Put Raspberry Pi OS Lite on a Micro-SD card with SSH turned on.
 New to this? Follow the [step-by-step pictures](docs/PREPARE_SD_CARD.md), or watch the
 [installation video](https://www.youtube.com/watch?v=bkT0f1tZI0Y).
+
+With the power off, [connect the panels](docs/GETTING_STARTED.md#3-connect-the-panels).
 
 **2. Connect to it.** Give the Pi a few minutes after plugging it in. Then open
 PowerShell on Windows, or Terminal on MacOS or Linux, and connect over SSH with
@@ -120,8 +127,7 @@ renamed and a new one is made; copy your settings over from the old one.
 On the Display tab, enter your panel size, the number of panels (Chain Length)
 and how they are connected (Hardware Mapping), save, and choose **Restart Display
 Service** on the Overview tab. Then install plugins from the Plugin Manager.
-[Getting Started](docs/GETTING_STARTED.md#initial-configuration-15-minutes)
-goes through it step by step.
+[Set up the panels](docs/GETTING_STARTED.md#6-set-up-the-panels) says what to enter.
 
 Something wrong? See [Troubleshooting](docs/TROUBLESHOOTING.md), above all
 [the panel is blank, garbled or flickers](docs/TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers).
@@ -138,7 +144,7 @@ You can also [install by hand](docs/OPERATIONS.md#installing-by-hand).
 
 - The Pi: on the General tab, set **Update Channel** to Beta, save, and choose
   **Update Code** on the Overview tab. For a new Pi, use the
-  [beta install command](docs/GETTING_STARTED.md#1-install-ledmatrix) instead.
+  [beta install command](docs/GETTING_STARTED.md#5-install-ledmatrix) instead.
 - The server: [build the Docker image yourself](docs/DOCKER.md#build-it-yourself).
 
 ## Make your own plugin
@@ -172,7 +178,7 @@ draws them in turn on the panels. [How the parts fit together](docs/ARCHITECTURE
 
 | I want to | Read |
 |---|---|
-| Set it up for the first time | [Getting Started](docs/GETTING_STARTED.md) |
+| Build it for the first time | [Build your first display](docs/GETTING_STARTED.md) |
 | Know what a page or button does | [Web interface guide](docs/WEB_INTERFACE_GUIDE.md) |
 | Fix a problem | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | Tune the picture | [Display settings](docs/DISPLAY_SETTINGS.md) |

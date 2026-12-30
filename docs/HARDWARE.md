@@ -1,19 +1,97 @@
 # Hardware
 
-What to buy and how to connect it. For the shortest list that works, see
-[What you need](../README.md#what-you-need) in the README. To show the picture on an
-ESP32 board or a second Pi, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md).
-
-Links marked amzn.to are affiliate links: ChuckBuilds receives a small commission on
-purchases.
+What to buy, and what to know about each part. Putting it together is in
+[Build your first display](GETTING_STARTED.md).
 
 > [!IMPORTANT]
 > This project can be finicky! RGB LED Matrix displays are not built the same or to a high-quality standard. We have seen many displays arrive dead or partially working in our discord. Please buy from a reputable vendor.
 
-## Raspberry Pi
+## Shopping list
+
+Links to amzn.to are affiliate links: **as an Amazon Associate, ChuckBuilds earns from
+qualifying purchases**, at no extra cost to you. The other links are ordinary ones.
+
+### Complete sets
+
+| Part | One Pi does everything (start here) | Server + small Pi (beta) | Server + ESP32 (beta) |
+|---|---|---|---|
+| Runs the plugins | Raspberry Pi 4, 2 GB or more | A PC, NAS or home server you have: [Docker](DOCKER.md) | The same |
+| Drives the panels | The same Pi, with a Bonnet | Any Pi, also an original Zero W, with a Bonnet | An ESP32-S3 board with a HUB75 socket |
+| Panels | Two 64x32 | Two 64x32 | Two 64x32 |
+| Power for the panels | 5 V, 10 A | 5 V, 10 A | 5 V, 10 A |
+| Also | Micro-SD card | Micro-SD card | USB data cable |
+| Scrolling text | Smoothest | Smoothest; slower on a Zero W | Good when slow |
+
+[Which one suits you?](../README.md#choose-your-setup)
+
+### Computers
+
+| Part | Good to know | Tried by us? |
+|---|---|---|
+| Raspberry Pi 4: [4 GB](https://amzn.to/4dJixuX), [8 GB](https://amzn.to/4qbqY7F) | The safe choice. 2 GB is enough | Yes |
+| Raspberry Pi 5 | Works; [set it up a little differently](#about-the-raspberry-pi) | Should work |
+| Raspberry Pi 3B or 3B+ | Works with [less memory](LOW_MEMORY_BOARDS.md) | Yes |
+| Raspberry Pi Zero 2 W | Few plugins at a time, or as a display only | Should work |
+| Raspberry Pi Zero W (original) | [Display only](NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture), with a server | Yes |
+| [Waveshare ESP32-S3-RGB-Matrix](https://www.waveshare.com/esp32-s3-rgb-matrix.htm) | Has the HUB75 socket: needs no Bonnet. [Set it up with WLED](WLED.md) | Yes |
+| [Adafruit MatrixPortal S3](https://www.adafruit.com/product/5778) | The same, on WLED's list of boards | No |
+
+A Zero or Zero 2 needs its pins soldered on: buy the version "with headers".
+
+### Panels
+
+Buy HUB75 panels, all of the same kind and in one order. Two next to each other are a
+good start.
+
+| Panel | Good to know |
+|---|---|
+| [Adafruit 64x32, 4 mm](https://www.adafruit.com/product/2278) | Probably the safest choice. Needs no soldering |
+| [Waveshare 64x32](https://amzn.to/3Kw55jK) | Needs no soldering |
+| Waveshare 96x48, 2.5 mm: [link 1](https://amzn.to/4bydNcv), [link 2](https://amzn.to/4pQdezE) | More detail. Needs the [E line](#the-e-address-line): soldering on the Bonnet, a switch on the Triple Bonnet. Two versions exist, with [different settings](#settings-for-the-waveshare-96x48) |
+| [Adafruit 64x64, 2.5 mm](https://www.adafruit.com/product/3649) | Needs the [E line](#the-e-address-line) too |
+
+> [!WARNING]
+> Waveshare has sold different versions of its panels under one name, and not all of them
+> work here. Panels bought at different times may not match. Panels from AliExpress have
+> worked for us too, but are more of a gamble.
+
+### Adapter boards
+
+They connect a Pi to the panels. An ESP32 board from the list above doesn't need one.
+
+| Board | Chains | **Hardware Mapping** | E line |
+|---|---|---|---|
+| [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211): start here | 1 | `adafruit-hat` | Solder a jumper |
+| [Adafruit Triple LED Matrix Bonnet](https://www.adafruit.com/product/6358) | 3 | `regular` | Switch |
+| [Seengreat adapter board](https://amzn.to/3KsnT3j) | 1 | `regular` | See its guide |
+| [Electrodragon board](https://www.electrodragon.com/product/rgb-matrix-panel-drive-board-raspberry-pi/) | 3 | `regular` | See the picture [below](#the-e-address-line) |
+
+A chain is a row of panels, each connected to the next. For panels in several rows, one
+chain for each row gives the steadiest picture.
+
+### Power
+
+| Part | For |
+|---|---|
+| [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | Two to six panels, depending on their size and brightness |
+| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One 64x32 panel, or two that are never very bright |
+| A USB power supply for the Pi | Only when your adapter board doesn't power the Pi. The Adafruit Bonnet does |
+
+**How much is enough?** A 64x32 panel can take up to 4 A when it is all white at full
+brightness, and a 64x64 panel up to 8 A. Scores and clocks need far less. If the picture
+dims or the board restarts when it gets bright, the supply is too weak. It must be 5 V:
+12 V destroys the panels.
+
+### Small parts
+
+| Part | Good to know |
+|---|---|
+| Micro-SD card, 16 GB or larger | From a known brand; cheap ones fail early |
+| Ribbon and power cables | Come with most panels |
+| Stand | 3D print [one of these](#mounts-and-stands), with [these screws](https://amzn.to/4mFwNJp) |
+
+## About the Raspberry Pi
 - **Raspberry Pi 3B, 4, or 5** (a Pi Zero 2 W also works, with the limits described under the 1GB/low-memory bullet below; the original Pi Zero / Zero W doesn't have enough processing power to run plugins, but it can [show the picture of a LEDMatrix on another computer](NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture))
-  [Amazon Affiliate Link – Raspberry Pi 4 4GB RAM](https://amzn.to/4dJixuX)
-  [Amazon Affiliate Link – Raspberry Pi 4 8GB RAM](https://amzn.to/4qbqY7F)
   - **Pi 5 users**: the installer automatically detects Pi 5 and builds the `rpi-rgb-led-matrix` library with RP1 support. If you previously installed on a Pi 4 and migrated the SD card, or if you see `mmap` errors in the logs, force a fresh library build:
     ```bash
     sudo RPI_RGB_FORCE_REBUILD=1 ./first_time_install.sh
@@ -25,27 +103,6 @@ purchases.
 - **Raspberry Pi OS Lite, Trixie (Debian 13) or Bookworm (Debian 12)**, 64-bit recommended. Trixie is the current release and the one to pick for a new SD card; an existing Bookworm install works as it is, no upgrade needed. The installer checks this first and stops with directions on anything else (Bullseye and older, the desktop edition, other distributions).
 - **Python**: whatever the OS ships, 3.13 on Trixie and 3.11 on Bookworm. Don't install a different Python; the installer and the services use the system `python3`.
 - **Networking**: NetworkManager, the default on both. Choosing a WiFi network from the web page and the `LEDMatrix-Setup` hotspot need it; if you switched to dhcpcd in `raspi-config`, switch back (Advanced Options → Network Config → NetworkManager).
-
-## RGB Matrix Bonnet / HAT
-- [Adafruit RGB Matrix Bonnet/HAT](https://www.adafruit.com/product/3211) – supports one “chain” of horizontally connected displays  
-- [Adafruit Triple LED Matrix Bonnet](https://www.adafruit.com/product/6358) – supports up to 3 vertical “chains” of horizontally connected displays *(use `regular` as hardware mapping)*  
-- [Electrodragon RGB HAT](https://www.electrodragon.com/product/rgb-matrix-panel-drive-board-raspberry-pi/) – supports up to 3 vertical “chains”  
-- [Seengreat Matrix Adapter Board](https://amzn.to/3KsnT3j) – single-chain LED Matrix *(use `regular` as hardware mapping)*  
-
-## LED Matrix Panels
-(2x in a horizontal chain is recommended)
-- [Adafruit 64×32](https://www.adafruit.com/product/2278) – designed for 128×32 but works with dynamic scaling on many displays (pixel pitch is user preference)
-
-**Warning:** Lately the Waveshare Panels have had different variations - only some are compatible with this project. I hope to identify what is different to fix it but so far there is a decent chance you get a mis-matched set of panels if you don't buy them all at once!
-
-- [Waveshare 64×32](https://amzn.to/3Kw55jK) - Does not require E addressable pad
-- [Waveshare 96×48](https://amzn.to/4bydNcv) – higher resolution, requires soldering the **E addressable pad** on the [Adafruit RGB Bonnet](https://www.adafruit.com/product/3211) to “8” **OR** toggling the DIP switch on the Adafruit Triple LED Matrix Bonnet *(no soldering required!)*
-- There are some Panels on Aliexpress that have worked fine for me, shop around! I think Adafruit is probably the "safest" but they do have some limitation on resolution and layout.
-  > Amazon Affiliate Links – ChuckBuilds receives a small commission on purchases  
-
-## Power Supply
-- [5V 4A DC Power Supply](https://www.adafruit.com/product/658) (good for 2 -3 displays, depending on brightness and pixel density, you'll need higher amperage for more)
-- [5V 10A DC Power Supply](https://amzn.to/3IKlYqe) (good for 6-8 displays, depending on brightness and pixel density)
 
 ## Optional but recommended mod for Adafruit RGB Matrix Bonnet
 - By soldering a jumper between pins 4 and 18, you can run a specialized command for polling the matrix display. This provides better brightness, less flicker, and better color.
@@ -82,6 +139,19 @@ or
 2 Matrix display with Rpi connected to Adafruit Single Chain HAT.
 ![DSC00073](https://github.com/user-attachments/assets/a0e167ae-37c6-4db9-b9ce-a2b957ca1a67)
 
+## Settings for the Waveshare 96x48
+
+Two versions are sold under this name. Look at the print on the back of the panel:
+
+| Print on the back | Settings on the **Display** tab |
+|---|---|
+| `24S-A2.1` (version 1) | Rows 48, Columns 96; leave Row Address Type at 0 |
+| `24S-A1` (version 2) | The same, with Row Address Type 5 and LED RGB Sequence BGR. It can need a GPIO Slowdown of 6 to 8 on a Pi 4 |
+
+If a version 1 panel stays dark, try **Panel Type** FM6126A: one of ours, bought in 2025,
+needed it. On an Adafruit Bonnet, solder the [E line](#the-e-address-line) to "8". What the
+settings mean: [Display settings](DISPLAY_SETTINGS.md).
+
 ## Mounts and stands
 
 I 3D printed stands to keep the panels upright and snug. The STL files are at https://www.thingiverse.com/thing:5169867. Thanks to "Randomwire" for making these for the 4mm Pixel Pitch LED Matrix.
@@ -90,4 +160,4 @@ Special Thanks for Rmatze for making:
 - 3mm Pixel Pitch RGB Stand for 32x64 Display : https://www.thingiverse.com/thing:7149818 
 - 4mm Pixel Pitch RGB Stand for 32x64 Display : https://www.thingiverse.com/thing:7165993
 
-These are not required and you can probably rig up something basic with stuff you have around the house. I used these screws: https://amzn.to/4mFwNJp (Amazon Affiliate Link)
+These are not required and you can probably rig up something basic with stuff you have around the house. I used [these screws](https://amzn.to/4mFwNJp).

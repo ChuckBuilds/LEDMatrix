@@ -9,7 +9,7 @@ weather, stocks, music, calendars and more, set up from your browser.
 
 | | |
 |---|---|
-| **I'm new here** | [What to buy](../HARDWARE.md) → [prepare the SD card](../PREPARE_SD_CARD.md) → [install and set up](../GETTING_STARTED.md) |
+| **I'm new here** | [What to buy](../HARDWARE.md#shopping-list) → [prepare the SD card](../PREPARE_SD_CARD.md) → [build your first display](../GETTING_STARTED.md) |
 | **Something doesn't work** | [Troubleshooting](../TROUBLESHOOTING.md): [a blank or flickering panel](../TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers), [no SSH](../TROUBLESHOOTING.md#cant-reach-the-pi-over-ssh-after-installing), [settings](../TROUBLESHOOTING.md#settings-problems) |
 | **I want to show something else** | [Install plugins](../PLUGIN_STORE_GUIDE.md) from [more than 80](https://github.com/ChuckBuilds/ledmatrix-plugins#available-plugins), or [run Tidbyt apps](../STARLARK_APPS_GUIDE.md) |
 | **I want to make my own** | [Build it in the browser](../PLUGIN_COMPOSER.md), [let an AI assistant write it](https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it), or [write it yourself](../PLUGIN_DEVELOPMENT_GUIDE.md) |

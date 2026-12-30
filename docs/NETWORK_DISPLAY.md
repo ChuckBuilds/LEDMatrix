@@ -72,6 +72,31 @@ us](https://github.com/ChuckBuilds/LEDMatrix/issues): the device, the panels and
 the values that look best. The list is `src/frame_stream/devices.py`, one entry
 for each device.
 
+## Does a server make the Pi faster?
+
+**It frees memory, not much processor time.** The hardest work on a Pi is lighting the
+panels, hundreds of times a second for every row, and that stays on the Pi. We measured the
+same screens on a Raspberry Pi 4 (2 GB) with two 96x48 panels at 100 Hz:
+
+| | Pi does everything | Pi only shows the picture |
+| --- | --- | --- |
+| Memory of the display program | 210 to 325 MB | 47 MB |
+| Processor, scrolling stocks (100% = one of four cores) | 88 to 89% | 85% |
+| Processor, a clock | 70% | 65% |
+| Late frames while scrolling | 1.2% | None in 40 seconds |
+
+About 64% of a core went to the panels alone, in every case. (Each figure is from 30 to 42
+seconds, over Wi-Fi; late frames are counted a little differently on the two sides.)
+
+| Your Pi | Is a server worth it? |
+| --- | --- |
+| Pi 4 or 5 that works well | Not for speed. For other reasons, maybe: one place for the settings, or several displays |
+| Pi 3 or Zero 2 W, short of memory, or with many plugins | Yes: this is where the memory helps |
+| Pi Zero W (original) | It needs one: it can't run plugins well |
+
+In return, the picture depends on your network and the server. If text scrolls less
+smoothly than before, a network cable usually helps.
+
 ## Set it up
 
 Each machine needs the other's address. Reserve both in your router so that

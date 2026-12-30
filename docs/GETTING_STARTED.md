@@ -1,410 +1,200 @@
-# Getting Started with LEDMatrix
+# Build your first display
 
-## Welcome
+From a box of parts to a display that shows the weather. You need no experience with a
+Raspberry Pi. Plan about an hour and a half; for much of it you wait for the installer.
 
-This guide will help you set up your LEDMatrix display for the first time and get it running in about an hour, most of it waiting for the installer.
+This guide builds the simplest setup: one Raspberry Pi that does everything. If you want
+a server or an ESP32 board later, [compare the setups](../README.md#choose-your-setup);
+starting this way loses you nothing.
 
-It covers a Raspberry Pi that does everything. To run the plugins on a PC, NAS
-or home server instead, set up the Pi with this guide first, then follow
-[NETWORK_DISPLAY.md](NETWORK_DISPLAY.md). Until the next release (after v3.10.0)
-that needs the beta channel, described under [Install LEDMatrix](#1-install-ledmatrix). The
-[README](../README.md#choose-your-setup) compares the setups.
-
----
-
-## Prerequisites
-
-**Hardware:**
-- Raspberry Pi (3, 4, or 5 recommended)
-- One or more HUB75 RGB LED matrix panels (64x32 or 64x64)
-- Adafruit RGB Matrix HAT or similar
-- Power supply (5V, 4A minimum recommended)
-- MicroSD card (8GB minimum, 16GB or more recommended)
-
-**Software:**
-- Raspberry Pi OS Lite, Trixie (Debian 13) or Bookworm (Debian 12). Trixie
-  is the current release; Bookworm is listed as Legacy in Raspberry Pi
-  Imager. No other system is supported, and the installer says so up front.
-- The OS's own Python: 3.13 on Trixie, 3.11 on Bookworm
-
-**Network:**
-- WiFi network (or Ethernet cable)
-- Computer with web browser on same network
-
----
-
-## Quick Start
-
-### 1. Install LEDMatrix
-
-There is no prebuilt SD card image — you install LEDMatrix onto stock
-Raspberry Pi OS Lite yourself:
-
-1. Flash Raspberry Pi OS Lite (Trixie, or Bookworm) to the MicroSD card
-   (Raspberry Pi Imager)
-2. With the power off, connect the panel:
-   - put the HAT or Bonnet on the Pi's GPIO pins
-   - run the ribbon cable from it to the panel's **input**. The arrows on the back
-     of the panel point from input to output; a second panel goes on the output
-   - connect the panel's power cable to the 5 V supply, red to +5 V and black to
-     ground
-   - insert the card and power on
-3. SSH into the Pi and run the one-shot installer:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash
-   ```
-   or clone the repo and run `sudo ./first_time_install.sh` — see the
-   [README Installation Steps / Quick Install](../README.md#install)
-   for full details
-
-   The one-shot installer installs the newest release (the **stable** update
-   channel). To run the newest, unreleased code from `main` instead (the
-   **beta** channel), put `LEDMATRIX_CHANNEL=beta` in front of `bash`:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash
-   ```
-   A manual clone starts on `main`; add `--beta` to `first_time_install.sh`
-   to stay on it, or leave it off and the first update after the next
-   release moves the device onto releases. You can switch channels later on
-   the General tab.
-
-**Expected Behavior after install:**
-- After the restart the panel shows the address of the web interface, which the
-  installer also printed. LEDMatrix starts out set up for two 64x32 panels, so a
-  single panel shows only part of the address until you set Chain Length to 1 in
-  Step 1. If the panel stays dark or shows garbage, go on
-  with Step 1 below and
-  [the panel is blank, garbled or flickers](TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers)
-- A fresh install ships only the bundled `starlark-apps` and
-  `web-ui-info` plugins — clock, weather, sports, etc. must be
-  installed from the Plugin Store (web UI → Plugin Manager) before
-  anything else displays
-- Pi creates WiFi network "LEDMatrix-Setup" if not connected
-
-### 2. Connect to WiFi
-
-**If you see "LEDMatrix-Setup" WiFi network:**
-1. Connect your device to "LEDMatrix-Setup" (open network, no password)
-2. Open browser to: `http://192.168.4.1:5000`
-3. Navigate to the WiFi tab
-4. Click "Scan" to find your WiFi network
-5. Select your network, enter password
-6. Click "Connect"
-7. Wait for connection (LED matrix will show confirmation)
-
-**If already connected to WiFi:**
-1. Find your Pi's IP address (check your router, or run `hostname -I` on the Pi)
-2. Open browser to: `http://your-pi-ip:5000`
-
-### 3. Access the Web Interface
-
-Once connected, access the web interface:
-
-```
-http://your-pi-ip:5000
+```mermaid
+flowchart LR
+  A["1. Get the parts"] --> B["2. Prepare<br/>the SD card"] --> C["3. Connect<br/>the panels"] --> D["4. Power on<br/>and connect"] --> E["5. Install"] --> F["6. Set up<br/>the panels"] --> G["7. Add plugins"]
 ```
 
-You should see:
-- Overview tab with system stats
-- Live display preview
-- Quick action buttons
+## 1. Get the parts
 
----
+| Part | What it does |
+|---|---|
+| Raspberry Pi 4 (a 3B or 5 works too) | The small computer that runs LEDMatrix |
+| Two 64x32 HUB75 panels | The display. Each comes with a flat **ribbon cable** for the picture and a **power cable** |
+| Adafruit RGB Matrix Bonnet | A board that sits on the Pi and connects it to the panels |
+| 5 V, 10 A power supply | Powers the panels and, through the Bonnet, the Pi |
+| Micro-SD card, 16 GB or larger | The Pi's disk. You also need a way to plug it into your computer |
 
-## Initial Configuration (15 Minutes)
+The [shopping list](HARDWARE.md#shopping-list) has links, and says which panels need
+soldering: to start, choose ones that don't.
 
-### Step 1: Configure Display Hardware
+You also need a computer, and Wi-Fi or a network cable. The Pi 3B has only 2.4 GHz Wi-Fi.
 
-1. Open the **Display** tab
-2. Set your matrix configuration:
-   - **Rows**: match your panel — commonly 32 or 64; any even number
-     from 8 to 64
-   - **Columns**: match your panel — commonly 64 or 96; at least 16,
-     with no upper limit
-   - **Chain Length**: number of panels in a row. The default is 2; set it to 1
-     for a single panel
-   - **Hardware Mapping**: `adafruit-hat` (the default) for an Adafruit HAT or
-     Bonnet, `adafruit-hat-pwm` only if you soldered the PWM jumper, `regular` for
-     direct wiring and the Triple Bonnet
-   - **GPIO Slowdown**: raise it if the picture flickers or shows garbage
-   - **Brightness**: 70–90 is fine for indoor use
-3. Click **Save**
-4. From the **Overview** tab, click **Restart Display Service** to apply
+## 2. Prepare the SD card
 
-**Tip:** if the display shows garbage or nothing, the most common culprits
-are an incorrect `hardware_mapping`, a `gpio_slowdown` value that doesn't
-match your Pi model, or panels needing the E-line mod. See
-[the panel is blank, garbled or flickers](TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers).
+Follow [Prepare the SD card](PREPARE_SD_CARD.md), which has a picture of every step. Write
+down what you choose for these; you need them again:
 
-### Step 2: Set Timezone and Location
+| | In this guide |
+|---|---|
+| **Hostname**, the Pi's name on your network | `ledpi` |
+| **Username** and **password** | `ledpi`, and one of your own |
 
-1. Open the **General** tab
-2. Set your timezone (e.g., `America/New_York`) and location
-3. Click **Save**
+Choose your Wi-Fi there too. When it's done, put the card into the Pi, but **don't power
+it on yet**.
 
-Correct timezone ensures accurate time display, and location is used by
-weather and other location-aware plugins.
+## 3. Connect the panels
 
-### Step 3: Install Plugins
+> [!IMPORTANT]
+> Everything stays unplugged from the wall until step 4.
 
-1. Open the **Plugin Manager** tab
-2. Scroll to the **Plugin Store** section to browse available plugins
-3. Click **Install** on the plugins you want
-4. Wait for installation to finish — installed plugins appear in the
-   **Installed Plugins** section above and get their own tab in the second
-   nav row
-5. Toggle the plugin to enabled. The running display loads it within a
-   few seconds; no restart is needed
+1. **Board on the Pi.** Press the Bonnet onto the Pi's two long rows of pins. All 40 pins
+   go in, and the board covers the Pi instead of sticking out over its edge.
+2. **Picture.** Look at the back of a panel. It has two identical sockets, and arrows
+   that point from the **input** to the **output**. Run a ribbon cable from the Bonnet to
+   the input of the first panel, and another from its output to the input of the second.
+   The plugs have a bump that fits a notch in the socket, so they go in one way round.
+3. **Power.** Plug the power cable into the socket in the middle of each panel. Fasten
+   the other end to the Bonnet's screw terminal: **red to +5V, black to GND**. Swapping
+   these two can destroy a panel, so check them twice.
 
-You can also install community plugins straight from a GitHub URL using the
-**Install from GitHub** section further down the same tab — see
-[PLUGIN_STORE_GUIDE.md](PLUGIN_STORE_GUIDE.md) for details.
+<img src="https://github.com/user-attachments/assets/a0e167ae-37c6-4db9-b9ce-a2b957ca1a67" alt="The back of two panels in a row, connected to a Pi with a Bonnet" width="600">
 
-### Step 4: Configure Plugins
+*Seen from the back, the picture runs from left to right: ribbon cable from the Bonnet to
+the first panel's input, then from its output to the next panel. The red and black cables
+go to the screw terminal, and one 5 V supply plugs into the Bonnet.*
 
-1. Each installed plugin gets its own tab in the second navigation row
-2. Open that plugin's tab to edit its settings (favorite teams, API keys,
-   update intervals, etc.)
-3. Click **Save**. The display service watches `config.json` and hands the
-   new settings to the running plugin, so no restart is needed. If a plugin
-   still shows old settings, restart the display service from **Overview**
+## 4. Power on and connect
 
-**Note:** set how long each screen stays on in the **Rotation** tab, under
-**Screen Durations** (saved to `display.display_durations` in `config.json`). A
-screen left empty there uses the plugin's own duration.
+1. Plug the 5 V supply into the round socket of the Bonnet. It powers the Pi too, as in the
+   picture. (With another adapter board, the Pi may need its own USB power supply.)
+   **The panels stay dark for now.** That is normal: nothing draws on them yet. A light on
+   the Pi blinks.
+2. Wait about three minutes. The first start takes longer than later ones.
+3. On your computer, open **PowerShell** (Windows) or **Terminal** (Mac, Linux), type this
+   and press Enter:
 
-**Example: Weather Plugin**
-- Set your location (city, state, country). That is all: no API key is needed
+   ```bash
+   ssh ledpi@ledpi
+   ```
 
----
+   The first `ledpi` is your username, the second one the hostname.
+4. It asks whether you trust this computer: type `yes`. Then type your password. **Nothing
+   appears while you type it**; press Enter at the end.
 
-## Testing Your Display
+You are connected when the line starts with `ledpi@ledpi`. What you type now runs on
+the Pi.
 
-### Run a single plugin on demand
+| It says | Do this |
+|---|---|
+| `Could not resolve hostname` | Try `ssh ledpi@ledpi.local`. Or look up the Pi's address in your router's list of devices, and use it: `ssh ledpi@192.168.1.50` |
+| `Connection timed out` or `refused` | Wait two more minutes. Then check that your computer is on the same network, and that SSH was turned on in step 2 |
+| `Permission denied` | The username or password isn't the one from step 2 |
 
-The fastest way to verify a plugin works without waiting for the rotation:
+If the Pi never appears, write the SD card again and check the Wi-Fi name and password,
+or connect the Pi with a network cable.
 
-1. Open the plugin's tab (second nav row)
-2. Scroll to **On-Demand Controls**
-3. Click **Run On-Demand** — the plugin runs immediately even if disabled
-4. Click **Stop On-Demand** to return to the normal rotation
+## 5. Install LEDMatrix
 
-### Check the live preview and logs
-
-- The **Overview** tab shows a **Live Display Preview** that mirrors what's
-  on the matrix in real time — handy for debugging without looking at the
-  panel.
-- The **Logs** tab streams the display and web service logs. Look for
-  `ERROR` lines if something isn't working; normal operation just shows
-  `INFO` messages about plugin rotation.
-
----
-
-## Common First-Time Issues
-
-### Display Not Showing Anything
-
-**Check:**
-1. Power supply connected and adequate (5V, 4A minimum)
-2. LED matrix connected to the bonnet/HAT correctly
-3. Display service running: `sudo systemctl status ledmatrix`
-4. Hardware configuration matches your matrix (rows/cols/chain length)
-
-**Fix:**
-1. Restart from the **Overview** tab → **Restart Display Service**
-2. Or via SSH: `sudo systemctl restart ledmatrix`
-
-### Web Interface Won't Load
-
-**Check:**
-1. Pi is connected to network: `ping your-pi-ip`
-2. Web service running: `sudo systemctl status ledmatrix-web`
-3. Correct port: the web UI listens on `:5000`
-4. Firewall not blocking port 5000
-
-**Fix:**
-1. Restart web service: `sudo systemctl restart ledmatrix-web`
-2. Check logs: `sudo journalctl -u ledmatrix-web -n 50`
-
-### Plugins Not Showing
-
-**Check:**
-1. Plugin is enabled (toggle on the **Plugin Manager** tab)
-2. Plugin's display duration is non-zero
-3. No errors in the **Logs** tab for that plugin. A plugin whose
-   `validate_config()` fails is not loaded until its settings are fixed
-
-**Fix:**
-1. Enable the plugin from **Plugin Manager**
-2. Check the **Logs** tab for plugin-specific errors
-3. If it still does not appear, click **Restart Display Service** on
-   **Overview**
-
-### Weather Plugin Shows "No Data"
-
-**Check:**
-1. Location is correct (city, state, country), or set latitude and longitude
-2. Internet connection working
-
-The plugin needs no API key. More in
-[TROUBLESHOOTING.md](TROUBLESHOOTING.md#weather-shows-no-data).
-
----
-
-## Next Steps
-
-### Customize Your Display
-
-**Adjust display durations:**
-- Open the **Rotation** tab and use the **Screen Durations** section to
-  set how long each plugin stays on screen per rotation (saved to
-  `display.display_durations`).
-
-**Organize plugin order:**
-- The **Rotation** tab also has a drag-and-drop **Rotation Order** list
-  (saved to `display.plugin_rotation_order`). Enable/disable plugins
-  from the **Plugin Manager** tab.
-
-**Add more plugins:**
-- Check the **Plugin Store** section of **Plugin Manager** for new plugins.
-- Install community plugins straight from a GitHub URL via
-  **Install from GitHub** on the same tab.
-
-### Keep LEDMatrix Up to Date
-
-- **Update Code** on the **Overview** tab installs the newest version, and a
-  banner at the top of the page says when one is available.
-- **General → Automatic Updates** does it once a week, overnight, with a
-  health check that undoes an update that breaks the device.
-- **General → Update Channel** picks which version that is. **Stable** (the
-  default) installs releases, which have been tested and have release
-  notes. **Beta** installs the newest code as soon as it is written, before
-  it is released: fixes arrive sooner, and so do new problems.
-- Switching to Stable never installs an older version than the one you
-  have. If your device is already newer than the latest release (which is
-  normal if it was set up or updated from the newest code), it keeps
-  getting the newest code until the next release includes it, then follows
-  releases from there. The General tab says when this is the case.
-
-### Enable Advanced Features
-
-**Vegas Scroll Mode:**
-- Continuous scrolling ticker display
-- See [ADVANCED_FEATURES.md](ADVANCED_FEATURES.md) for details
-
-**On-Demand Display:**
-- Manually trigger specific plugins
-- Pin important information
-- See [ADVANCED_FEATURES.md](ADVANCED_FEATURES.md) for details
-
-**Background Services:**
-- Non-blocking data fetching
-- Faster plugin rotation
-- See [ADVANCED_FEATURES.md](ADVANCED_FEATURES.md) for details
-
-### Explore Documentation
-
-- [WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md) - Complete web interface guide
-- [WIFI_NETWORK_SETUP.md](WIFI_NETWORK_SETUP.md) - WiFi configuration details
-- [PLUGIN_STORE_GUIDE.md](PLUGIN_STORE_GUIDE.md) - Installing and managing plugins
-- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) - Solving common issues
-- [ADVANCED_FEATURES.md](ADVANCED_FEATURES.md) - Advanced functionality
-
-### Join the Community
-
-- Report issues on GitHub
-- Share your custom plugins
-- Help others in discussions
-- Contribute improvements
-
----
-
-## Quick Reference
-
-### Service Commands
+Paste this one line and press Enter. On Windows, paste with a right click; on a Mac, with
+<kbd>Command</kbd>+<kbd>V</kbd>.
 
 ```bash
-# Check status
-sudo systemctl status ledmatrix
-sudo systemctl status ledmatrix-web
-
-# Restart services
-sudo systemctl restart ledmatrix
-sudo systemctl restart ledmatrix-web
-
-# View logs
-sudo journalctl -u ledmatrix -f
-sudo journalctl -u ledmatrix-web -f
+curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash
 ```
 
-### File Locations
+It takes 10 to 30 minutes and prints a lot of text. At the end it shows an address such as
+`http://192.168.1.50:5000`: **write it down**. Then the Pi restarts by itself, and the
+connection closes.
 
-```
-/home/ledpi/LEDMatrix/
-├── config/
-│   ├── config.json           # Main configuration
-│   ├── config_secrets.json   # API keys and secrets
-│   └── wifi_config.json      # WiFi settings
-├── plugin-repos/             # Installed plugins (default location)
-└── web_interface/            # Web interface files
-```
+**What you should see:** a few minutes later, the panels show that same address. If they
+stay dark or show garbage, go on: you set them up in the next step.
 
-> Cached data does not live in the project directory — the cache manager
-> uses the first writable location among `/var/cache/ledmatrix`,
-> `~/.ledmatrix_cache`, `/opt/ledmatrix/cache`, and
-> `$TMPDIR/ledmatrix_cache`.
->
-> The plugin install location is configurable via
-> `plugin_system.plugins_directory` in `config.json`. The default is
-> `plugin-repos/`. Plugin discovery (`PluginManager.discover_plugins()`)
-> only scans the configured directory — it does not fall back to
-> `plugins/`. However, the Plugin Store install/update path and the
-> web UI's schema loader do also probe `plugins/` so the dev symlinks
-> created by `scripts/dev/dev_plugin_setup.sh` keep working.
+It stopped with an error? The message says what to do. You can run the same line again
+safely.
 
-### Web Interface
+<details>
+<summary>The newest features, before they are released (beta)</summary>
 
-```
-Main Interface: http://your-pi-ip:5000
+The line above installs the newest release (the **stable** channel). The **beta** channel
+follows the newest code. You need it for a server or an ESP32 until the release after
+v3.10.0:
 
-System tabs:
-- Overview          System stats, live preview, quick actions
-- General           Timezone, location, plugin-system settings
-- WiFi              Network selection and AP-mode setup
-- Schedule          Power and dim schedules
-- Display           Matrix hardware configuration
-- Rotation          Rotation order (drag-and-drop) and screen durations
-- Config Editor     Raw config.json editor
-- Backup & Restore  Config backup and restore
-- Fonts             Upload and manage fonts
-- Logs              Real-time log viewing
-- Cache             Cached data inspection and cleanup
-- Operation History Recent service operations
-- Tools             System diagnostics, updates, dependencies, maintenance
-
-Plugin tabs (second row):
-- Plugin Manager    Browse the Plugin Store, install/enable plugins
-- <plugin-id>       One tab per installed plugin for its config
+```bash
+curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash
 ```
 
-### WiFi Access Point
+You can switch later: on the **General** tab, under **Update Channel**.
+</details>
 
-```
-Network Name: LEDMatrix-Setup
-Password: (none - open network)
-URL when connected: http://192.168.4.1:5000
-```
+## 6. Set up the panels
 
----
+Open the address from step 5 in the browser of any device at home. `http://ledpi:5000`
+often works too. This is the web interface, where you do everything from now on. Its
+first page has a **Getting Started** list of these same steps.
 
-## Congratulations!
+1. Open the **Display** tab and fill in:
 
-Your LEDMatrix display is now set up and running. Explore the web interface, try different plugins, and customize it to your liking.
+   | Setting | For two 64x32 panels on a Bonnet | Otherwise |
+   |---|---|---|
+   | **Rows** | 32 | The panel's height |
+   | **Columns** | 64 | The panel's width, of one panel |
+   | **Chain Length** | 2 | How many panels are connected in a row |
+   | **Hardware Mapping** | `adafruit-hat` | See the [shopping list](HARDWARE.md#adapter-boards) |
 
-**Need Help?**
-- Check [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
-- Review detailed guides for specific features
-- Report issues on GitHub
-- Ask questions in community discussions
+2. Save.
+3. Open the **Overview** tab and choose **Restart Display Service**.
+4. Open the **General** tab, set your **Timezone**, city, state and country, and save.
+   Clocks and weather use them.
 
-Enjoy your LED matrix display!
+**What you should see:** a readable picture across both panels. The **Overview** tab shows
+the same picture.
+
+| You see | Change |
+|---|---|
+| Nothing | Check the power, and that the ribbon cable is in the first panel's input |
+| Only one panel works | **Chain Length**, and the cable between the panels |
+| Garbage or sparkles | On the **Display** tab, under **Advanced Hardware & Display Options**, raise **GPIO Slowdown** by one, save, restart, repeat |
+| Wrong colours | **LED RGB Sequence** |
+
+More: [the panel is blank, garbled or flickers](TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers).
+
+## 7. Add plugins
+
+Everything LEDMatrix shows is a plugin.
+
+1. Open the **Plugin Manager** tab and scroll to **Plugin Store**.
+2. Install a clock and the weather: they need no account or key.
+3. Under **Installed Plugins**, switch each one on. It appears on the panels within
+   seconds.
+4. Each plugin has a tab of its own in the second row, for its settings. For sports, that
+   is where you choose your teams.
+
+Impatient? **Run On-Demand** on a plugin's tab shows it right away.
+
+**That's it: you have built a LEDMatrix.** Show it to us on
+[Discord](https://discord.gg/RdrC37rEag).
+
+## What next
+
+| You want to | Read |
+|---|---|
+| Change the order, or how long each screen stays | The **Rotation** tab |
+| Turn it off or dim it at night | The **Schedule** tab |
+| Let it update itself | **General** tab: [updates](WEB_INTERFACE_GUIDE.md#general-tab) |
+| Scroll everything as one long ticker | [Vegas mode](ADVANCED_FEATURES.md#1-vegas-scroll-mode) |
+| Know what a page or button does | [Web interface](WEB_INTERFACE_GUIDE.md) |
+| Show something nobody made yet | [Make your own plugin](../README.md#make-your-own-plugin) |
+| Take it to another Wi-Fi | [WiFi](WIFI_NETWORK_SETUP.md): without a network it opens one of its own, `LEDMatrix-Setup` |
+| Fix a problem | [Troubleshooting](TROUBLESHOOTING.md) |
+
+## Words you will meet
+
+| Word | Meaning |
+|---|---|
+| **HUB75** | The kind of socket these panels have. The panels are also sold as "RGB LED matrix" |
+| **64x32** | Width x height in dots (pixels) |
+| **P2.5, P4** | The distance between two dots, in millimetres. Smaller means a smaller, finer display |
+| **Chain** | Panels connected in a row, one to the next |
+| **Bonnet, HAT** | A board that sits on the Pi |
+| **SSH** | Typing commands on another computer over the network |
+| **Hostname, IP address** | The name and the number of a device on your network |
+| **Service** | A program that starts by itself and keeps running |
+| **Plugin** | One thing the display can show |

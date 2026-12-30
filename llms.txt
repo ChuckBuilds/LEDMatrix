@@ -5,10 +5,19 @@
 ## Using it
 
 - [Overview and installation](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/README.md): what it does, hardware, installing
-- [Getting started](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/GETTING_STARTED.md): first setup, step by step
+- [Hardware](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/HARDWARE.md): shopping list, panels, adapter boards, power
+- [Build your first display](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/GETTING_STARTED.md): from the parts to the first plugin, for beginners
 - [Web interface](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/WEB_INTERFACE_GUIDE.md): every tab explained
+- [Display settings](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/DISPLAY_SETTINGS.md): panel size, wiring, brightness, colour and timing, with advice
+- [Vegas mode and on-demand](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/ADVANCED_FEATURES.md): the scrolling ticker, showing one plugin right now
 - [Settings](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/CONFIG_REFERENCE.md): every key in config.json
 - [Troubleshooting](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/TROUBLESHOOTING.md): common problems and fixes
+
+## Server and network displays (beta)
+
+- [Docker](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/DOCKER.md): the server on Docker, Home Assistant, Unraid or Proxmox
+- [Network display](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/NETWORK_DISPLAY.md): a Raspberry Pi, or several, showing the server's picture; how the stream works
+- [ESP32 with WLED](https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/docs/WLED.md): an ESP32 board as the display
 
 ## Making a plugin
 
