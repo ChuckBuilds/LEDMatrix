@@ -13,7 +13,7 @@ the finished picture.
 | Plugins on another computer, and a Pi that does nothing but show the picture | This page, with the [display-only installation](#a-pi-that-only-shows-the-picture) on the Pi |
 | One scrolling picture across two Pis | Multi-Display Sync on the Display tab, not this |
 
-One server sends to one display. The display is a Pi with either a normal
+One server sends to one display, or to [several](#several-displays). A display is a Pi with either a normal
 LEDMatrix installation whose panels already work (tested on a Pi 4) or the
 display-only one (tested on a Pi Zero W). Pictures have only been tested on
 LEDMatrix displays so far. Other DDP receivers, such as WLED, should understand
@@ -65,6 +65,8 @@ machine, says how it is going:
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
 | Not running yet | The display service hasn't started with these settings |
 
+**More than one display.** See [Several displays](#several-displays).
+
 **Going back.** Choose "Runs plugins on its own panels" on the Pi, save and
 restart the display. Its plugins, schedules and settings were kept.
 
@@ -100,6 +102,38 @@ To update, run the long command again.
 single core free, with the panel at 99 Hz. It starts with a slightly lower colour
 quality (`--pwm-bits 6`), because with more the picture flashed now and then.
 Larger panels need more, and scrolling has not been tested on it.
+
+## Several displays
+
+One server can send to up to 16 displays. Set each of them up as above, then on
+the server, under **Network Display**, list all but the first under **More
+displays**: one on each line, its address and, if it isn't 100, its frames per
+second.
+
+```text
+192.168.1.51
+192.168.1.52 30
+```
+
+**With more than one** decides what they show:
+
+- **All show the same picture.** All of them must be the same size.
+- **One wide picture, side by side.** Each shows its part, the first display on
+  the left, then the others in the order listed. Under **Hardware
+  Configuration**, enter the size of all of them together: for two displays of
+  128x32, a chain length of 4 with panels of 64x32. They share the width
+  equally; for displays of different widths, see [Settings](#settings).
+
+The displays don't refresh at exactly the same moment, so something scrolling
+across the gap between two of them can look a little out of step there.
+
+**Frames per second** can differ. The picture is drawn at the highest rate, and a
+slower display gets every second, third or fourth frame of it, never more than
+its setting: with 100 and 30, it gets 25. Use 30 for an original Pi Zero W. A
+display that is off doesn't hold up the others.
+
+All displays show the same plugins at the same time. For different plugins on
+each, run one LEDMatrix for each.
 
 ## Troubleshooting
 
@@ -154,6 +188,18 @@ On the display:
 ```
 
 They take effect when the display service restarts.
+
+For [several displays](#several-displays), `more_displays` lists the others and
+`arrangement` is `same` or `side_by_side`. Side by side, a display can have a
+`width` in pixels; those without one share the rest equally:
+
+```json
+"output": {
+  "type": "network", "address": "192.168.1.50", "width": 192,
+  "arrangement": "side_by_side",
+  "more_displays": [{"address": "192.168.1.51", "fps": 30, "width": 64}]
+}
+```
 
 **Frame rate.** `fps` is how often frames are sent while something moves. Scroll
 speeds are worked out from it as they are from a panel's refresh rate: whole

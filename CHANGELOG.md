@@ -26,6 +26,11 @@ accepts both, but the store flags the old spelling as deprecated
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
 
+### Added: several network displays
+- One server can send its picture to up to 16 displays: the same picture on each,
+  or one wide picture across displays side by side. Each has its own frame rate.
+  See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#several-displays).
+
 ### Added: display-only installation
 - `one-shot-install.sh --display-only --server ADDRESS` makes a Pi a network
   display and nothing else: no plugins, no web interface. Small enough for an

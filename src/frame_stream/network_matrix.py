@@ -55,11 +55,74 @@ class NetworkCanvas:
         self.Fill(0, 0, 0)
 
 
-class NetworkMatrix:
-    """Sends the picture to one network display.
+class _Display:
+    """One network display: its part of the picture, and how it is doing."""
 
-    Sending never raises and never waits for the display: with the display or
-    the network down, frames are dropped and the reason is logged once.
+    def __init__(self, output: NetworkOutput, pace: int,
+                 box: Tuple[int, int, int, int], whole: bool) -> None:
+        self.address, self.port = output.address, output.port
+        self.box = box
+        self.whole = whole  # shows the whole picture, not a part of it
+        self.size = (box[2] - box[0], box[3] - box[1])
+        self.packetizer = Packetizer(*self.size)
+        # Every so many frames, so that motion stays even, and never more than
+        # asked for: 30 of 100 is every fourth, 25. A slow display given a
+        # little too much loses far more than that little.
+        self.every = -(-pace // output.fps)
+        self.period = self.every / pace
+        self.fps = output.fps
+        self.passed = 0  # frames since the last one it was sent
+        self.behind = False  # it doesn't have the newest picture
+        self.last_sent = 0.0
+        self.target: Optional[Tuple[str, int]] = None
+        self.problem: Optional[str] = None
+        self.answer: Optional[Dict[str, Any]] = None  # its last status
+        self.answered_at: Optional[float] = None  # time.time()
+
+    def wants(self, now: float) -> bool:
+        """Whether to send it the next frame."""
+        self.passed += 1
+        self.behind = (self.passed < self.every
+                       and now - self.last_sent < 1.5 * self.period)
+        return not self.behind
+
+    def report(self, problem: Optional[str]) -> None:
+        """Log a problem when it starts and when it is over, not every frame."""
+        if problem == self.problem:
+            return
+        if problem:
+            logger.warning("Network display %s: %s", self.address, problem)
+        elif self.problem:
+            logger.info("Network display %s: sending again", self.address)
+        self.problem = problem
+
+    def answered(self, status: Dict[str, Any]) -> None:
+        size = (status.get('width'), status.get('height'))
+        before = self.answer and (self.answer.get('width'), self.answer.get('height'))
+        if size != before:
+            if size == self.size:
+                logger.info("Network display %s answered: %sx%s at %s Hz",
+                            self.address, *size, status.get('refresh_hz'))
+            else:
+                logger.warning(
+                    "Network display %s is %sx%s but the picture is %dx%d: make "
+                    "rows, cols, chain length and orientation the same on both",
+                    self.address, *size, *self.size)
+        self.answer, self.answered_at = status, time.time()
+
+    def status(self) -> Dict[str, Any]:
+        return {'address': self.address, 'port': self.port, 'fps': self.fps,
+                'width': self.size[0], 'height': self.size[1], 'whole': self.whole,
+                'problem': self.problem, 'answered_at': self.answered_at,
+                'display': self.answer}
+
+
+class NetworkMatrix:
+    """Sends the picture to network displays: to each the whole of it, or the
+    parts of it to displays side by side.
+
+    Sending never raises and never waits for a display: with a display or the
+    network down, frames are dropped and the reason is logged once.
     """
 
     # pylint: disable=invalid-name
@@ -67,20 +130,17 @@ class NetworkMatrix:
                  brightness: int = 100) -> None:
         self.width = width
         self.height = height
-        self._output = output
-        self._period = 1.0 / output.fps
-        self._packetizer = Packetizer(width, height)
+        self._period = 1.0 / output.pace
+        self._displays = [
+            _Display(display, output.pace, (left, 0, left + part, height),
+                     not output.side_by_side)
+            for display, (left, part) in zip(output.displays, output.parts(width))]
         self._front = NetworkCanvas(width, height)
         self._lut: Optional[List[int]] = None
         self._brightness = 100
         self.brightness = brightness
-        self._target: Optional[Tuple[str, int]] = None
-        self._problem: Optional[str] = None
-        self._answer: Optional[Dict[str, Any]] = None  # the display's last status
-        self._answered_at: Optional[float] = None  # time.time()
         self._status_written = 0.0
         self._presented = time.monotonic()
-        self._last_sent = 0.0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # A full send buffer drops packets rather than stalling the render loop.
         self._socket.setblocking(False)
@@ -89,8 +149,9 @@ class NetworkMatrix:
         self._thread = threading.Thread(
             target=self._keep_alive, name='network-display', daemon=True)
         self._thread.start()
-        threading.Thread(target=self._keep_looking_up,
-                         name='network-display-lookup', daemon=True).start()
+        for display in self._displays:
+            threading.Thread(target=self._keep_looking_up, args=(display,),
+                             name='network-display-lookup', daemon=True).start()
 
     @property
     def brightness(self) -> int:
@@ -124,7 +185,8 @@ class NetworkMatrix:
             self._presented = now
         with self._lock:
             previous, self._front = self._front, canvas
-            self._send()
+            now = time.monotonic()
+            self._send([d for d in self._displays if d.wants(now)])
         return previous
 
     # Drawing straight on the panel. Shown at the next resend, unless a frame
@@ -151,45 +213,41 @@ class NetworkMatrix:
             return
         self._closing.set()
         with self._lock:
-            self._send()
+            self._send(self._displays)
             self._socket.close()
 
-    def _send(self) -> None:
+    def _send(self, displays: List[_Display]) -> None:
         """Send the front canvas; the caller holds the lock."""
-        self._last_sent = time.monotonic()
-        if self._target is None:
-            return  # not looked up yet, or the lookup failed (already logged)
+        now = time.monotonic()
+        for display in displays:
+            display.last_sent, display.passed, display.behind = now, 0, False
+        targets = [(d, d.target) for d in displays if d.target is not None]  # looked up
+        if not targets:
+            return
         image = self._front.image
         lut = self._lut  # read once: the setter runs on another thread
         if lut is not None:
             image = image.point(lut)
-        try:
-            for packet in self._packetizer.packets(image.tobytes()):
-                self._socket.sendto(packet, self._target)
-        except BlockingIOError:
-            return
-        except OSError as exc:
-            self._report(f"could not send: {exc}")
-            return
-        self._report(None)
-
-    def _report(self, problem: Optional[str]) -> None:
-        """Log a problem when it starts and when it is over, not every frame."""
-        if problem == self._problem:
-            return
-        if problem:
-            logger.warning("Network display %s: %s", self._output.address, problem)
-        elif self._problem:
-            logger.info("Network display %s: sending again", self._output.address)
-        self._problem = problem
+        whole = image.tobytes()
+        for display, target in targets:
+            pixels = whole if display.whole else image.crop(display.box).tobytes()
+            try:
+                for packet in display.packetizer.packets(pixels):
+                    self._socket.sendto(packet, target)
+            except BlockingIOError:
+                continue
+            except OSError as exc:
+                display.report(f"could not send: {exc}")
+                continue
+            display.report(None)
 
     def _read_answers(self) -> None:
-        """Take in what the display says about itself; the caller holds the lock.
+        """Take in what displays say about themselves; the caller holds the lock.
 
         Our own receiver answers every few seconds. WLED doesn't, so silence
         is not a fault.
         """
-        for _ in range(20):
+        for _ in range(20 * len(self._displays)):
             try:
                 raw, sender = self._socket.recvfrom(2048)
             except BlockingIOError:
@@ -197,68 +255,62 @@ class NetworkMatrix:
             except OSError:
                 continue  # an earlier packet was refused: nothing listens there
             status = parse_status(raw)
-            if status is None or self._target is None or sender[0] != self._target[0]:
+            if status is None:
                 continue
-            size = (status.get('width'), status.get('height'))
-            before = self._answer and (self._answer.get('width'), self._answer.get('height'))
-            if size != before:
-                if size == (self.width, self.height):
-                    logger.info("Network display %s answered: %sx%s at %s Hz",
-                                self._output.address, *size, status.get('refresh_hz'))
-                else:
-                    logger.warning(
-                        "Network display %s is %sx%s but the picture is %dx%d: make "
-                        "rows, cols, chain length and orientation the same on both",
-                        self._output.address, *size, self.width, self.height)
-            self._answer, self._answered_at = status, time.time()
+            for display in self._displays:
+                if display.target == sender:
+                    display.answered(status)
 
     def _write_status(self) -> None:
         now = time.monotonic()
         if now - self._status_written < STATUS_WRITE_SECONDS:
             return
         self._status_written = now
-        write_status({
-            'role': 'network', 'address': self._output.address, 'port': self._output.port,
-            'fps': self._output.fps, 'width': self.width, 'height': self.height,
-            'problem': self._problem,
-            'answered_at': self._answered_at, 'display': self._answer})
+        write_status({'role': 'network',
+                      'displays': [display.status() for display in self._displays]})
 
     def _keep_alive(self) -> None:
         """Resend a picture that isn't changing."""
+        # A display that gets only some of the frames can miss the last one
+        # when motion stops: look for that more often.
+        longest = 0.1 if any(d.every > 1 for d in self._displays) else RESEND_SECONDS
         while True:
             with self._lock:
                 if self._closing.is_set():
                     return
                 self._read_answers()
-                wait = self._last_sent + RESEND_SECONDS - time.monotonic()
-                if wait <= 0:
-                    self._send()
-                    wait = RESEND_SECONDS
+                now = time.monotonic()
+                self._send([d for d in self._displays if now >= self._resend_at(d)])
+                wait = min(self._resend_at(d) for d in self._displays) - now
             self._write_status()
-            self._closing.wait(wait)
+            self._closing.wait(max(0.001, min(wait, longest)))
 
-    def _keep_looking_up(self) -> None:
+    @staticmethod
+    def _resend_at(display: _Display) -> float:
+        return display.last_sent + (3 * display.period if display.behind else RESEND_SECONDS)
+
+    def _keep_looking_up(self, display: _Display) -> None:
         """Keep the address current.
 
         On a thread of its own because one lookup can take many seconds, and
         neither the render loop nor the resends can wait for it.
         """
         while not self._closing.is_set():
-            found = self._look_up()
+            found = self._look_up(display)
             self._closing.wait(LOOKUP_SECONDS if found else LOOKUP_RETRY_SECONDS)
 
-    def _look_up(self) -> bool:
+    def _look_up(self, display: _Display) -> bool:
         try:
-            address = socket.gethostbyname(self._output.address)
+            address = socket.gethostbyname(display.address)
         except (OSError, UnicodeError) as exc:
             with self._lock:
-                if self._target is None and not self._closing.is_set():
-                    self._report(f"could not look up the address: {exc}")
+                if display.target is None and not self._closing.is_set():
+                    display.report(f"could not look up the address: {exc}")
             return False
         with self._lock:
             if self._closing.is_set():
                 return True
-            first, self._target = self._target is None, (address, self._output.port)
+            first, display.target = display.target is None, (address, display.port)
             if first:
-                self._send()
+                self._send([display])
         return True

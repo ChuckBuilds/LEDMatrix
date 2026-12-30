@@ -74,7 +74,7 @@ def _panels(display: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
 
 def describe(role: str, status: Mapping[str, Any],
              now: Optional[float] = None) -> Dict[str, Any]:
-    """``{state, message}`` for a device sending ('network') or showing
+    """``{state, message}``, a line per display, for a device sending ('network') or showing
     ('receiver') a picture. States: ok, waiting, problem. With ``panels``, the
     display's panel settings, when the ones here don't match."""
     now = time.time() if now is None else now
@@ -87,6 +87,22 @@ def describe(role: str, status: Mapping[str, Any],
             return {'state': 'ok', 'message': f'Showing the picture from {server}.'}
         return {'state': 'waiting', 'message': f'No picture from {server} at the moment.'}
 
+    displays = [d for d in status.get('displays') or [] if isinstance(d, dict)]
+    if not displays:
+        return {'state': 'waiting', 'message': 'Not sending yet.'}
+    found = [_one_display(display, now) for display in displays]
+    if len(found) == 1:
+        return found[0]
+    # Without panels to copy: what suits one display would not suit the others.
+    return {'state': max((one['state'] for one in found), key=_WORSE.index),
+            'message': '\n'.join(one['message'] for one in found)}
+
+
+_WORSE = ('ok', 'waiting', 'problem')
+
+
+def _one_display(status: Mapping[str, Any], now: float) -> Dict[str, Any]:
+    """The same for one of the displays being sent to."""
     address = status.get('address')
     if status.get('problem'):
         return {'state': 'problem', 'message': f"Can't send to {address}: {status['problem']}"}
@@ -97,6 +113,10 @@ def describe(role: str, status: Mapping[str, Any],
                 'LEDMatrix, such as WLED, never do.'}
     if _size(display) != _size(status):
         panels = _panels(display)
+        if not status.get('whole', True):
+            return {'state': 'problem', 'message':
+                    f"The display at {address} is {_size(display)} but its part of the "
+                    f"picture is {_size(status)}."}
         return {**({'panels': panels} if panels else {}), 'state': 'problem', 'message':
                 f"The display at {address} is {_size(display)} but the picture is "
                 f"{_size(status)}. Make rows, columns, chain length and orientation "

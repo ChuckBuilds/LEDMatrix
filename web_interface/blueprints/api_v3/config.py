@@ -12,7 +12,8 @@ from web_interface.blueprints.api_v3 import (
 )
 from src.common.path_safety import resolve_under
 from src.display_geometry import ORIENTATION_ROTATE_DEGREES
-from src.frame_stream.settings import is_network, network_output, receiver_settings, whole_number
+from src.frame_stream.settings import (
+    check_layout, is_network, network_output, parse_displays, receiver_settings, whole_number)
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -1007,6 +1008,7 @@ def save_main_config():
         # Where the picture is shown: panels here, a network display, or, on a
         # device without plugins of its own, the picture of another LEDMatrix.
         network_fields = ['display_role', 'network_address', 'network_port', 'network_fps',
+                          'network_more_displays', 'network_arrangement',
                           'receiver_server', 'receiver_port']
         if any(k in data for k in network_fields):
             display = current_config.setdefault('display', {})
@@ -1021,7 +1023,8 @@ def save_main_config():
                 receiver['enabled'] = role == 'receiver'
             for field, section, key in (
                     ('network_address', output, 'address'), ('network_port', output, 'port'),
-                    ('network_fps', output, 'fps'), ('receiver_server', receiver, 'server'),
+                    ('network_fps', output, 'fps'), ('network_arrangement', output, 'arrangement'),
+                    ('receiver_server', receiver, 'server'),
                     ('receiver_port', receiver, 'port')):
                 value = data.get(field)
                 if value is None:
@@ -1040,8 +1043,21 @@ def save_main_config():
             # Only what is in use has to be complete, or a half-filled part
             # that is hidden would block every other display setting.
             try:
+                if data.get('network_more_displays') is not None:
+                    try:
+                        output['more_displays'] = parse_displays(
+                            str(data['network_more_displays']), output.get('more_displays'))
+                    except ValueError:
+                        if is_network(current_config):
+                            raise
                 network_output(current_config)
                 receiver_settings(current_config)
+            except ValueError as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 400
+        elif any(k in data for k in ('rows', 'cols', 'chain_length', 'parallel', 'orientation',
+                                     'pixel_mapper_config')):
+            try:
+                check_layout(current_config)
             except ValueError as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
 

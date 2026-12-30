@@ -63,8 +63,11 @@ class Playout:
         self.refresh = 1 / refresh_hz  # seconds; measured as frames are shown
         self.last_shown = None
         self.due = None  # when the next frame should be shown
+        self.target = None  # the refresh it is meant for, when frames are even
         self.ran_dry = False  # a frame was due and there was none
         self.since_correction = 0
+        self.popped = None  # when the frame being drawn was handed out
+        self.drawing = 0.0  # seconds from there to being ready for the panel
         self.late = 0
         self.skipped = 0
         self.longest_gap = 0.0
@@ -75,6 +78,10 @@ class Playout:
         Asked right after a refresh. When frames don't divide evenly into
         refreshes, some stay up for one more than others.
         """
+        if self.target is not None:
+            # Time to draw twice: what goes up in between, and the next frame.
+            again = now + (int(self.drawing / self.refresh) + 1) * self.refresh
+            return again + self.drawing + self.DRAWING <= self.target
         return self.due is not None and self.due + self.DRAWING > now + self.refresh
 
     @property
@@ -127,7 +134,14 @@ class Playout:
             return None
         frame = self.queue.popleft()
         self.due += self.interval
+        self.popped = now
         return frame
+
+    def drawn(self, now):
+        """The frame from pop() is ready, and waits for the panel's refresh."""
+        if self.popped is not None:
+            self.drawing += 0.1 * (now - self.popped - self.drawing)
+            self.popped = None  # once: it may be shown again for scan order
 
     def shown(self, now):
         """The frame from pop() has just appeared: work out the next one's time.
@@ -148,6 +162,7 @@ class Playout:
         if abs(refreshes - whole) > self.EVEN * whole:
             due = self.due - self.interval * self.NUDGE * over
             self.due = max(due, now)
+            self.target = None
             return
         self.since_correction += 1
         slack = max(2, self.reserve // 2)
@@ -160,8 +175,12 @@ class Playout:
             else:
                 self.queue.popleft()
                 self.skipped += 1
-        # Ready part of a refresh early, to be drawn in time for the next one.
-        self.due = now + (whole - 0.75) * self.refresh
+        # Early enough to be drawn in time for its refresh. That takes a fast
+        # Pi next to nothing; a Pi Zero W can need more than a refresh, and
+        # without the time for it every frame would stay up one too long.
+        early = max(0.75, self.drawing / self.refresh + 0.4)
+        self.due = now + max(0.0, whole - early) * self.refresh
+        self.target = now + whole * self.refresh
 
 
 class ScanOrder:
@@ -450,6 +469,7 @@ class PanelReceiver:
 
     def _swap(self, image: Image.Image) -> None:
         self.canvas.SetImage(image)
+        self.receiver.playout.drawn(time.monotonic())
         self.canvas = self.matrix.SwapOnVSync(self.canvas)
 
     def _show_no_signal(self) -> None:

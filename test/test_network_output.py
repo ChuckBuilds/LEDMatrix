@@ -17,7 +17,7 @@ from src.frame_stream.ddp import FrameAssembler, Packetizer, parse_status, statu
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream import status
 from src.frame_stream.settings import (
-    NetworkOutput, ReceiverSettings, is_network, network_fps, network_output,
+    NetworkOutput, ReceiverSettings, is_network, network_fps, network_output, parse_displays,
     receiver_settings)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,9 +99,9 @@ def test_panels_are_the_default(cfg):
 
 
 def test_network_settings():
-    assert network_output(config(type="network", address=" pi.local ")) == (
+    assert network_output(config(type="network", address=" pi.local "))[:3] == (
         "pi.local", 4048, 100)
-    assert network_output(config(type="network", address="a", port="5000", fps=60.0)) == (
+    assert network_output(config(type="network", address="a", port="5000", fps=60.0))[:3] == (
         "a", 5000, 60)
 
 
@@ -125,6 +125,54 @@ def test_scroll_speeds_follow_the_frame_rate():
     assert scroll_config.refresh_hz_from_config(config()) == 100
     # Panels opened here directly (scripts/scroll_speeds.py) keep their own rate.
     assert scroll_config.panel_refresh_hz_from_config(config(type="network", fps=60)) == 100
+
+
+def test_more_displays():
+    more = [{"address": "b", "fps": 30}, {"address": "a", "port": 4049}]
+    output = network_output(config(type="network", address="a", fps=60, more_displays=more))
+    assert [d[:3] for d in output.displays] == [("a", 4048, 60), ("b", 4048, 30), ("a", 4049, 100)]
+    assert output.pace == 100 == network_fps(config(type="network", fps=60, more_displays=more))
+    assert output.parts(64) == [(0, 64)] * 3
+
+
+def test_displays_side_by_side_share_the_width():
+    def parts(*more, **first):
+        return network_output(config(type="network", address="a", arrangement="side_by_side",
+                                     more_displays=list(more), **first)).parts(64)
+    assert parts() == [(0, 64)]
+    assert parts({"address": "b"}) == [(0, 32), (32, 32)]
+    assert parts({"address": "b"}, width=48) == [(0, 48), (48, 16)]
+    for refused in ([{"address": "b"}, {"address": "c"}], [{"address": "b", "width": 64}],
+                    [{"address": "b", "width": 0}]):
+        with pytest.raises(ValueError, match="wide|width"):
+            parts(*refused)
+    with pytest.raises(ValueError, match="wide"):
+        parts({"address": "b", "width": 8}, width=8)
+
+
+@pytest.mark.parametrize("bad,named", [
+    ({"more_displays": "b"}, "more_displays"), ({"more_displays": ["b"]}, "more_displays"),
+    ({"more_displays": [{"address": str(n)} for n in range(16)]}, "more_displays"),
+    ({"more_displays": [{"address": ""}]}, r"more_displays\[0\].address"),
+    ({"more_displays": [{"address": "b", "fps": 0}]}, r"more_displays\[0\].fps"),
+    ({"more_displays": [{"address": "a"}]}, "listed twice"),
+    ({"arrangement": "above"}, "arrangement"),
+])
+def test_unusable_displays_are_named(bad, named):
+    with pytest.raises(ValueError, match=named):
+        network_output(config(type="network", address="a", **bad))
+
+
+def test_the_forms_list_of_displays():
+    stored = [{"address": "b", "port": 4048, "width": 32}, "odd"]
+    assert parse_displays(" b 30\n\nc:4049, 50\r\nd", stored) == [
+        {"address": "b", "port": 4048, "fps": 30, "width": 32},
+        {"address": "c", "port": 4049, "fps": 50}, {"address": "d", "port": 4048, "fps": 100}]
+    assert parse_displays("b", [{"address": " b ", "port": "4048", "width": 32}])[0]["width"] == 32
+    assert parse_displays("") == []
+    for bad in ("b x", "b 0", "b 30 4", "b:x", ":4048", ","):
+        with pytest.raises(ValueError, match="Can't read"):
+            parse_displays(bad)
 
 
 # --- sending --------------------------------------------------------------
@@ -253,6 +301,70 @@ def test_a_network_failure_never_reaches_the_render_loop(make_matrix, caplog):
     assert caplog.text.count("could not send") == 1
 
 
+@pytest.fixture
+def second():
+    display = Display(32, 32)
+    yield display
+    display.sock.close()
+
+
+def test_side_by_side_each_gets_its_part(second):
+    first = Display(32, 32)
+    output = NetworkOutput("127.0.0.1", first.port, 60, side_by_side=True,
+                           more=(NetworkOutput("127.0.0.1", second.port, 60),))
+    matrix = NetworkMatrix(64, 32, output)
+    try:
+        ready(first)
+        ready(second)
+        image = picture(RED)
+        image.paste((0, 0, 255), (32, 0, 64, 32))
+        canvas = matrix.CreateFrameCanvas()
+        canvas.SetImage(image)
+        matrix.SwapOnVSync(canvas)
+        assert first.frame() == RED and second.frame() == (0, 0, 255)
+    finally:
+        matrix.close()
+        first.sock.close()
+
+
+def test_a_slower_display_gets_fewer_frames_and_always_the_last(monkeypatch):
+    """And one that can't be reached holds up neither."""
+    monkeypatch.setattr(network_matrix, "RESEND_SECONDS", 60)
+    fast, slow = Display(), Display()
+    output = NetworkOutput("127.0.0.1", fast.port, 100, more=(
+        NetworkOutput("127.0.0.1", slow.port, 30), NetworkOutput("no.invalid", 4048, 100)))
+    matrix = NetworkMatrix(64, 32, output)
+    try:
+        ready(fast)
+        ready(slow)
+        seen = {}
+        readers = [threading.Thread(target=lambda n=n, d=d: seen.update({n: drain(d)}))
+                   for n, d in (("fast", fast), ("slow", slow))]
+        for reader in readers:
+            reader.start()
+        canvas = matrix.CreateFrameCanvas()
+        for number in range(1, 102):
+            canvas.SetImage(picture((number, 0, 0)))
+            canvas = matrix.SwapOnVSync(canvas)
+        for reader in readers:
+            reader.join(10)
+        assert len(seen["fast"]) >= 95
+        assert 20 <= len(seen["slow"]) <= 36
+        assert seen["fast"][-1] == seen["slow"][-1] == (101, 0, 0)
+    finally:
+        matrix.close()
+        fast.sock.close()
+        slow.sock.close()
+
+
+def drain(display):
+    """Every picture until none has come for a while."""
+    frames = []
+    while (frame := display.frame(1.0)) is not None:
+        frames.append(frame)
+    return frames
+
+
 def wait_for(condition, seconds=3.0):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -278,19 +390,21 @@ def test_the_displays_answer_is_logged_and_saved(display, make_matrix, monkeypat
     for _ in range(3):
         answer(display, server, width=width)
     assert wait_for(lambda: status_file.exists()
-                    and json.loads(status_file.read_text())["display"])
-    saved = json.loads(status_file.read_text())
+                    and json.loads(status_file.read_text())["displays"][0]["display"])
+    saved = json.loads(status_file.read_text())["displays"][0]
     assert saved["display"]["width"] == width
     assert (saved["width"], saved["height"], saved["problem"]) == (64, 32, None)
     assert caplog.text.count(logged) == 1
 
 
 def test_what_the_web_interface_says():
-    def says(role="network", **changes):
-        return status.describe(role, {
-            "role": role, "address": "pi", "server": "srv", "width": 64, "height": 32,
-            "written_at": 100, "answered_at": 100, "problem": None,
-            "display": {"width": 64, "height": 32, "refresh_hz": 100.0, "shown": 5}, **changes}, now=105)
+    def one(**changes):
+        return {"address": "pi", "width": 64, "height": 32, "answered_at": 100, "problem": None,
+                "display": {"width": 64, "height": 32, "refresh_hz": 100.0, "shown": 5}, **changes}
+
+    def says(role="network", written_at=100, others=(), **changes):
+        return status.describe(role, {"role": role, "server": "srv", "written_at": written_at,
+                                      "displays": [one(**changes), *others]}, now=105)
     assert says()["state"] == "ok"
     assert says(written_at=10)["state"] == "waiting"
     assert says(role="receiver")["message"] == "No picture from srv at the moment."
@@ -311,6 +425,12 @@ def test_what_the_web_interface_says():
         assert "panels" not in says(display={**offer, "panels": {**panels, **odd}})
     odd_rows = {**panels, "rows": 9}
     assert "panels" not in says(display={"width": 128, "height": 9, "panels": odd_rows})
+    several = says(display=offer, others=[one(address="two")])
+    assert several["state"] == "problem" and "panels" not in several
+    assert [line.split(" is ")[0] for line in several["message"].splitlines()] == [
+        "The display at pi", "The display at two"]
+    part = says(display=offer, whole=False)
+    assert "its part of the picture is 64x32" in part["message"] and "panels" not in part
     assert status.describe("network", {})["state"] == "waiting"
     assert status.describe("network", {"role": "receiver", "written_at": 100}, 100)["state"] == "waiting"
 
@@ -500,7 +620,7 @@ def test_server_and_receiver_together(monkeypatch, status_file):
             canvas = matrix.SwapOnVSync(canvas)
         assert wait_for(lambda: (79, 0, 0) in display.matrix.shown)
         assert wait_for(lambda: status_file.exists()
-                        and json.loads(status_file.read_text())["display"])
+                        and json.loads(status_file.read_text())["displays"][0]["display"])
         reds = [r for r, g, _ in display.matrix.shown if g == 0 and r >= 20]
         assert reds == sorted(reds) and len(set(reds)) >= 50
         assert any(moving for _, moving in display.mirrored)

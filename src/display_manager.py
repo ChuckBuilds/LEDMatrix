@@ -481,9 +481,10 @@ class DisplayManager:
             raise _OutputSettingsRefused(str(e)) from e
         assert output is not None  # nosec B101 - _network is only set for one
         hardware = self.config['display'].get('hardware') or {}
-        logger.info("Sending the picture to the network display at %s:%d: %dx%d, "
-                    "%d frames per second", output.address, output.port,
-                    width, height, output.fps)
+        for display, (_, part) in zip(output.displays, output.parts(width)):
+            logger.info("Sending the picture to the network display at %s:%d: %dx%d, "
+                        "%d frames per second", display.address, display.port,
+                        part, height, display.fps)
         self._network_matrix = NetworkMatrix(
             width, height, output, hardware.get('brightness', 90))
         return self._network_matrix
