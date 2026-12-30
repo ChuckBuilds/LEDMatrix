@@ -96,3 +96,11 @@ class TestCheckScaleUp:
         r = _result(128, 64, _with_block(128, 64, 0, 0, 10, 10))
         check_scale_up([r], design_size=(64, 32), strict=False)
         assert r.fill_checked
+
+
+def test_nothing_to_show_is_not_underfilled():
+    """display() returning False skips the turn, so its empty canvas is fine."""
+    skipped = RenderResult("p", 256, 128, "mode", image=_canvas(256, 128),
+                           display_returned=False)
+    check_scale_up([skipped], strict=True)
+    assert skipped.ok and not skipped.fill_checked

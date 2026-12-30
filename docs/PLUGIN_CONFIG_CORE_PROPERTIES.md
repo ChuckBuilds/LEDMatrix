@@ -71,7 +71,7 @@ During configuration validation:
 1. **Automatic Injection**: Core properties are automatically injected into the validation schema if they're not already defined in the plugin's `config_schema.json`
 2. **Removed from Required**: Core properties are automatically removed from the `required` array during validation, since they're system-managed
 3. **Default Values Applied**: If core properties are missing from a config, defaults are applied automatically:
-   - `enabled`: `true` (matches `BasePlugin.__init__`)
+   - `enabled`: `true` (matches `BasePlugin.__init__`); `false` for a plugin without a `config_schema.json`
    - `display_duration`: `15` (matches `BasePlugin.get_display_duration()`)
    - `live_priority`: `false` (matches `BasePlugin.has_live_priority()`)
 

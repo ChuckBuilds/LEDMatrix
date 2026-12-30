@@ -5,12 +5,11 @@
 LEDMatrix is a modular, plugin-based system where users create, share,
 and install custom displays via a GitHub-based store (similar in spirit
 to HACS for Home Assistant). This page is a quick reference; for the
-full design see [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md)
-and [PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md).
+whole workflow see [PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md).
 
 ## Key Decisions
 
-✅ **Plugin-First**: All display features (calendar excepted) are now plugins
+✅ **Plugin-First**: All display features are plugins
 ✅ **GitHub Store**: Discovery from `ledmatrix-plugins` registry plus
    any GitHub URL
 ✅ **Plugin Location**: configured by `plugin_system.plugins_directory`
@@ -218,11 +217,12 @@ intentionally simple:
    resolved automatically.
 6. **Plugin testing framework**: see
    [HOW_TO_RUN_TESTS.md](HOW_TO_RUN_TESTS.md) and
-   [DEV_PREVIEW.md](DEV_PREVIEW.md) — there are tools, but no
-   mandatory test gate.
+   [plugin-safety-harness.md](plugin-safety-harness.md). Pull requests to the
+   official plugins repository must pass the safety check; your own plugins
+   needn't.
 
 ---
 
-**See [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md) for the
-full architectural specification.**
+The original design, for history, is in
+[PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md).
 
