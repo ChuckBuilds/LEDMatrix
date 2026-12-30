@@ -100,7 +100,7 @@ def test_paired_remotes_are_kept_and_the_wifi_is_not_touched(board):
 def test_an_answer_that_stops_halfway(board, monkeypatch):
     def broken(*_args, **_kwargs):
         raise wled.urllib3.exceptions.ProtocolError('cut off')
-    monkeypatch.setattr(wled.urllib3.response.HTTPResponse, 'read', broken)
+    monkeypatch.setattr(wled.urllib3.response.HTTPResponse, 'read1', broken)
     with pytest.raises(wled.WledError, match="can't be reached"):
         look()
 

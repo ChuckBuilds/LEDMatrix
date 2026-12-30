@@ -4,6 +4,7 @@ import ipaddress
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -77,6 +78,52 @@ def test_wled_with_panels_is_found_and_light_strips_are_not(web, info, shown):
     if info is BOARD:
         assert found == [{"address": "127.0.0.1", "name": "Shelf", "kind": "WLED", "width": 128,
                           "height": 32, "device": "esp32-s3-waveshare"}]
+
+
+def test_a_web_server_that_never_finishes_does_not_hold_up_the_search(monkeypatch):
+    monkeypatch.setattr(find, "WEB_SECONDS", 0.3)
+    stop = threading.Event()
+
+    def ask(address):
+        if address == "slow":
+            stop.wait(10)
+        return BOARD
+    monkeypatch.setattr(find.wled, "ask_info", ask)
+    start = time.monotonic()
+    try:
+        assert [d["address"] for d in find._wled_boards(["slow", "a"])] == ["a"]
+        assert time.monotonic() - start < 3
+    finally:
+        stop.set()
+
+
+def test_an_answer_that_trickles_in_is_given_up(monkeypatch):
+    monkeypatch.setattr(find.wled, "MAX_SECONDS", 0.3)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+            except OSError:
+                pass
+
+        def log_message(self, *_args):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    get = find.wled.requests.Session.request
+    monkeypatch.setattr(find.wled.requests.Session, "request", lambda self, method, url, **kw: get(
+        self, method, url.replace("127.0.0.1", f"127.0.0.1:{server.server_port}"), **kw))
+    try:
+        with pytest.raises(find.wled.WledError, match="too slowly"):
+            find.wled.ask_info("127.0.0.1")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def free_udp_port():

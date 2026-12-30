@@ -579,6 +579,8 @@ function foundLine(root, out, d) {
     button.textContent = 'Use this one';
     button.addEventListener('click', function() {
         setField(root.querySelector('#network_address'), d.address);
+        // WLED always listens there; a LEDMatrix answered on the port searched.
+        if (d.kind === 'WLED') setField(root.querySelector('#network_port'), 4048);
         const device = root.querySelector('#network_device');
         if (device && d.device) setField(device, d.device);
         out.textContent = 'Filled in. Save, then restart the display.'
