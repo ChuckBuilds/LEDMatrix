@@ -160,6 +160,11 @@ def check_layout(config: Any) -> None:
     output = _output(config)
     if not is_network(config) or output.get('arrangement') != 'side_by_side':
         return
+    try:
+        if receiver_settings(config) is not None:
+            return  # it comes first in run.py, and nothing is sent
+    except ValueError:
+        pass  # can't be used, so run.py goes on to send
     display = {**config['display'], 'output': {**output, 'arrangement': 'same'}}
     try:
         displays = network_output({'display': display})

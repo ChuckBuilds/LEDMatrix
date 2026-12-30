@@ -1054,7 +1054,8 @@ def save_main_config():
                 receiver_settings(current_config)
             except ValueError as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
-        elif any(k in data for k in ('rows', 'cols', 'chain_length', 'parallel', 'orientation')):
+        elif any(k in data for k in ('rows', 'cols', 'chain_length', 'parallel', 'orientation',
+                                     'pixel_mapper_config')):
             try:
                 check_layout(current_config)
             except ValueError as e:

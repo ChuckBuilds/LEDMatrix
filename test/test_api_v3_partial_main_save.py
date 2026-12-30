@@ -390,10 +390,13 @@ class TestNetworkDisplay:
         output = {'type': 'network', 'address': 'a', 'width': 64, 'arrangement': 'side_by_side',
                   'more_displays': [{'address': 'b', 'width': 64}]}
         load = api_v3_module.api_v3.config_manager.load_config
-        for change, status in (({}, 400), ({'arrangement': 'same'}, 200), ({'type': 'panels'}, 200),
-                               ({'address': ''}, 200)):  # wrong before, and not by this
-            load.side_effect = lambda c=change: {'display': {
-                'hardware': {'rows': 32, 'cols': 64, 'chain_length': 2}, 'output': {**output, **c}}}
+        off, shows, unusable = {}, {'enabled': True, 'server': 's'}, {'enabled': True}
+        for change, receiver, status in (
+                ({}, off, 400), ({}, shows, 200), ({}, unusable, 400),
+                ({'arrangement': 'same'}, off, 200), ({'type': 'panels'}, off, 200),
+                ({'address': ''}, off, 200)):  # wrong before, and not by this
+            load.side_effect = lambda c=change, r=receiver: {'display': {
+                'receiver': r, 'hardware': {'rows': 32, 'cols': 64, 'chain_length': 2}, 'output': {**output, **c}}}
             assert _post_json(api_v3_client, {'chain_length': 1}).status_code == status, change
 
     def test_a_hidden_list_of_displays_blocks_nothing(self, api_v3_client, saved):
