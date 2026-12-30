@@ -151,7 +151,9 @@ def test_every_remaining_plugin_copy_matches(module_name, mixin, name):
             if module.__name__ not in source:
                 missing.append(sport)
             continue
-        drifted += [sport for c in copies if _fingerprint(c) != ours]
+        # A plugin that calls the core's method and adds to it holds no copy.
+        drifted += [sport for c in copies if _fingerprint(c) != ours
+                    and f"{mixin}.{name}(" not in ast.unparse(c)]
     assert missing == [], f"{name} not found in: {missing}"
     assert extra == [], (
         f"{name} appeared in {extra}, which had no copy when it moved; "
