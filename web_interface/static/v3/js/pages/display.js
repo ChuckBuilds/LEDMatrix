@@ -438,8 +438,9 @@ function showWledCards(out, cards) {
         out.replaceChildren(...cards);
         return;
     }
-    const parts = Array.from(cards[at].children);
-    const label = parts.findIndex(function(part) { return part.contains(cards[at].querySelector('input')); });
+    const card = cards.at(at);
+    const parts = Array.from(card.children);
+    const label = parts.findIndex(function(part) { return part.contains(card.querySelector('input')); });
     replaceAround(old, parts, inUse.parentElement, label);
     replaceAround(out, cards, old, at);
 }
