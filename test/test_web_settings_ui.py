@@ -208,6 +208,10 @@ def test_settings_of_unused_panels_are_not_found(client, monkeypatch):
     with_panels = found()
     monkeypatch.setattr(pages_v3, "is_network", lambda _config: True)
     without = found()
+    # As a receiver it does use its panels, whatever the picture settings say.
+    monkeypatch.setattr(pages_v3.pages_v3.config_manager.load_config, "return_value", {
+        **REALISTIC_CONFIG, "display": {**REALISTIC_CONFIG["display"], "receiver": {"enabled": True}}})
+    assert "setting-display-hardware_mapping" in found()
     pages_v3._SEARCH_INDEX_CACHE["sig"] = None
     gone = with_panels - without
     assert "setting-display-hardware_mapping" in gone
