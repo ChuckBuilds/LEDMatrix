@@ -710,12 +710,14 @@ def install_plugin_from_zip():
     if request.form.get('install') != '1':
         shown = {key: str(upload.manifest.get(key) or '') for key in ('id', 'name', 'author', 'version', 'description')}
         return jsonify({'status': 'success', 'plugin': {**shown, 'installed': installed, 'packages': packages}})
-    if installed and request.form.get('overwrite') != '1':
-        return jsonify({'status': 'conflict', 'message': f'Plugin "{plugin_id}" is already installed.'}), 409
 
-    result = store.install_from_zip(upload)
+    result = store.install_from_zip(upload, overwrite=request.form.get('overwrite') == '1')
+    if result.get('exists'):
+        return jsonify({'status': 'conflict', 'message': result['error']}), 409
     if not result.get('success'):
-        return jsonify({'status': 'error', 'message': result.get('error', 'Failed to install the plugin')}), 500
+        return jsonify({'status': 'error', 'message': result.get('error', 'Failed to install the plugin')}), (
+            422 if result.get('refused') else 500)
+    installed = result['replaced']  # another request may have installed it since
     if api_v3.schema_manager:
         api_v3.schema_manager.invalidate_cache(plugin_id)
     if api_v3.plugin_catalog:

@@ -1,6 +1,8 @@
 """Installing a plugin from an uploaded ZIP: what is refused, and how."""
+import codecs
 import io
 import json
+import threading
 import zipfile
 from types import SimpleNamespace
 
@@ -119,6 +121,7 @@ def test_what_only_belongs_to_the_senders_computer_is_left_out(web):
     (build(raw=[('/etc/evil', 'x')]), 'unsafe path'),
     (build(raw=[('..\\evil.py', 'x')]), 'unsafe path'),
     (build(folder='one/', raw=[('two/manifest.json', '{}')]), 'several plugins'),
+    (build(raw=[('two/manifest.json', json.dumps(MANIFEST))]), 'several plugins'),
 ])
 def test_refuses_with_a_reason_its_author_can_act_on(web, blob, says):
     for fields in ({}, {'install': '1'}):
@@ -126,6 +129,78 @@ def test_refuses_with_a_reason_its_author_can_act_on(web, blob, says):
         assert answer.status_code == 422
         assert says in answer.get_json()['message']
     assert list(web.plugins.iterdir()) == []
+
+
+def test_another_programs_manifest_is_just_a_file(web):
+    blob = build(raw=[('web/manifest.json', '{"short_name": "Tides"}'), ('old/manifest.json', 'x')])
+    assert web.post(blob, install='1').status_code == 200
+    assert (web.plugins / 'tide-clock' / 'web' / 'manifest.json').exists()
+
+
+def test_folders_written_with_backslashes(web):
+    assert web.post(build(raw=[('sub\\', ''), ('sub\\x.py', 'x')]), install='1').status_code == 200
+    assert (web.plugins / 'tide-clock' / 'sub' / 'x.py').read_text() == 'x'
+
+
+def test_a_damaged_file_is_named(web):
+    code = CODE + ''.join(f'A{n} = {n * 7919}\n' for n in range(400))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('manifest.json', json.dumps(MANIFEST))
+        zf.writestr('manager.py', code)
+        start = zf.getinfo('manager.py').header_offset + 30 + len('manager.py')
+    blob = bytearray(out.getvalue())
+    blob[start:start + 40] = b'\xff' * 40
+    answer = web.post(bytes(blob))
+    assert answer.status_code == 422
+    assert 'manager.py in that ZIP is damaged' in answer.get_json()['message']
+
+
+def test_a_byte_order_mark_is_taken_off(web):
+    files = {name: codecs.BOM_UTF8 + text.encode() for name, text in
+             (('manifest.json', json.dumps(MANIFEST)), ('config_schema.json', '{"type": "object"}'))}
+    assert web.post(build(files), install='1').status_code == 200
+    for name in files:
+        json.loads((web.plugins / 'tide-clock' / name).read_text(encoding='utf-8'))
+
+
+def test_another_plugin_in_a_folder_of_that_name_is_kept(web):
+    home = web.plugins / 'tide-clock'
+    home.mkdir()
+    (home / 'manifest.json').write_text(json.dumps({**MANIFEST, 'id': 'other'}))
+    answer = web.post(build(), install='1', overwrite='1')
+    assert answer.status_code == 422
+    assert 'belongs to another plugin' in answer.get_json()['message']
+    assert json.loads((home / 'manifest.json').read_text())['id'] == 'other'
+
+
+def test_a_broken_copy_can_be_replaced(web):
+    home = web.plugins / 'tide-clock'
+    home.mkdir()
+    (home / 'manifest.json').write_text('{')
+    assert web.post(build(), install='1').status_code == 409
+    assert web.post(build(), install='1', overwrite='1').status_code == 200
+    assert (home / 'manager.py').read_text() == CODE
+
+
+def test_of_two_at_once_the_second_asks_before_replacing(web, monkeypatch):
+    unpacked = threading.Barrier(2, timeout=10)
+    unpack = Z.PluginZip.unpack
+
+    def both_unpacked(self, target):
+        unpack(self, target)
+        unpacked.wait()
+
+    monkeypatch.setattr(Z.PluginZip, 'unpack', both_unpacked)
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(web.post(build(), install='1').status_code))
+               for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert sorted(answers) == [200, 409]
+    assert [p.name for p in web.plugins.iterdir()] == ['tide-clock']
 
 
 def test_limits(web, monkeypatch):
@@ -139,7 +214,7 @@ def test_limits(web, monkeypatch):
 
 def test_a_plugin_for_a_newer_core_is_refused(web):
     answer = web.post(build(manifest={'compatible_versions': ['>=99.0.0']}), install='1')
-    assert answer.status_code == 500
+    assert answer.status_code == 422
     assert '99.0.0' in answer.get_json()['message']
     assert list(web.plugins.iterdir()) == []
 

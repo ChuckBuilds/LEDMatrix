@@ -22,7 +22,7 @@ from src.common.permission_utils import (
 from src.plugin_system.plugin_loader import (
     contained_plugin_dir, requirements_to_install,
 )
-from src.plugin_system.plugin_dirs import BACKUP_MARKER, resolve_plugin_dir
+from src.plugin_system.plugin_dirs import BACKUP_MARKER, PluginDirectoryIndex, resolve_plugin_dir
 from src.plugin_system.plugin_local_files import carry_over_local_files
 from src.plugin_system.plugin_zip import PluginZip, PluginZipError
 from src.plugin_system.repo_urls import (
@@ -640,20 +640,38 @@ class _InstallMixin:
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
     def installed_dir(self, plugin_id: str) -> Optional[Path]:
-        """The folder of the installed plugin whose manifest has this exact id."""
-        return resolve_plugin_dir(plugin_id, [self.plugins_dir], prefix=False, case_insensitive=False)
+        """The folder of the installed plugin whose manifest has this exact id,
+        or a folder of that name whose manifest can't be read."""
+        entry = PluginDirectoryIndex.scan(self.plugins_dir).entry_for_installed_id(plugin_id)
+        return entry.path if entry else None
 
-    def install_from_zip(self, upload: PluginZip) -> Dict[str, Any]:
-        """Install a plugin the user uploaded, replacing a copy with its id.
+    def install_from_zip(self, upload: PluginZip, overwrite: bool = False) -> Dict[str, Any]:
+        """Install a plugin the user uploaded.
 
-        Returns what install_from_url returns.
+        Returns what install_from_url returns, and ``replaced``: whether it took
+        the place of a copy with its id. Without ``overwrite`` such a copy stays,
+        and the answer has ``exists``.
         """
+        plugin_id = upload.manifest['id']
+        if not self._is_valid_plugin_id(plugin_id):
+            return {'success': False, 'error': f'Invalid plugin ID: {plugin_id!r}'}
         temp_dir = Path(tempfile.mkdtemp(prefix='ledmatrix_plugin_'))
         try:
             upload.unpack(temp_dir)
-            # A copy may be in a folder with another name, such as ledmatrix-<id>.
-            existing = self.installed_dir(upload.manifest['id'])
-            return self._install_unpacked(temp_dir, existing.name if existing else None)
+            # Locked as in install_plugin(), so that what is decided here about
+            # the installed copy still holds when it is replaced.
+            for _attempt in range(3):
+                # A copy may be in a folder with another name, such as ledmatrix-<id>.
+                found = self.installed_dir(plugin_id)
+                lock_keys = sorted({plugin_id} | ({found.name} if found else set()))
+                with ExitStack() as held:
+                    for key in lock_keys:
+                        held.enter_context(self._get_reinstall_lock(key))
+                    found = self.installed_dir(plugin_id)
+                    if found and found.name not in lock_keys:
+                        continue
+                    return self._install_upload(temp_dir, plugin_id, found, overwrite)
+            return {'success': False, 'error': 'Another installation of this plugin is running. Try again.'}
         except PluginZipError as e:
             return {'success': False, 'error': e.user_message}
         except Exception as e:
@@ -661,6 +679,18 @@ class _InstallMixin:
             return {'success': False, 'error': str(e)}
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)  # gone already once moved into place
+
+    def _install_upload(self, temp_dir: Path, plugin_id: str, found: Optional[Path],
+                        overwrite: bool) -> Dict[str, Any]:
+        """install_from_zip's decision and installation, under its locks."""
+        if found and not overwrite:
+            return {'success': False, 'exists': True, 'error': f'Plugin "{plugin_id}" is already installed.'}
+        if not found and (self.plugins_dir / plugin_id).exists():
+            return {'success': False, 'refused': True,
+                    'error': f'The folder {plugin_id} belongs to another plugin, whose id is not {plugin_id}. '
+                             'Uninstall that one first, or give yours another id.'}
+        result = self._install_unpacked(temp_dir, found.name if found else None)
+        return {**result, 'replaced': found is not None}
 
     def _install_unpacked(self, temp_dir: Path, plugin_id: Optional[str] = None,
                           repo_url: Optional[str] = None, plugin_path: Optional[str] = None,

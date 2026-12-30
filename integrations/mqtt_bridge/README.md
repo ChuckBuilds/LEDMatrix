@@ -85,7 +85,9 @@ Edit the config with your broker details and re-run it.
 }
 ```
 
-**TLS is on by default.** Without it the broker password and every display
+**TLS is on in the example file.** (Without the setting, for example when you
+configure the bridge through the environment, it is off and the port is 1883.)
+Without TLS the broker password and every display
 command cross the network in cleartext. If your broker only listens on plain
 1883 — which the Mosquitto add-on does out of the box — set `"mqtt_tls": false`
 and `"mqtt_port": 1883`. The bridge logs a warning at startup when a password
@@ -116,7 +118,6 @@ python3 integrations/mqtt_bridge/ledmatrix_mqtt_bridge.py --config integrations/
 ## Notes
 
 - Only one thing can be on-demand at a time — the same constraint the web UI has.
-- Forcing a mode restarts the display service, so the panel blanks for a moment.
 - The mode list comes from `/api/v3/display/modes`, which triggers plugin
   discovery itself. Discovery is lazy and normally happens because somebody
   opened the dashboard; without that endpoint a bridge that never does would

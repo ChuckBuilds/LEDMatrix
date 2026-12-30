@@ -134,7 +134,7 @@ particular keeps presenting while a plugin draws elsewhere.
   calling thread's surface instead of swapping shared state.
 - `offscreen()` nests and always restores on exit, including when the plugin
   raises.
-- `VisualDisplayManager` (the plugin test harness) gets the same method, for
+- `VisualTestDisplayManager` (the plugin test harness) gets the same method, for
   parity.
 
 ### Adapter changes

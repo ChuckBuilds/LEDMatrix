@@ -988,8 +988,9 @@ curl -X POST http://your-pi-ip:5000/api/v3/plugins/install-from-zip \
 **Response** with `install`: as for `/plugins/install-from-url`, and as for
 `/plugins/update` when it replaced a plugin.
 
-Errors: `422` when the file is not a plugin that can work, with the reason; `409`
-when the plugin is installed and `overwrite` is not set.
+Errors, each with the reason: `422` when the file is not a plugin that can work here,
+for instance because it needs a newer LEDMatrix; `409` when the plugin is installed and
+`overwrite` is not set; `500` when the installation itself fails.
 
 ### Load Registry from URL
 
@@ -1310,7 +1311,7 @@ reported with `fix_action: "no_action"`.
 
 **GET** `/api/v3/plugins/reconciliation-status`
 
-Result of the last startup reconciliation, as written by the display service.
+Result of the last startup reconciliation, as written by the web interface when it starts.
 
 **Response**:
 ```json

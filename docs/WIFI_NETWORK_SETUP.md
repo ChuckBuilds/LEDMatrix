@@ -11,7 +11,7 @@ The LEDMatrix WiFi system provides automatic network configuration with intellig
 - **Dual Connectivity**: Supports both WiFi and Ethernet with automatic priority management
 - **Web Interface**: Configure WiFi through an easy-to-use web interface
 - **Network Scanning**: Scan and connect to available WiFi networks
-- **Secure Storage**: WiFi credentials stored securely
+- **No stored passwords**: NetworkManager keeps your WiFi passwords, not LEDMatrix
 
 ---
 
@@ -51,7 +51,7 @@ sudo ./scripts/install/install_wifi_monitor.sh
 ```
 
 This script will:
-- Check for required packages and offer to install them
+- Install the required packages if they are missing
 - Create the systemd service file
 - Enable and start the WiFi monitor service
 - Configure the service to start on boot
@@ -89,6 +89,7 @@ WiFi settings are stored in `config/wifi_config.json`:
 | `ap_ssid` | `LEDMatrix-Setup` | Network name broadcast in AP mode |
 | `ap_channel` | `7` | WiFi channel (1, 6, or 11 are non-overlapping) |
 | `auto_enable_ap_mode` | `true` | Automatically enable AP mode when both WiFi and Ethernet are disconnected |
+| `ap_idle_timeout_minutes` | `15` | Turn the hotspot off after this many minutes without a connected device, 1 to 1440 |
 
 ### Auto-Enable AP Mode Behavior
 
@@ -361,10 +362,10 @@ which dnsmasq
 
 **Check 1: AP Mode Active**
 ```bash
-sudo systemctl status hostapd
-sudo systemctl status dnsmasq
+nmcli connection show --active
 ```
-Both should be running
+`LEDMatrix-Setup-AP` should be listed. On systems where hostapd is used instead,
+`systemctl is-active hostapd dnsmasq` says `active` twice.
 
 **Check 2: Network Interface**
 ```bash
@@ -410,7 +411,9 @@ nmcli device status
 
 **Check 2: Manually Disable**
 - Use web interface: WiFi tab → Disable AP Mode
-- Or restart service: `sudo systemctl restart ledmatrix-wifi-monitor`
+- Or on the Pi: `curl -X POST http://localhost:5000/api/v3/wifi/ap/disable`
+
+Restarting the WiFi monitor does not turn it off: it takes over the running hotspot.
 
 **Check 3: Check Logs**
 ```bash
@@ -428,7 +431,7 @@ sudo journalctl -u ledmatrix-wifi-monitor -n 50
 ```bash
 nano config/wifi_config.json
 # Change: "auto_enable_ap_mode": false
-sudo systemctl restart ledmatrix-wifi-monitor
+# The monitor notices the change by itself.
 ```
 
 **Check 3: Increase Grace Period**
@@ -598,8 +601,8 @@ The WiFi manager tries multiple methods:
 
 ### Access Point Implementation
 
-- Uses `hostapd` for WiFi access point functionality
-- Uses `dnsmasq` for DHCP and DNS services
+- Uses a NetworkManager hotspot (`LEDMatrix-Setup-AP`), or `hostapd` and `dnsmasq`
+  where those are set up
 - Configures wlan0 interface with IP 192.168.4.1
 - Provides DHCP range: 192.168.4.2-20
 - Captive portal with DNS redirection

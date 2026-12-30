@@ -81,7 +81,8 @@ WARNING - Plugin 'my-plugin' has no config_schema.json - configuration will not 
 
 ### 1. Type Mismatches
 
-**Problem**: String value where number expected
+**Problem**: String value where number expected. A number in quotes, like `"30"`,
+is still understood as a duration, but other settings may be refused.
 
 ```json
 {
@@ -97,27 +98,22 @@ WARNING - Plugin 'my-plugin' has no config_schema.json - configuration will not 
 }
 ```
 
-**Logged Warning**:
-```
-WARNING - Config display_duration has invalid string value '30', using default 15.0
-```
-
 ### 2. Missing Required Fields
 
 **Problem**: Required field not in config
 
 ```json
 {
-  "football-scoreboard": {
+  "my-plugin": {
     "enabled": true
-    // Missing api_key which is required
+    // Missing api_key, which its schema requires
   }
 }
 ```
 
-**Logged Error**:
+**Logged Warning** (the plugin is loaded anyway):
 ```
-ERROR - Plugin football-scoreboard configuration validation failed: 'api_key' is a required property
+WARNING - Plugin my-plugin config does not match its schema (loading anyway): ...
 ```
 
 ### 3. Invalid Nested Objects
@@ -235,10 +231,9 @@ LEDMatrix detects potential config key conflicts:
 
 ### Reserved Keys
 
-These plugin IDs will trigger a warning:
-- `display`, `schedule`, `timezone`, `plugin_system`
-- `display_modes`, `system`, `hardware`, `debug`
-- `log_level`, `emulator`, `web_interface`
+A plugin ID that is also the name of a core setting triggers a warning: every
+top-level key in [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md), and `display_modes`,
+`system`, `hardware`, `debug`, `log_level`, `emulator` and `web_interface`.
 
 **Warning**:
 ```

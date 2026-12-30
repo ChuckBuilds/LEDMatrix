@@ -6,9 +6,12 @@ author can act on. They are not a judgement of whether the code is safe.
 """
 
 import ast
+import codecs
 import io
 import json
+import lzma
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterator, List, Tuple
 
@@ -49,9 +52,11 @@ class PluginZip:
         """The plugin's files by path. They may be in one folder, as in a ZIP
         made by GitHub or by compressing the plugin's folder."""
         found: Dict[PurePosixPath, zipfile.ZipInfo] = {}
-        entries = [info for info in self._zip.infolist() if not info.is_dir()]
-        for info in entries:
-            path = PurePosixPath(info.filename.replace('\\', '/'))  # some Windows tools write \
+        for info in self._zip.infolist():
+            name = info.filename.replace('\\', '/')  # some Windows tools write \
+            if name.endswith('/'):
+                continue  # a folder
+            path = PurePosixPath(name)
             if path.is_absolute() or '..' in path.parts or ':' in info.filename:
                 raise PluginZipError('That ZIP has a file with an unsafe path, so it was not opened.')
             if not _SKIPPED.intersection(path.parts):
@@ -61,6 +66,8 @@ class PluginZip:
                                  f'{MAX_FILES} files and {MAX_UNPACKED_BYTES // 1024 ** 2} MB unpacked.')
         manifests = [path for path in found if path.name == 'manifest.json' and len(path.parts) <= 2]
         top = [path for path in manifests if len(path.parts) == 1] or manifests
+        if len(top[0].parts if top else ()) == 1:  # a plugin may ship some other manifest.json
+            top += [path for path in manifests if path not in top and self._is_plugin(path, found[path])]
         if not top:
             raise PluginZipError('There is no manifest.json at the top of that ZIP, or inside one folder. '
                                  'Every plugin needs one.')
@@ -70,12 +77,23 @@ class PluginZip:
         return {path.relative_to(root).as_posix(): info for path, info in found.items()
                 if path.is_relative_to(root)}
 
+    def _is_plugin(self, path: PurePosixPath, info: zipfile.ZipInfo) -> bool:
+        """Whether a manifest.json is a plugin's, not for instance a web app's."""
+        try:
+            value = json.loads(self._read_member(str(path), info).decode('utf-8-sig'))
+        except (PluginZipError, ValueError, RecursionError):
+            return False
+        return isinstance(value, dict) and 'class_name' in value
+
     def _read(self, name: str) -> bytes:
-        info = self._files[name]
+        return self._read_member(name, self._files[name])
+
+    def _read_member(self, name: str, info: zipfile.ZipInfo) -> bytes:
         try:
             with self._zip.open(info) as member:
                 data = member.read(info.file_size + 1)
-        except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError, ValueError) as exc:
+        except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, OSError, EOFError, RuntimeError,
+                NotImplementedError, ValueError) as exc:
             raise PluginZipError(f'{name} in that ZIP is damaged or has a password.') from exc
         if len(data) > info.file_size:  # it lied about its size, which the limit relies on
             raise PluginZipError(f'{name} in that ZIP is damaged.')
@@ -134,6 +152,8 @@ class PluginZip:
     def unpack(self, target: Path) -> None:
         """Write the plugin's files into the existing, empty ``target``."""
         for name, data in self._contents():
+            if name in ('manifest.json', 'config_schema.json'):
+                data = data.removeprefix(codecs.BOM_UTF8)  # the rest of LEDMatrix can't read it
             destination = target / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)

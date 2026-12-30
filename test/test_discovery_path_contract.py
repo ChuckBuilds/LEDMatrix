@@ -104,7 +104,7 @@ class TestFallbackDivergence:
             legacy_dir / "config_schema.json"
 
     def test_schema_manager_probes_plugins_before_plugin_repos(self, tmp_path):
-        # Documented order (also in CLAUDE.md): plugins/ wins over
+        # Documented order (also in AGENTS.md): plugins/ wins over
         # plugin-repos/ when the same id exists in both.
         in_plugins = _write_plugin(tmp_path / "plugins", "dupe")
         _write_plugin(tmp_path / "plugin-repos", "dupe")
