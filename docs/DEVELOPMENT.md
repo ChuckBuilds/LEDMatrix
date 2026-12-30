@@ -1,27 +1,13 @@
-# Development Guide
+# The matrix library
 
-This guide provides information for developers and contributors working on the LEDMatrix project.
+LEDMatrix drives the panels with
+[rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix), kept as a git
+submodule in `rpi-rgb-led-matrix-master`. The installer builds it on a Pi. You need this
+page only if you build it yourself. To set up an environment for working on LEDMatrix,
+see [CONTRIBUTING.md](../CONTRIBUTING.md); without a panel you don't need the library at
+all.
 
-## Git Submodules
-
-### rpi-rgb-led-matrix-master Submodule
-
-The `rpi-rgb-led-matrix-master` submodule is a foundational dependency located at the repository root (not in `plugins/`). This submodule provides the core hardware abstraction layer for controlling RGB LED matrices via the Raspberry Pi GPIO pins.
-
-#### Architectural Rationale
-
-**Why at the root?**
-- **Core Dependency**: Unlike plugins in the `plugins/` directory, `rpi-rgb-led-matrix-master` is a foundational library required by the core LEDMatrix system, not an optional plugin
-- **System-Level Integration**: The `rgbmatrix` Python module (built from this submodule) is imported by `src/display_manager.py`, which is part of the core display system
-- **Build Requirements**: The submodule must be compiled to create the `rgbmatrix` Python bindings before the system can run
-- **Separation of Concerns**: Keeping core dependencies at the root level separates them from user-installable plugins, maintaining a clear architectural distinction
-
-**Why not in `plugins/`?**
-- Plugins are optional, user-installable modules that depend on the core system
-- `rpi-rgb-led-matrix-master` is a required build dependency, not an optional plugin
-- The core system cannot function without this dependency
-
-#### Initializing the Submodule
+## Initializing the Submodule
 
 When cloning the repository, you must initialize the submodule:
 
@@ -41,7 +27,7 @@ git submodule update --init --recursive
 git submodule update --init --recursive rpi-rgb-led-matrix-master
 ```
 
-#### Building the Submodule
+## Building the Submodule
 
 After initializing the submodule, build and install the `rgbmatrix` Python
 package from the submodule root. Upstream's `pyproject.toml` builds it with
@@ -59,7 +45,7 @@ memory: `CMAKE_BUILD_PARALLEL_LEVEL=1 python3 -m pip install --break-system-pack
 installation, including the parallelism cap and a temporary swapfile on
 low-memory boards.
 
-#### Troubleshooting
+## Troubleshooting
 
 **Submodule appears empty:**
 If the `rpi-rgb-led-matrix-master` directory exists but is empty or lacks a `Makefile`:
@@ -88,29 +74,9 @@ If the submodule commit doesn't match what the main repository expects:
 git submodule update --init --recursive
 ```
 
----
-
 ## Plugins
 
-Plugins are **not** git submodules of this repository. The plugins
-directory (configured by `plugin_system.plugins_directory` in
-`config/config.json`, default `plugin-repos/`) is populated at install
-time by the store manager as users install plugins from the Plugin Store
-or from a GitHub URL via the web interface. Plugin source lives in a
-separate repository:
-[ChuckBuilds/ledmatrix-plugins](https://github.com/ChuckBuilds/ledmatrix-plugins).
-
-To work on a plugin locally without going through the Plugin Store, clone
-that repo and symlink (or copy) the plugin directory into your configured
-plugins directory — by default `plugin-repos/<plugin-id>/`. The plugin
-loader will pick it up on the next display restart. It finds a plugin by the
-`id` in its `manifest.json`; naming the directory the same keeps things clear.
-
-For more information, see:
-
-- [PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md) — end-to-end
-  plugin development workflow
-- [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md) — the original design
-  of the plugin system (historical)
-- [DEV_PREVIEW.md](DEV_PREVIEW.md) — preview plugins on a desktop without a
-  Pi
+Plugins are not submodules. They live in
+[ledmatrix-plugins](https://github.com/ChuckBuilds/ledmatrix-plugins), and the web
+interface installs them into `plugin-repos/`. To work on one, see
+[PLUGIN_DEVELOPMENT_GUIDE.md](PLUGIN_DEVELOPMENT_GUIDE.md).

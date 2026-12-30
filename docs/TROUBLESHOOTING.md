@@ -3,7 +3,8 @@
 - [The panel is blank, garbled or flickers](#the-panel-is-blank-garbled-or-flickers)
 - [Quick checks](#quick-diagnosis-steps)
 - [Problems by category](#common-issues-by-category): web interface, WiFi, plugins, weather
-- [Can't reach the Pi over SSH after installing](SSH_UNAVAILABLE_AFTER_INSTALL.md)
+- [Can't reach the Pi over SSH after installing](#cant-reach-the-pi-over-ssh-after-installing)
+- [A setting has no effect, or changes are not saved](#settings-problems)
 
 ## The panel is blank, garbled or flickers
 
@@ -445,6 +446,59 @@ then restore only that file, for example
 
 ### WiFi & AP Mode Issues
 
+#### Can't Reach the Pi over SSH after Installing
+
+There are two unrelated causes. Try `ping ledpi` and look at the WiFi networks around you:
+
+| What you see | Cause |
+|---|---|
+| A WiFi network called **LEDMatrix-Setup** | The Pi lost your WiFi and opened its own network for setup |
+| The Pi answers `ping`, perhaps even the web page loads, but SSH closes at once: `kex_exchange_identification: Connection closed by remote host` | It ran out of memory |
+
+**It opened its own network.** About 90 seconds after losing WiFi, with no Ethernet
+connected, the Pi makes an open network, **LEDMatrix-Setup**, and leaves yours.
+
+1. Join **LEDMatrix-Setup** with your phone or computer. It has no password.
+2. Open `http://192.168.4.1:5000`, go to the **WiFi** tab and choose your network.
+3. Join your own network again. The Pi is back there within a minute or so.
+
+You can also log in with `ssh ledpi@192.168.4.1` and run
+`sudo nmcli device wifi connect "YourNetwork" password "YourPassword"`. That ends the
+setup network and this SSH connection with it. With an Ethernet cable, SSH keeps working
+at the Pi's Ethernet address.
+
+To stop it from ever opening that network, switch off **Auto-Enable AP Mode** on the
+**WiFi** tab. If the Pi then loses your WiFi, you need a cable, or a keyboard and a
+screen, to get back in.
+
+To turn the WiFi monitor off entirely (over Ethernet or with a keyboard and a screen,
+**not** over LEDMatrix-Setup, because it cuts that connection halfway):
+
+```bash
+sudo systemctl disable --now ledmatrix-wifi-monitor
+curl -X POST http://localhost:5000/api/v3/wifi/ap/disable     # end the setup network
+# or, if the web interface is not running:
+sudo systemctl stop hostapd dnsmasq
+sudo nmcli connection down LEDMatrix-Setup-AP
+```
+
+Then, either way, connect to your own network:
+
+```bash
+sudo nmcli device wifi connect "YourNetwork" password "YourPassword"
+```
+
+**It ran out of memory.** On a board with 512 MB or 1 GB, nothing new can start any
+more, SSH included, and the panel is usually dark. Only unplugging the power helps. See
+[LOW_MEMORY_BOARDS.md](LOW_MEMORY_BOARDS.md) for how to prevent it.
+
+Afterwards, check the installation:
+
+```bash
+cd ~/LEDMatrix
+./scripts/verify_installation.sh
+```
+
 #### AP Mode Not Activating
 
 **Symptoms:**
@@ -601,6 +655,61 @@ then restore only that file, for example
    sudo ufw enable
    sudo ufw allow 5000/tcp
    ```
+
+---
+
+### Settings Problems
+
+Settings are in `config/config.json`, API keys and passwords in
+`config/config_secrets.json`. Every plugin has a section named after its id. Changing
+settings in the web interface avoids most of the problems below; every key is explained
+in [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md).
+
+#### A Setting Has No Effect, or the Log Warns About It
+
+| Message or symptom | Cause |
+|---|---|
+| Nothing loads after editing by hand | Invalid JSON, often a comma after the last entry. Check it with `python3 -m json.tool config/config.json` |
+| `Plugin X config does not match its schema (loading anyway)` | A wrong type (`"30"` instead of `30`, `"true"` instead of `true`, a text where a `{ }` section belongs) or a missing required setting. The message says which |
+| `Plugin 'X' has no config_schema.json` | The plugin's settings can't be checked. For its author: [Plugin settings](PLUGIN_CONFIGURATION_GUIDE.md) |
+| `Plugin ID 'X' conflicts with reserved config key` | The plugin has the name of one of LEDMatrix's own settings and must be renamed |
+| `Plugin ID 'X' may conflict with 'x'` | Two plugin ids differ only in upper and lower case |
+
+#### Changes Are Not Saved
+
+Look at the message in the web interface, then check that the disk is not full (`df -h`)
+and that your user may write to `config/` ([PERMISSIONS.md](PERMISSIONS.md)). The reason
+is in `sudo journalctl -u ledmatrix-web -n 50`.
+
+To see what LEDMatrix has stored; passwords and keys are left out:
+
+```bash
+curl http://localhost:5000/api/v3/config/main
+curl "http://localhost:5000/api/v3/plugins/config?plugin_id=football-scoreboard"
+```
+
+#### Going Back to Earlier Settings
+
+Before each save, LEDMatrix copies the old settings to `config/backups/` and keeps the
+five newest copies. List them, then copy one back; replace the date and time in this
+example with those of the copy you want:
+
+```bash
+ls -la config/backups/
+cp config/backups/config.json.backup.20261230_184502_123456 config/config.json
+```
+
+#### Enable Debug Logging
+
+There is no setting for it. Run the display in the foreground:
+
+```bash
+sudo systemctl stop ledmatrix
+sudo python3 run.py -d        # or: sudo LEDMATRIX_DEBUG=true python3 run.py
+```
+
+Only the value `true` works; `1` is ignored. Press Ctrl+C to stop, then
+`sudo systemctl start ledmatrix`.
 
 ---
 

@@ -1,43 +1,47 @@
-# Plugin Dependency Installation Guide
+# Python packages of plugins
 
-## Overview
+A plugin lists the Python packages it needs in `requirements.txt`. LEDMatrix installs
+them when the plugin is installed, updated or loaded. This page is for when that goes
+wrong, and for plugin authors.
 
-A plugin lists its Python packages in its `requirements.txt`. LEDMatrix
-installs them for you when a plugin is installed, updated or loaded. This
-guide explains where they end up and what to do when a plugin can't import a
-package.
+**The rule to remember:** the display service, `ledmatrix.service`, runs as root, so root
+must be able to import the packages. It can't see anything installed only for another
+user, in `~/.local/`.
 
-The rule to remember: **packages must be importable by `ledmatrix.service`,
-which runs as root.** Anything installed only into another user's
-`~/.local/` is invisible to it.
+## A plugin can't find a package
 
-## Who Runs What
+The log says `ModuleNotFoundError`, or the plugin works when you start it by hand but not
+in the service. Try these in order:
 
-| Service | Runs as | Set by |
-|---------|---------|--------|
-| `ledmatrix.service` (display) | `root` | `systemd/ledmatrix.service` |
-| `ledmatrix-web.service` (web UI) | the user who ran the installer (e.g. `ledpi`) | `User=__USER__` in `systemd/ledmatrix-web.service`, filled in by `scripts/install/install_service.sh` |
+1. **Restart the display service.** It installs missing packages itself, as root:
 
-## How Dependencies Get Installed
+   ```bash
+   sudo systemctl restart ledmatrix
+   sudo journalctl -u ledmatrix -f     # "Installing dependencies for plugin ..."
+   ```
 
-### 1. Installing or updating a plugin from the web UI
+2. **Reinstall from the web interface:** **Reinstall Plugin Deps** on the **Tools** tab
+   does it for every plugin.
 
-The web interface is not root, so it installs through a narrow sudo helper:
+3. **Install by hand**, for all plugins or for one:
 
-1. `PluginStoreManager._install_dependencies()`
-   (`src/plugin_system/store_install.py`) calls
-   `install_requirements_file()` (`src/common/permission_utils.py`).
-2. That runs `sudo -n bash scripts/fix_perms/safe_pip_install.sh <plugin>/requirements.txt`.
-   The helper checks the path is the project's own `requirements.txt` or a
-   `requirements.txt` under `plugin-repos/` or `plugins/`, then runs
-   `python3 -m pip install --break-system-packages --ignore-installed -r ...`
-   **as root**, so the display service can import the packages.
-3. The sudoers rule that allows this is written by the installer
-   (`first_time_install.sh`) or by `scripts/install/configure_web_sudo.sh`.
+   ```bash
+   sudo ~/LEDMatrix/scripts/install_plugin_dependencies.sh
 
-If sudo refuses (the rule isn't installed), `install_requirements_file()`
-falls back to installing with the web process's own interpreter, as the web
-user, and prefixes the pip output with a note like:
+   cd ~/LEDMatrix/plugin-repos/PLUGIN-NAME     # or your configured plugins directory
+   sudo python3 -m pip install --break-system-packages --no-cache-dir -r requirements.txt
+
+   sudo systemctl restart ledmatrix
+   ```
+
+To see where a package is installed:
+
+```bash
+sudo python3 -c "import package_name; print(package_name.__file__)"   # as the service sees it
+python3 -m pip show -f package_name    # a path under /home means: for that user only
+```
+
+### "Root install unavailable"
 
 ```
 [Root install unavailable (...); installed for the current process's user only.
@@ -45,118 +49,38 @@ Packages may not be visible to ledmatrix.service if it runs as a different
 user — run scripts/install/configure_web_sudo.sh to fix this.]
 ```
 
-Fix it by running `./scripts/install/configure_web_sudo.sh` as the web
-user (not with `sudo`; it asks for your password itself), then
-reinstall the plugin (or use the manual install below).
-
-The **Reinstall Plugin Deps** button on the web UI's Tools tab goes
-through the same helper for every installed plugin.
-
-### 2. Loading a plugin
-
-When a plugin loads, `PluginLoader.install_dependencies()`
-(`src/plugin_system/plugin_loader.py`) checks its `requirements.txt`. If the
-requirements are already satisfied it does nothing; otherwise it runs
-`python3 -m pip install --break-system-packages -r requirements.txt` with the
-interpreter of the process doing the loading (retrying with
-`--ignore-installed` when a system package without a pip RECORD file is in
-the way).
-
-In `ledmatrix.service` that process is root, so restarting the display
-service installs anything missing system-wide:
-
-```bash
-sudo systemctl restart ledmatrix
-```
-
-If you run `python3 run.py` by hand as a normal user instead, pip cannot
-write to the system site-packages and installs into your `~/.local/`. That
-works for your manual run but not for the service.
-
-## Common Scenarios
-
-### Installing plugins from the web UI (recommended)
-
-Use the **Plugin Manager** tab. Dependencies are installed as root through
-the sudo helper and the display service can use them.
-
-### Running the display manually for debugging
+The web interface runs as the user who installed LEDMatrix and needs a `sudo` rule to
+install packages for root. That rule is missing. Add it, then reinstall the plugin:
 
 ```bash
 cd ~/LEDMatrix
-sudo python3 run.py        # same user as the service
+./scripts/install/configure_web_sudo.sh   # as your own user, not with sudo
 ```
 
-Running as your own user works for plugins whose packages are already
-installed system-wide, but any *missing* package lands in `~/.local/`.
+### "Permission denied: '/root/.local'" or "/root/.cache/pip"
 
-### A plugin works when run manually but fails in the service
+Root's pip cache can't be written. `--no-cache-dir`, as in the commands above, avoids it.
 
-Its packages were installed for your user only. Install them as root (see
-below) and restart the service.
+## For plugin authors
 
-## Manual Installation
+- List only what you really need; every package makes installing slower on a small Pi.
+  LEDMatrix does not resolve conflicts between the packages of different plugins, so pin
+  a version only if you must.
+- Test the installation the way the Pi does it, with the `pip` command above.
+- If the plugin needs `apt` packages, say so in its README.
 
-### All plugins
+## How it works
 
-```bash
-sudo ~/LEDMatrix/scripts/install_plugin_dependencies.sh
-sudo systemctl restart ledmatrix
-```
+| When | Who | How |
+|---|---|---|
+| Installing or updating in the web interface | The web interface, as the installing user | `sudo` runs [`safe_pip_install.sh`](../scripts/fix_perms/safe_pip_install.sh), which accepts only the project's own `requirements.txt` or one under `plugin-repos/` or `plugins/`. Without the `sudo` rule it installs for the web user only, and says so |
+| Loading a plugin | The display service, as root | `PluginLoader.install_dependencies()` in [`plugin_loader.py`](../src/plugin_system/plugin_loader.py); nothing happens if all requirements are met |
+| Running `python3 run.py` yourself | You | Missing packages go to your own `~/.local/`. Use `sudo python3 run.py` to test what the service sees |
 
-The script installs every `requirements.txt` found in the plugins directory
-configured by `plugin_system.plugins_directory` in `config/config.json`
-(default `plugin-repos/`). Run it with `sudo` so the packages are installed
-system-wide.
+`--break-system-packages` is needed because Debian 12 and later otherwise refuse to let
+pip install packages for the whole system.
 
-### One plugin
-
-```bash
-cd ~/LEDMatrix/plugin-repos/PLUGIN-NAME     # or your configured plugins directory
-sudo python3 -m pip install --break-system-packages --no-cache-dir -r requirements.txt
-sudo systemctl restart ledmatrix
-```
-
-`--no-cache-dir` avoids errors about `/root/.cache/pip` not being writable.
-
-## Troubleshooting
-
-### Permission denied when installing dependencies
-
-```
-ERROR: Could not install packages due to an OSError: [Errno 13] Permission denied: '/root/.local'
-WARNING: The directory '/root/.cache/pip' or its parent directory is not owned or is not writable
-```
-
-Use one of the manual installs above (they pass `--no-cache-dir`).
-
-### Checking where a package is installed
-
-```bash
-# How the service sees it
-sudo python3 -c "import package_name; print(package_name.__file__)"
-
-# A path under /home/<user>/.local/ means it was installed for that user only
-python3 -m pip show -f package_name
-```
-
-For more, see the [Plugin Dependency Troubleshooting Guide](PLUGIN_DEPENDENCY_TROUBLESHOOTING.md).
-
-## For Plugin Authors
-
-1. Keep `requirements.txt` minimal and pin only what you need.
-2. Test that it installs the way the Pi will install it:
-   ```bash
-   sudo python3 -m pip install --break-system-packages --no-cache-dir -r requirements.txt
-   ```
-3. Note any `apt` packages your plugin needs in its README.
-
-## Files to Reference
-
-- Service units: `systemd/ledmatrix.service`, `systemd/ledmatrix-web.service`
-- Store installs: `src/plugin_system/store_install.py` (`_install_dependencies`)
-- Root install helper: `src/common/permission_utils.py` (`install_requirements_file`), `scripts/fix_perms/safe_pip_install.sh`
-- Load-time installs: `src/plugin_system/plugin_loader.py` (`install_dependencies`)
-- Sudo rules: `scripts/install/lib_sudoers.sh` (written by `first_time_install.sh`
-  and `scripts/install/configure_web_sudo.sh`)
-- Manual installer: `scripts/install_plugin_dependencies.sh`
+The store's part is in [`store_install.py`](../src/plugin_system/store_install.py)
+(`_install_dependencies`) and [`permission_utils.py`](../src/common/permission_utils.py)
+(`install_requirements_file`), and the `sudo` rules are in
+[`lib_sudoers.sh`](../scripts/install/lib_sudoers.sh).

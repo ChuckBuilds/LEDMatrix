@@ -1,6 +1,15 @@
-# Dev Preview & Visual Testing
+# See and test plugins without a panel
 
-Tools for rapid plugin development without deploying to the RPi.
+| You want to | Use |
+|---|---|
+| Try settings and see one plugin at any panel size | [The preview server](#dev-preview-server) |
+| Get a picture as a file | [`render_plugin.py`](#cli-render-script) |
+| Run everything as on a Pi: rotation, schedules, web interface | [The emulator](#the-emulator) |
+| Write tests that check pixels | [VisualTestDisplayManager](#visualtestdisplaymanager-for-test-suites) |
+| Run a plugin's own tests | [The test runner](#plugin-test-runner) |
+| Check a plugin at all sizes, as the plugins repository does | [plugin-safety-harness.md](plugin-safety-harness.md) |
+
+For all of them, first [set up your computer](PLUGIN_DEVELOPMENT_GUIDE.md#set-up-your-computer).
 
 ## Dev Preview Server
 
@@ -82,17 +91,44 @@ python scripts/render_plugin.py --plugin football-scoreboard \
   --output /tmp/football.png
 ```
 
-### Using with Claude Code / AI
+An AI assistant that can look at pictures can use this to check its own work: render,
+look at the PNG, change the code, render again.
 
-Claude can run the render script, then read the output PNG (Claude is multimodal and can see images). This enables a visual feedback loop:
+---
+
+## The emulator
+
+The emulator runs the complete program and shows the panel in your browser. It works on
+Windows, macOS and Linux with Python 3.11 or newer, and doesn't need the
+`rpi-rgb-led-matrix-master` submodule.
 
 ```bash
-Claude → bash: python scripts/render_plugin.py --plugin hello-world --output /tmp/render.png
-Claude → Read /tmp/render.png   ← Claude sees the actual rendered display
-Claude → (makes code changes based on what it sees)
-Claude → bash: python scripts/render_plugin.py --plugin hello-world --output /tmp/render2.png
-Claude → Read /tmp/render2.png  ← verifies the visual change
+pip install -r requirements.txt -r requirements-emulator.txt    # in your virtual environment
+python3 run.py -e          # add -d for debug logging
 ```
+
+Then open `http://localhost:8888`. For the web interface as well, run
+`python3 web_interface/start.py` in a second terminal and open `http://localhost:5000`.
+Press Ctrl+C to stop.
+
+Setting `EMULATOR=true` in the environment does the same as `-e`. In PowerShell:
+`$env:EMULATOR="true"; python run.py`.
+
+The panel's size comes from `display.hardware` in `config/config.json`, as on a Pi. How it
+looks is in `emulator_config.json`, which the emulator writes on its first run (git
+ignores it):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `pixel_size` | `16` | Size of one LED on your screen. 8 for large displays |
+| `pixel_style` | `"square"` | Or `"circle"` |
+| `pixel_glow` | `6` | Glow around each LED; `0` is fastest |
+| `display_adapter` | `"browser"` | Or `"pygame"` for a window on the desktop (`pip install pygame`) |
+| `browser.port` | `8888` | Change it if something else uses the port |
+| `browser.target_fps` | `60` | Pictures per second. Lower it on a slow computer |
+| `browser.quality` | `70` | JPEG quality |
+
+Scrolling in the emulator is less smooth than on a panel, so judge smoothness on a Pi.
 
 ---
 

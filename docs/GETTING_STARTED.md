@@ -54,7 +54,7 @@ Raspberry Pi OS Lite yourself:
    curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash
    ```
    or clone the repo and run `sudo ./first_time_install.sh` — see the
-   [README Installation Steps / Quick Install](../README.md#installation-steps)
+   [README Installation Steps / Quick Install](../README.md#install)
    for full details
 
    The one-shot installer installs the newest release (the **stable** update

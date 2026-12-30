@@ -17,7 +17,7 @@ from src.plugin_system.testing.harness import render_plugin_matrix
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = sorted(p for p in (ROOT / "docs").glob("*.md")
-              if "PLUGIN" in p.name and p.name != "PLUGIN_ARCHITECTURE_SPEC.md")
+              if "PLUGIN" in p.name)
 PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```", re.S | re.M)
 
 

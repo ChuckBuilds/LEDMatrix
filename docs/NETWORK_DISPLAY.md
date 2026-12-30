@@ -7,7 +7,7 @@ the finished picture.
 
 | You want | Use |
 | --- | --- |
-| One Pi that does everything | The [normal installation](../README.md#installation-steps). Nothing on this page applies, and nothing changes unless you turn it on |
+| One Pi that does everything | The [normal installation](../README.md#install). Nothing on this page applies, and nothing changes unless you turn it on |
 | Plugins on a PC, NAS or home server, panels on a Pi | This page, with the [Docker image](DOCKER.md) on the server |
 | Plugins on one Pi, panels on another | This page; both have a normal installation |
 | Plugins on a server, panels on an ESP32 board | [WLED.md](WLED.md) |
@@ -19,6 +19,33 @@ One server sends to one display, or to [several](#several-displays). A display i
 LEDMatrix installation whose panels already work (tested on a Pi 4) or the
 display-only one (tested on a Pi Zero W), or an ESP32 board with
 [WLED](WLED.md). Other DDP receivers should work but have not been tried.
+
+The possible setups:
+
+```mermaid
+flowchart TB
+  subgraph a["A. One Raspberry Pi"]
+    a1["Pi: display and web interface"] -->|"GPIO"| a2["LED panels"]
+  end
+
+  subgraph b["B. Server and a Raspberry Pi"]
+    b1["Docker container or another computer:<br/>plugins and web interface"] -->|"DDP, UDP 4048"| b2["Pi as receiver:<br/>full or display-only install"]
+    b2 -->|"GPIO"| b3["LED panels"]
+  end
+
+  subgraph c["C. Server and WLED"]
+    c1["Docker container or another computer:<br/>plugins and web interface"] -->|"DDP, UDP 4048"| c2["ESP32 with WLED"]
+    c1 -.->|"checks settings, HTTP 80"| c2
+    c2 --> c3["LED panels"]
+  end
+
+  subgraph d["D. Panels here and elsewhere"]
+    d1["Pi: display and web interface"] -->|"GPIO"| d2["LED panels"]
+    d1 -->|"DDP, UDP 4048"| d3["Network display"]
+  end
+  classDef group fill:transparent,stroke:#888
+  class a,b,c,d group
+```
 
 ## Which device for the panels?
 

@@ -752,6 +752,5 @@ class ScrollingPlugin(BasePlugin):
 
 - [Plugin API Reference](PLUGIN_API_REFERENCE.md) - Complete API documentation
 - [Plugin Development Guide](PLUGIN_DEVELOPMENT_GUIDE.md) - Development workflow
-- [Plugin Architecture Spec](PLUGIN_ARCHITECTURE_SPEC.md) - The original design (historical)
 - [BasePlugin Source](../src/plugin_system/base_plugin.py) - Base class implementation
 

@@ -23,7 +23,7 @@ symptoms look nothing like "out of memory":
 
 The board looks healthy from the outside and cannot be logged into. Only a
 power cycle clears it. If you are here because SSH stopped working, also see
-[SSH_UNAVAILABLE_AFTER_INSTALL.md](SSH_UNAVAILABLE_AFTER_INSTALL.md), which
+[Troubleshooting](TROUBLESHOOTING.md#cant-reach-the-pi-over-ssh-after-installing), which
 covers the more common cause (AP mode).
 
 ## Check your headroom

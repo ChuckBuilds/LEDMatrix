@@ -3,6 +3,29 @@
 A map of the codebase for a new contributor: which process does what, how
 they talk to each other, and where to start reading for common changes.
 
+## The whole system
+
+```mermaid
+flowchart TB
+  browser["Browser, scripts,<br/>MQTT bridge"] -->|"HTTP, port 5000"| web
+  subgraph host["Raspberry Pi or Docker"]
+    web["Web interface"] -->|"saves"| config["config.json,<br/>config_secrets.json"]
+    web <-->|"commands, live state"| socket["Control socket"]
+    web -->|"installs, updates"| plugins["Plugin folders"]
+    config -->|"checked every 2 s"| display["Display service"]
+    socket <--> display
+    plugins -->|"loaded by"| display
+  end
+  display --> panel["LED panels"]
+  display -->|"DDP, UDP 4048"| remote["Network display:<br/>a Pi or WLED"]
+  style host fill:transparent,stroke:#888
+```
+
+The two services also share the disk cache, and the display writes the preview picture
+and its status to `/tmp` for the web interface. The WiFi monitor is a third, small
+service. In Docker, `docker/supervisor.py` runs the web interface and the display, and
+there is no WiFi monitor.
+
 ## Processes
 
 | systemd unit | Runs as | Runs | Installed by |
@@ -190,6 +213,37 @@ one had nothing left to hold and was removed.
 
 ## Display loop
 
+```mermaid
+flowchart TD
+  start["Start of a pass"] --> pending["Apply pending work:<br/>plugins on/off, reloads, on-demand"]
+  pending --> updates["Queue plugin updates that are due"]
+  updates --> decide{"Arbiter:<br/>who gets the panel?"}
+  decide -->|"schedule is off,<br/>nothing on demand"| blank["Blank panel"]
+  decide -->|"1. sync leader"| follower["Draw the leader's frame"]
+  decide -->|"3. WiFi message"| notice["Show the message"]
+  decide -->|"5. Vegas mode"| vegas["Scroll the ticker"]
+  decide -->|"2. on-demand, 4. live game,<br/>6. rotation"| first["ScreenRunner:<br/>plugin draws its first frame"]
+  first -->|"nothing to show, or error"| next["Next screen"]
+  first -->|"drawn"| loop["Draw again: about every 8 ms<br/>if scrolling, else every 1 s"]
+  loop -->|"not finished"| loop
+  loop -->|"time up, cycle complete<br/>or something more important"| next
+  next --> start
+  blank --> start
+  follower --> start
+  notice --> start
+  vegas --> start
+
+  worker["Update worker thread:<br/>plugin update()"] -.->|"plugin's own data"| first
+  updates -.-> worker
+  loop --> push["DisplayManager.update_display():<br/>skip if the picture is unchanged"]
+  first --> push
+  push --> out["Panels and/or network display"]
+  push --> preview["Web preview PNG"]
+```
+
+The numbers are the order of priority. While a plugin's `update()` is still running, its
+`display()` is skipped and the last picture stays.
+
 [`src/display_controller.py`](../src/display_controller.py), class
 `DisplayController`. `__init__` loads config, starts the cache and the
 error-snapshot publisher, runs the startup validator, creates the
@@ -297,6 +351,37 @@ and must not vouch for it.
   is no heartbeat.
 
 ## Plugin system
+
+```mermaid
+flowchart TD
+  subgraph webp["Web process"]
+    store["Plugin Store, GitHub URL<br/>or Composer"] --> install["Install: download, check manifest<br/>and version, install requirements"]
+    install --> enable["User enables it:<br/>saved in config.json"]
+    update["User updates it"]
+  end
+
+  subgraph disp["Display process"]
+    notice["ConfigService sees the change"] --> load["Load: requirements, import,<br/>constructor, validate_config, on_enable"]
+    load -->|"fails"| error["Error state,<br/>shown in the web interface"]
+    load --> modes["Its display modes join the rotation"]
+    modes --> run["Running"]
+    run -->|"every update interval,<br/>on the worker thread"| fetch["update()"]
+    fetch --> run
+    run -->|"when its turn comes,<br/>on the render thread"| draw["display()"]
+    draw --> run
+    run -->|"settings saved"| change["on_config_change()"]
+    change --> run
+    run -->|"3 failures in a row,<br/>update or display"| pause["Paused for 300 s"]
+    pause --> run
+    run -->|"disabled or removed"| unload["Unload, modes leave the rotation"]
+    reload["Reload on its own thread;<br/>other screens keep showing"] --> modes
+  end
+
+  enable --> notice
+  update -->|"plugin.reload over the control socket"| reload
+  style webp fill:transparent,stroke:#888
+  style disp fill:transparent,stroke:#888
+```
 
 [`src/plugin_system/`](../src/plugin_system/):
 
@@ -420,4 +505,4 @@ everything else through `_reinstall_with_rollback()`.
 | Add a web UI tab or control | `templates/v3/base.html`, the tab's partial, `pages_v3.py` |
 | Vegas scroll | [`src/vegas_mode/coordinator.py`](../src/vegas_mode/coordinator.py) |
 | Installer or permissions | [`first_time_install.sh`](../first_time_install.sh), [`scripts/install/`](../scripts/install/), [PERMISSIONS.md](PERMISSIONS.md) |
-| Work without a Pi | [DEV_PREVIEW.md](DEV_PREVIEW.md), [EMULATOR_SETUP_GUIDE.md](EMULATOR_SETUP_GUIDE.md), [HOW_TO_RUN_TESTS.md](HOW_TO_RUN_TESTS.md) |
+| Work without a Pi | [DEV_PREVIEW.md](DEV_PREVIEW.md), [HOW_TO_RUN_TESTS.md](HOW_TO_RUN_TESTS.md) |
