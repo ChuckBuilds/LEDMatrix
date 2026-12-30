@@ -15,8 +15,10 @@ tickers matter most to you, use a Pi ([NETWORK_DISPLAY.md](NETWORK_DISPLAY.md)).
 - A board with a HUB75 connector that WLED 16.1 or newer supports. Tested:
   **Waveshare ESP32-S3-RGB-Matrix** with two 64x32 panels. WLED also lists the
   Adafruit MatrixPortal S3 and others; we have not tried those.
-- Up to four HUB75 panels, the most WLED drives, with a 5 V power supply that is strong enough for them. Don't run
-  panels from the computer's USB port.
+- Up to four HUB75 panels, the most WLED drives.
+- 5 V power. The board can pass on what its USB-C socket gets, which can do for one or two
+  panels with a strong USB power supply; or power the panels separately. Don't run them from
+  a computer's USB port. [How many amps?](HARDWARE.md#power)
 - A computer with Chrome or Edge, and a USB data cable.
 - LEDMatrix on a server: see [DOCKER.md](DOCKER.md). Skip its first step, which is
   for a Pi, and use the board's address where it asks for the Pi's. A Pi with

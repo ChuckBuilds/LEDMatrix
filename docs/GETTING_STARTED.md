@@ -19,7 +19,7 @@ flowchart LR
 | Raspberry Pi 4 (a 3B or 5 works too) | The small computer that runs LEDMatrix |
 | Two 64x32 HUB75 panels | The display. Each comes with a flat **ribbon cable** for the picture and a **power cable** |
 | Adafruit RGB Matrix Bonnet | A board that sits on the Pi and connects it to the panels |
-| 5 V, 10 A power supply | Powers the panels and, through the Bonnet, the Pi |
+| 5 V, 10 A power supply | Powers the panels and, through this Bonnet, the Pi. [Other boards](HARDWARE.md#power) can need a second supply |
 | Micro-SD card, 16 GB or larger | The Pi's disk. You also need a way to plug it into your computer |
 
 The [shopping list](HARDWARE.md#shopping-list) has links, and says which panels need
@@ -64,7 +64,8 @@ go to the screw terminal, and one 5 V supply plugs into the Bonnet.*
 ## 4. Power on and connect
 
 1. Plug the 5 V supply into the round socket of the Bonnet. It powers the Pi too, as in the
-   picture. (With another adapter board, the Pi may need its own USB power supply.)
+   picture. **With the Triple Bonnet it doesn't:** there, connect the 5 V supply to the
+   panels, and power the Pi over USB.
    **The panels stay dark for now.** That is normal: nothing draws on them yet. A light on
    the Pi blinks.
 2. Wait about three minutes. The first start takes longer than later ones.
