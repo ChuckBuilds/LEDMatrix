@@ -20,7 +20,7 @@ from src import __version__, display_watchdog, scan_order
 from src.display_geometry import (
     DEFAULT_CHAIN_LENGTH, DEFAULT_COLS, DEFAULT_PARALLEL, DEFAULT_ROWS,
 )
-from src.frame_stream.ddp import FrameAssembler, status_packet
+from src.frame_stream.ddp import FrameAssembler, status_packet, status_query
 from src.frame_stream.devices import board_model
 from src.frame_stream.settings import ReceiverSettings, receiver_settings
 from src.frame_stream.status import write_status
@@ -31,6 +31,7 @@ logger = get_logger(__name__)
 NO_SIGNAL_SECONDS = 5.0
 #: How often the server is told what is being shown here.
 STATUS_SECONDS = 5.0
+ANSWER_SECONDS = 0.5  # between answers to anyone who asks
 #: How often the server's name is looked up while nothing arrives from it.
 LOOKUP_SECONDS = 10.0
 
@@ -363,6 +364,7 @@ class PanelReceiver:
         self._next_lookup = 0.0
         self._lookup_failed = False
         self._next_status = 0.0
+        self._next_answer = 0.0
         self._next_file = 0.0
         self._received_at: Optional[float] = None  # time.time()
 
@@ -426,6 +428,13 @@ class PanelReceiver:
             except OSError:
                 continue  # a status that could not be delivered
             now = time.monotonic()
+            if packet == status_query():
+                # Anyone may ask, so that a display can be found before it is
+                # set up; only now and then, so that it can't be kept busy.
+                if now >= self._next_answer:
+                    self._next_answer = now + ANSWER_SECONDS
+                    self._send_status(sender)
+                continue
             self.receiver.handle(packet, sender[0], now)
             if sender[0] == self.receiver.server and now >= self._next_status:
                 self._next_status = now + STATUS_SECONDS
@@ -434,7 +443,8 @@ class PanelReceiver:
     def _send_status(self, server: Tuple[str, int]) -> None:
         try:
             self.sock.sendto(status_packet(
-                {**self.receiver.status(), 'panels': self._panels}), server)
+                {**self.receiver.status(), 'panels': self._panels,
+                 'yours': server[0] == self.receiver.server}), server)
         except OSError:
             pass  # the server only shows it; the picture matters more
 

@@ -13,7 +13,8 @@ from PIL import Image
 
 from src.common import scroll_config
 from src.frame_stream import network_matrix
-from src.frame_stream.ddp import FrameAssembler, Packetizer, parse_status, status_packet
+from src.frame_stream.ddp import (
+    FrameAssembler, Packetizer, parse_status, status_packet, status_query)
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream import status
 from src.display_geometry import logical_size
@@ -744,6 +745,15 @@ def test_server_and_receiver_together(monkeypatch, status_file):
         assert status.describe("receiver", {**of_receiver[-1], "written_at": time.time()}) == {
             "state": "ok", "message": "Showing the picture from 127.0.0.1."}
         assert status.describe("network", status.read_status(str(status_file)))["state"] == "ok"
+
+        # Anyone may ask it what it is, without a picture.
+        unusable = panels.receiver.assembler.malformed
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
+            asker.settimeout(5)
+            asker.sendto(status_query(), ("127.0.0.1", port))
+            answer = parse_status(asker.recvfrom(2048)[0])
+        assert answer["yours"] is True and answer["width"] == 64
+        assert panels.receiver.assembler.malformed == unusable
 
         matrix.close()
         assert wait_for(lambda: any("no signal" in text for text in said))

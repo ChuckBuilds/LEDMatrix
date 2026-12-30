@@ -50,9 +50,7 @@ def board(monkeypatch):
 
     server = HTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    real = wled.requests.Session.request
-    monkeypatch.setattr(wled.requests.Session, 'request', lambda self, method, url, **kwargs: real(
-        self, method, url.replace('//127.0.0.1/', f'//127.0.0.1:{server.server_port}/'), **kwargs))
+    monkeypatch.setattr(wled, 'HTTP_PORT', server.server_port)
     yield board
     server.shutdown()
     server.server_close()
@@ -99,8 +97,8 @@ def test_paired_remotes_are_kept_and_the_wifi_is_not_touched(board):
 
 def test_an_answer_that_stops_halfway(board, monkeypatch):
     def broken(*_args, **_kwargs):
-        raise wled.urllib3.exceptions.ProtocolError('cut off')
-    monkeypatch.setattr(wled.urllib3.response.HTTPResponse, 'read', broken)
+        raise wled.http.client.IncompleteRead(b'{')
+    monkeypatch.setattr(wled.http.client.HTTPResponse, 'read', broken)
     with pytest.raises(wled.WledError, match="can't be reached"):
         look()
 

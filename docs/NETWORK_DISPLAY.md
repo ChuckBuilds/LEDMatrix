@@ -94,6 +94,13 @@ machine, says how it is going:
 
 **More than one display.** See [Several displays](#several-displays).
 
+**Finding a display.** On the Display tab, **Find displays on my network** asks every
+address of one home network and lists the WLED panels and LEDMatrix displays that
+answer. It searches the network the page was opened on. For another one, such as a
+separate network for smart devices, first type an address of it as the display
+address: one whose first three numbers are the display's, such as 192.168.20.1 for
+192.168.20.57. LEDMatrix displays answer from the release after v3.10.0.
+
 **Updates.** Everything is one project with one version number. Different versions
 usually work together, and the server's status line says when they differ:
 

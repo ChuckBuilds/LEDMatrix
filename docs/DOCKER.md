@@ -147,7 +147,7 @@ mounted folder (`-v ./data:/data:Z`); a named volume needs nothing.
 | What you see | What to do |
 | --- | --- |
 | The container stops at once, "is not writable by user 1000" | Give user 1000 the mounted folder, or set `user:` to its owner |
-| "address is empty" on the Display tab | Enter the Pi's address there, save, restart the display |
+| "address is empty" on the Display tab | Choose **Find displays on my network** there, or enter the Pi's address, save, restart the display |
 | The panel says "No signal" | [Troubleshooting](NETWORK_DISPLAY.md#troubleshooting) |
 | A plugin can't install its packages | See the Logs tab. Packages that must be compiled need tools the image doesn't have |
 

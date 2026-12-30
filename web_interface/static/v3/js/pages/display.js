@@ -550,6 +550,47 @@ function pollWled(root, ctx) {
         .catch(function() {});  // the status line above says when the service is down
 }
 
+// ── finding displays ─────────────────────────────────────────────────────────
+function foundLine(root, out, d) {
+    const doc = root.ownerDocument;
+    const line = doc.createElement('p');
+    line.className = 'mt-1 text-gray-700';
+    const size = d.width && d.height ? ', ' + d.width + 'x' + d.height : '';
+    line.textContent = d.name + ' (' + d.address + size + ') ';
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'underline font-medium';
+    button.textContent = 'Use this one';
+    button.addEventListener('click', function() {
+        setField(root.querySelector('#network_address'), d.address);
+        // WLED always listens there; a LEDMatrix answered on the port searched.
+        if (d.kind === 'WLED') setField(root.querySelector('#network_port'), 4048);
+        const device = root.querySelector('#network_device');
+        if (device && d.device) setField(device, d.device);
+        out.textContent = 'Filled in. Save, then restart the display.'
+            + (d.other_server ? ' This display shows the picture of another LEDMatrix: also set it to this one.' : '');
+    });
+    line.appendChild(button);
+    return line;
+}
+
+function findDisplays(root, ctx, button) {
+    const out = root.querySelector('#found_displays');
+    button.disabled = true;
+    out.textContent = 'Searching, a few seconds...';
+    ctx.api.post('/api/v3/display/find', {
+        address: root.querySelector('#network_address').value.trim(),
+        port: Number(root.querySelector('#network_port').value),
+    }, { signal: ctx.signal }).then(function(body) {
+        const found = body.data.displays;
+        out.textContent = found.length ? '' : 'None found in ' + body.data.searched
+            + '. Is it on? If it is on another network, type any address of that network above and search again.';
+        found.forEach(function(d) { out.appendChild(foundLine(root, out, d)); });
+    }).catch(function(error) {
+        if (!quiet(error)) out.textContent = error.message;
+    }).then(function() { button.disabled = false; });
+}
+
 // ── lifecycle ────────────────────────────────────────────────────────────────
 export function init(root, ctx) {
     const win = root.ownerDocument.defaultView;
@@ -604,6 +645,8 @@ export function init(root, ctx) {
         if (filter) filter.dispatchEvent(new win.Event('input', { bubbles: true }));
     }, on);
     showDisplayRole(root);
+    const find = $('find_displays');
+    if (find) find.addEventListener('click', function() { findDisplays(root, ctx, find); }, on);
     const device = $('network_device');
     if (device) device.addEventListener('change', function() { useDevice(root); }, on);
     const target = $('network_address');

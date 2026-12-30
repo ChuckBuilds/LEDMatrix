@@ -255,6 +255,14 @@
     ]
   ],
   [
+    "/api/v3/display/find",
+    "api_v3.find_displays",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/api/v3/display/modes",
     "api_v3.get_display_modes",
     [

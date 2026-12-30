@@ -79,7 +79,7 @@ function fakeElement(id) {
   const polls = [];
   const ctx = {
     root, name: 'display', state: {}, signal: { aborted: false },
-    api: { get: never },
+    api: { get: never, post: never },
     visibility: { every: (ms, fn) => { polls.push(ms); fn(); return () => {}; } },
   };
 
