@@ -546,7 +546,8 @@ def both(arrangement="same", hardware=None, **display):
         "hardware": hardware or {"rows": 32, "cols": 64, "chain_length": 2}, **display}}
 
 
-def test_panels_here_and_network_displays():
+def test_panels_here_and_network_displays(monkeypatch):
+    monkeypatch.delenv("EMULATOR", raising=False)
     cfg = both()
     assert wants_panels(cfg) and not is_network(cfg) and network_fps(cfg) is None
     assert network_output(cfg).parts(128) == [(0, 128)]
@@ -557,6 +558,7 @@ def test_panels_here_and_network_displays():
 
 
 def test_the_emulator_shows_only_the_panels_here(monkeypatch):
+    monkeypatch.delenv("EMULATOR", raising=False)
     wide = config(type=BOTH, address="a", arrangement="side_by_side", width=64)
     assert added_width(wide) == 64
     monkeypatch.setenv("EMULATOR", "true")
