@@ -249,3 +249,12 @@ def test_docker_starts_with_connecting_a_display(address, done):
     assert "Connect your display" in first and f'data-done="{done}"' in first
     assert "Connect your display" not in render(config_with(display=display))
     assert 'data-done="0"' in render(config_with(display={}), in_container=True)
+
+
+def test_the_extra_step_does_not_shift_the_saved_marks():
+    """Marks are saved per browser under the number of the step."""
+    def numbered(in_container):
+        body = render(config_with(), in_container=in_container).split('id="getting-started-items"')[1]
+        steps = re.findall(r'<button[^>]*class="gs-item[^>]*>.*?</button>', body.split("</ul>")[0], re.S)
+        return [re.sub(r"\s+", " ", s) for s in steps if "data-key=" not in s.split(">")[0]]
+    assert numbered(True) == numbered(False) and len(numbered(False)) == 5

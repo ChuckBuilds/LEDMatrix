@@ -7,6 +7,7 @@ over HTTP: https://kno.wled.ge/interfaces/json-api/. Written for WLED 16.
 import copy
 import json
 import re
+import time
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import requests
@@ -17,6 +18,7 @@ from src.frame_stream.devices import running_wled
 
 TIMEOUT = (2, 4)  # seconds to connect, and for each part of the answer
 MAX_ANSWER = 256 * 1024
+MAX_SECONDS = 10.0  # for a whole answer that arrives bit by bit
 #: WLED's LED types for HUB75 panels (const.h).
 HUB75 = range(64, 72)
 #: The most panels WLED drives.
@@ -73,6 +75,7 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None,
     if not re.fullmatch(r'[A-Za-z0-9._-]+', address):
         raise WledError(f"{address} is not an address.")
     url = f'http://{address}/json/{path}'
+    end = time.monotonic() + MAX_SECONDS
     try:
         with requests.Session() as session:
             session.trust_env = False  # a proxy can't reach the home network
@@ -84,9 +87,13 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None,
                                 "WLED's settings, then try again.")
             if answer.status_code != 200:
                 raise WledError(f"{address} answered with an error ({answer.status_code}).")
-            body = answer.raw.read(MAX_ANSWER + 1, decode_content=True)
-            if len(body) > MAX_ANSWER:
-                raise WledError(f"{address} sent an answer that is too long.")
+            body = b''
+            while part := answer.raw.read1(MAX_ANSWER, decode_content=True):
+                body += part
+                if len(body) > MAX_ANSWER:
+                    raise WledError(f"{address} sent an answer that is too long.")
+                if time.monotonic() > end:
+                    raise WledError(f"{address} answers too slowly.")
             found = json.loads(body)
     except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as e:
         raise WledError(f"{address} can't be reached over HTTP.") from e

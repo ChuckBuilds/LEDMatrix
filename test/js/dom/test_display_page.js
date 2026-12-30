@@ -305,13 +305,18 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   foundDisplays = []; search.click(); await tick(20);
   ok('...nothing found says where it looked', /None found in 1 to 254/.test(results.textContent), results.textContent);
   foundDisplays = [{ address: '10.0.0.7', name: HOSTILE, device: 'pi-zero', width: 128, height: 32, other_server: true },
-                   { address: '10.0.0.9', name: 'WLED', device: '' }];
+                   { address: '10.0.0.9', name: 'WLED', kind: 'WLED', device: '' }];
+  $('network_port').value = '4049';
   search.click(); await tick(20);
   ok('...displays are drawn as text', results.children.length === 2 && !results.querySelector('img')
      && /10.0.0.7, 128x32/.test(results.textContent), results.innerHTML);
   results.querySelector('button').click();
   ok('...and one is filled in', $('network_address').value === '10.0.0.7' && device.value === 'pi-zero'
      && $('network_fps').value === '30' && /another LEDMatrix/.test(results.textContent), results.textContent);
+  ok('...on the port that was searched', $('network_port').value === '4049');
+  search.click(); await tick(20);
+  results.querySelectorAll('button')[1].click();
+  ok('...but WLED on its own', $('network_address').value === '10.0.0.9' && $('network_port').value === '4048');
   $('network_address').value = before; device.value = ''; fire(device, 'change');
 
   // ── displays that run WLED ──────────────────────────────────────────────

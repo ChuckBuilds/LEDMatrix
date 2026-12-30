@@ -8,6 +8,7 @@ import ipaddress
 import select
 import selectors
 import socket
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Iterable, List, Optional
@@ -21,6 +22,7 @@ ASK_TIMES = 3  # LEDMatrix displays, in case a packet is lost
 ASK_AGAIN_SECONDS = 0.8  # longer than a display waits between answers
 PER_SOCKET = 16
 ASKED_AT_ONCE = 16
+WEB_SECONDS = 4.0  # for all web servers together
 
 
 def home_network(*addresses: Any) -> Optional[ipaddress.IPv4Network]:
@@ -126,11 +128,39 @@ def _answer(sock: Any) -> Optional[Dict[str, Any]]:
             'other_server': status.get('yours') is False}
 
 
+def _wled_boards(addresses: Iterable[str]) -> List[Dict[str, Any]]:
+    """The WLED displays among web servers, as far as they answer in time.
+
+    Whatever else has a web server here may answer slowly without end. Such a
+    thread is left behind; wled.py ends it a little later.
+    """
+    waiting = list(addresses)
+    found: List[Dict[str, Any]] = []
+    end = time.monotonic() + WEB_SECONDS
+
+    def work() -> None:
+        while waiting and time.monotonic() < end:
+            try:
+                address = waiting.pop()
+            except IndexError:
+                return  # another thread took the last one
+            display = _wled(address)
+            if display:
+                found.append(display)
+    threads = [threading.Thread(target=work, daemon=True, name='find-wled')
+               for _ in range(min(ASKED_AT_ONCE, len(waiting)))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, end - time.monotonic()))
+    return list(found)
+
+
 def search(network: ipaddress.IPv4Network, port: int, http_port: int = 80) -> List[Dict[str, Any]]:
     """The displays on ``network``, in the order of their addresses."""
     addresses = [str(ip) for ip in network.hosts()]
-    with ThreadPoolExecutor(max_workers=ASKED_AT_ONCE) as pool:
+    with ThreadPoolExecutor(max_workers=1) as pool:
         ours = pool.submit(_ledmatrix, addresses, port)
-        boards = [found for found in pool.map(_wled, _web_servers(addresses, http_port)) if found]
+        boards = _wled_boards(_web_servers(addresses, http_port))
         displays = {d['address']: d for d in boards + ours.result()}
     return sorted(displays.values(), key=lambda d: ipaddress.IPv4Address(d['address']))
