@@ -10,6 +10,7 @@ interface therefore needs no special code for it.
 Standard library only.
 """
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -277,6 +278,8 @@ def prepare(app, data, environ):
             shutil.rmtree(item)
         else:
             item.unlink()
+    if not os.access(data / 'tmp', os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, 'not writable', str(data / 'tmp'))
 
     config = data / 'config' / 'config.json'
     if config.exists():

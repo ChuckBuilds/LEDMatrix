@@ -248,3 +248,18 @@ def test_a_temporary_folder_that_cannot_be_emptied_stops_the_start(image):
             supervisor.prepare(app, data, {})
     finally:
         locked.chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")
+def test_a_temporary_folder_that_cannot_be_written_stops_the_start(image):
+    app, data = image
+    supervisor.prepare(app, data, {})
+    tmp = data / "tmp"
+    (tmp / "ledmatrix_fonts").mkdir()  # kept, so nothing else would notice
+    tmp.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError) as stopped:
+            supervisor.prepare(app, data, {})
+        assert stopped.value.filename == str(tmp)
+    finally:
+        tmp.chmod(0o700)
