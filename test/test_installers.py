@@ -1,7 +1,6 @@
-"""installers/: the same Docker image for Home Assistant, Unraid and Proxmox."""
+"""installers/: the same Docker image for Home Assistant and Proxmox."""
 import re
 import subprocess
-import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -15,24 +14,6 @@ APP = INSTALLERS / "home-assistant" / "ledmatrix"
 PUBLISH = INSTALLERS / "publish_home_assistant.sh"
 PROXMOX = (INSTALLERS / "proxmox" / "ledmatrix.sh").read_text()
 COMPOSE = yaml.safe_load((ROOT / "docker" / "compose.yaml").read_text())["services"]["ledmatrix"]
-
-
-def unraid():
-    return ET.parse(INSTALLERS / "unraid" / "ledmatrix.xml").getroot()
-
-
-def test_unraid_has_the_settings_of_compose():
-    configs = {c.get("Target"): c for c in unraid().iter("Config")}
-    # Unraid passes TZ itself.
-    assert set(configs) == {"5000", "/data"} | set(COMPOSE["environment"]) - {"TZ"}
-    assert unraid().findtext("Repository") == COMPOSE["image"]
-
-
-@pytest.mark.parametrize("path", [ROOT / "ca_profile.xml", INSTALLERS / "unraid" / "ledmatrix.xml"])
-def test_pictures_on_main_exist(path):
-    main = "https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/"
-    icon = next(ET.parse(path).getroot().iter("Icon")).text
-    assert icon.startswith(main) and (ROOT / icon.removeprefix(main)).is_file()
 
 
 def test_the_proxmox_script_runs_what_compose_does():

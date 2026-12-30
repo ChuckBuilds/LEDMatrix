@@ -85,7 +85,7 @@ terminal:
 
 ```bash
 curl -fsSL -o /boot/config/plugins/dockerMan/templates-user/my-LEDMatrix.xml \
-  https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/installers/unraid/ledmatrix.xml
+  https://raw.githubusercontent.com/ChuckBuilds/unraid-templates/main/templates/ledmatrix.xml
 ```
 
 Then on the Docker tab choose **Add Container**, pick LEDMatrix under Template, and
