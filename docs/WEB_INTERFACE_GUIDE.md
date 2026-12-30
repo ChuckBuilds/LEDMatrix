@@ -215,6 +215,9 @@ The Plugin Manager has three main sections:
 3. **Install from GitHub** — install third-party plugins by pasting a
    GitHub repository URL. **Install Single Plugin** for a single-plugin
    repo, **Load Registry** for a multi-plugin monorepo.
+   **Install a Plugin from a ZIP File** takes a plugin from your computer, such
+   as one an AI assistant wrote for you. See the
+   [Plugin Store guide](PLUGIN_STORE_GUIDE.md#from-a-zip-file).
 
 When a plugin is installed and enabled:
 - A new tab for that plugin appears in the second nav row

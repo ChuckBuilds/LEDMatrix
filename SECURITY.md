@@ -89,7 +89,7 @@ are intentional rather than vulnerabilities:
 - **Plugins run unsandboxed.** Installed plugins execute in the same
   Python process as the display loop with full file-system and
   network access. Review plugin code (especially third-party plugins
-  from arbitrary GitHub URLs) before installing. The Plugin Store marks
+  from arbitrary GitHub URLs or uploaded as a ZIP) before installing. The Plugin Store marks
   plugins from a repository you added yourself as **Custom**. Plugins by
   other authors in the official store do not get that mark.
 - **A network display trusts the network.** A device set up to show another

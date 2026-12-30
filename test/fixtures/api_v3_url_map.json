@@ -579,6 +579,14 @@
     ]
   ],
   [
+    "/api/v3/plugins/install-from-zip",
+    "api_v3.install_plugin_from_zip",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/api/v3/plugins/installed",
     "api_v3.get_installed_plugins",
     [

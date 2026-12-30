@@ -132,6 +132,24 @@ else:
     print(f"Error: {result['error']}")
 ```
 
+### From a ZIP File
+
+For a plugin on your computer: one you wrote, one a friend sent you, or one an
+[AI assistant wrote for you](https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it).
+
+**A plugin is a program.** It can read and change everything LEDMatrix can on the
+device, including your saved keys and passwords. Only install one from someone you trust.
+
+1. Put the plugin's files in one folder and ZIP that folder
+2. In the web interface, open **Plugin Manager → Install from GitHub → Install a Plugin
+   from a ZIP File** and choose the ZIP
+3. Check the name, the author and what else it installs, then confirm. If the plugin has
+   a mistake, you are told the file and line, and nothing is installed
+4. Switch the plugin on, and check its settings in its own tab
+
+To change it later, install a new ZIP with the same `id`. Your settings are kept.
+**Update** cannot find new versions of it, and backups do not include it, so keep the ZIP.
+
 ---
 
 ## Searching for Plugins
@@ -372,6 +390,7 @@ All API endpoints return JSON with this structure:
 | GET | `/api/v3/plugins/installed` | List installed plugins |
 | POST | `/api/v3/plugins/install` | Install from registry |
 | POST | `/api/v3/plugins/install-from-url` | Install from GitHub URL |
+| POST | `/api/v3/plugins/install-from-zip` | Install from an uploaded ZIP |
 | POST | `/api/v3/plugins/uninstall` | Uninstall plugin |
 | POST | `/api/v3/plugins/update` | Update plugin |
 | POST | `/api/v3/plugins/toggle` | Enable/disable plugin |

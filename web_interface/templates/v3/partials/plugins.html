@@ -461,6 +461,23 @@
                     <div id="shared-plugin-status" class="mt-2 text-sm" role="status"></div>
                 </div>
 
+                <!-- Any other plugin, code included (js/plugins/zip_plugin.js) -->
+                <div class="bg-gray-50 rounded-lg p-5 border border-gray-200 shadow-sm">
+                    <h4 class="text-base font-bold text-gray-900 mb-3">
+                        <i class="fas fa-file-code mr-2 text-blue-600"></i>Install a Plugin from a ZIP File
+                    </h4>
+                    <p class="text-xs text-gray-600 mb-3">For a plugin you wrote, or had an AI assistant write
+                        (<a href="https://github.com/ChuckBuilds/ledmatrix-plugins#let-an-ai-assistant-write-it" target="_blank" rel="noopener" class="text-blue-600 hover:underline">how to</a>).
+                        ZIP the plugin's folder. You will see what it is before anything is installed.</p>
+                    <p class="text-xs text-yellow-800 bg-yellow-50 border border-yellow-200 rounded p-2 mb-3">
+                        <i class="fas fa-exclamation-triangle mr-1"></i><strong>A plugin is a program.</strong>
+                        It can read and change everything LEDMatrix can on this device, including your saved keys and passwords.
+                        Only install one from someone you trust.</p>
+                    <input type="file" id="zip-plugin-file" accept=".zip" aria-label="Plugin ZIP file"
+                           class="block w-full text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                    <div id="zip-plugin-status" class="mt-2 text-sm" role="status"></div>
+                </div>
+
                 <!-- Direct Plugin Installation -->
                 <div class="bg-gray-50 rounded-lg p-5 border border-gray-200 shadow-sm">
                     <h4 class="text-base font-bold text-gray-900 mb-3">
