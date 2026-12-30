@@ -56,7 +56,7 @@ section per plugin. A shortened example (every key is in
             "gpio_slowdown": 3
         },
         "display_durations": {
-            "clock-simple": 30
+            "clock": 30
         }
     },
     "plugin_system": {
@@ -250,7 +250,7 @@ Plugins that render multi-step content (scrolling leaderboards, tickers, etc.) c
 ```
 
 - Set `dynamic_duration.enabled` per plugin to toggle the behaviour.
-- Optional `dynamic_duration.max_duration_seconds` on the plugin sets a cap of its own. The smaller of that and the global cap (`display.dynamic_duration.max_duration_seconds`, default 180s) counts, so in the example above the plugin gets 180 seconds.
+- Optional `dynamic_duration.max_duration_seconds` on the plugin sets a cap of its own. The smaller of that and the global cap (`display.dynamic_duration.max_duration_seconds`, default 180s) counts, so in the example above the plugin gets 180 seconds. A plugin whose normal display duration is longer than the cap keeps that duration.
 - Plugins should override `supports_dynamic_duration()`, `is_cycle_complete()`, and `reset_cycle_state()` (see `BasePlugin`) to control when a cycle completes.
 
 ## Configuration Tabs
