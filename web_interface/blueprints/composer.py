@@ -47,6 +47,7 @@ from werkzeug.utils import secure_filename
 from src.common import plugin_data, plugin_pictures
 from src.exceptions import ConfigError
 from src.plugin_system import composer_designs as designs
+from src.plugin_system.plugin_dirs import is_ignored_dir_name
 
 logger = logging.getLogger(__name__)
 
@@ -1328,7 +1329,7 @@ def list_plugins():
         return jsonify([])
     results = []
     for entry in sorted(plugins_dir.iterdir()):
-        if not entry.is_dir():
+        if not entry.is_dir() or is_ignored_dir_name(entry.name):
             continue
         manifest_path = entry / 'manifest.json'
         if not manifest_path.exists():
@@ -1580,7 +1581,8 @@ def layout_plugins():
     plugins_dir = Path(composer_bp.plugins_dir) if composer_bp.plugins_dir else None
     if plugins_dir and plugins_dir.is_dir():
         for entry in sorted(plugins_dir.iterdir()):
-            if not entry.is_dir() or _plugin_dir(entry.name, installed=True) is None:
+            if (not entry.is_dir() or is_ignored_dir_name(entry.name)
+                    or _plugin_dir(entry.name, installed=True) is None):
                 continue
             manifest_path = entry / 'manifest.json'
             schema_path = entry / 'config_schema.json'
