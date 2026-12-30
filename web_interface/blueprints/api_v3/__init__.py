@@ -1894,6 +1894,27 @@ def _read_starlark_schema(app_dir: Path) -> Optional[Dict[str, Any]]:
     return schema if isinstance(schema, dict) else None
 
 
+def _starlark_magnify(full_config: Dict[str, Any]) -> int:
+    """The Pixlet magnification: the user's 1-8, or the largest that fits.
+
+    0, the default, means automatic, as it does for the display.
+    """
+    try:
+        magnify = int(full_config.get('starlark-apps', {}).get('magnify') or 0)
+    except (TypeError, ValueError):
+        magnify = 0
+    if magnify >= 1:
+        return min(8, magnify)
+    # The size DisplayManager renders at (shared defaults, double-sided
+    # applied), so the Pixlet render matches the screen it lands on
+    from src.display_geometry import logical_size
+    try:
+        width, height = logical_size(full_config)
+    except (TypeError, ValueError):
+        width, height = 64, 32
+    return max(1, min(8, int(min(width / 64, height / 32))))
+
+
 def _standalone_render_starlark_app(app_id: str) -> Tuple[bool, int, Optional[str]]:
     """Render a Starlark app via pixlet directly (no plugin required).
 
@@ -1929,21 +1950,7 @@ def _standalone_render_starlark_app(app_id: str) -> Tuple[bool, int, Optional[st
     if not pixlet_path:
         return False, 503, "Pixlet binary not found — install pixlet first"
 
-    magnify = plugin_config.get('magnify')
-    if magnify is None:
-        # The size DisplayManager renders at (shared defaults, double-sided
-        # applied), so the Pixlet render matches the screen it lands on
-        from src.display_geometry import logical_size
-        try:
-            width, height = logical_size(full_config)
-        except (TypeError, ValueError):
-            width, height = 64, 32
-        magnify = max(1, min(8, int(min(width / 64, height / 32))))
-    else:
-        try:
-            magnify = max(1, min(8, int(magnify)))
-        except (ValueError, TypeError):
-            magnify = 1
+    magnify = _starlark_magnify(full_config)
 
     config_file = app_dir / 'config.json'
     app_config: Dict[str, Any] = {}

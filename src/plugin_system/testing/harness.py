@@ -535,6 +535,9 @@ def check_scale_up(results: List[RenderResult],
     for r in results:
         if r.image is None or r.error is not None:
             continue
+        # "Nothing to show" has no size: the controller skips this turn.
+        if r.display_returned is False:
+            continue
         check_x = r.width >= 2 * design_w
         check_y = r.height >= 2 * design_h
         if not (check_x or check_y):

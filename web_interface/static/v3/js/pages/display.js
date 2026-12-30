@@ -214,7 +214,9 @@ function showSyncRole(root) {
         position.style.display = 'none';
     } else {
         bar.classList.remove('hidden');
-        position.style.display = role === 'follower' ? '' : 'none';
+        // Both devices read their own copy: the leader to cut the follower's
+        // part of a scroll, the follower in Vegas mode.
+        position.style.display = '';
     }
     return role;
 }
