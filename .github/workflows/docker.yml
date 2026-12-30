@@ -5,7 +5,8 @@ name: Docker image
 on:
   pull_request:
     paths: ["docker/**", ".dockerignore", "requirements.txt",
-            "web_interface/requirements.txt", ".github/workflows/docker.yml"]
+            "web_interface/requirements.txt", ".github/workflows/docker.yml",
+            ".github/workflows/home-assistant.yml", "installers/**"]
   release:
     types: [published]
 
@@ -33,6 +34,27 @@ jobs:
             curl -fs -o /dev/null localhost:5000/ || { docker logs lm; exit 1; }
             docker exec lm systemctl is-active ledmatrix || { docker logs lm; exit 1; }
             docker rm -f lm
+          done
+      - name: The installers' scripts
+        run: shellcheck installers/*.sh installers/*/*.sh installers/*/*/*.sh
+      # Each with a /data as that system creates it.
+      - name: Start it as Home Assistant and Unraid do
+        run: |
+          docker build --build-arg IMAGE=ledmatrix:test -t ha installers/home-assistant/ledmatrix
+          mkdir -p "$RUNNER_TEMP/ha" "$RUNNER_TEMP/unraid"
+          echo '{}' > "$RUNNER_TEMP/ha/options.json"
+          sudo chown -R 0:0 "$RUNNER_TEMP/ha"
+          sudo chown 99:100 "$RUNNER_TEMP/unraid"
+          docker run -d --name ha -v "$RUNNER_TEMP/ha:/data" -p 5001:5000 ha
+          docker run -d --name unraid --user=99:100 -v "$RUNNER_TEMP/unraid:/data" -p 5002:5000 ledmatrix:test
+          for system in ha:5001 unraid:5002; do
+            name=${system%:*}
+            for _ in $(seq 30); do
+              curl -fs -o /dev/null "localhost:${system#*:}/" && break
+              sleep 2
+            done
+            curl -fs -o /dev/null "localhost:${system#*:}/" || { docker logs "$name"; exit 1; }
+            docker exec "$name" systemctl is-active ledmatrix || { docker logs "$name"; exit 1; }
           done
 
   publish:
@@ -64,3 +86,14 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             -f docker/Dockerfile "${tags[@]}" .
+
+  # Home Assistant offers what is on this branch, so only finished releases.
+  home-assistant:
+    name: Home Assistant app
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/home-assistant.yml
+    with:
+      version: ${{ github.event.release.tag_name }}
