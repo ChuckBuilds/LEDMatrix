@@ -4,18 +4,19 @@ WLED shows our pictures but never answers them, so the web interface asks it
 over HTTP: https://kno.wled.ge/interfaces/json-api/. Written for WLED 16.
 """
 
+import contextlib
 import copy
+import http.client
 import json
 import re
-import time
+import socket
+import threading
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
-
-import requests
-import urllib3
 
 from src.display_geometry import compose_pixel_mapper_config
 from src.frame_stream.devices import running_wled
 
+HTTP_PORT = 80
 TIMEOUT = (2, 4)  # seconds to connect, and for each part of the answer
 MAX_ANSWER = 256 * 1024
 MAX_SECONDS = 10.0  # for a whole answer that arrives bit by bit
@@ -74,31 +75,48 @@ def _ask(address: str, path: str, send: Optional[Dict[str, Any]] = None,
     """WLED's answer. Redirects are not followed: only this device is asked."""
     if not re.fullmatch(r'[A-Za-z0-9._-]+', address):
         raise WledError(f"{address} is not an address.")
-    url = f'http://{address}/json/{path}'
-    end = time.monotonic() + MAX_SECONDS
+    # WLED has no HTTPS. Only display settings go over it, no passwords.
+    connection = http.client.HTTPConnection(address, HTTP_PORT, timeout=timeout[0])
+    late = threading.Event()
+    timer = None
     try:
-        with requests.Session() as session:
-            session.trust_env = False  # a proxy can't reach the home network
-            # WLED has no HTTPS. Only display settings go over it, no passwords.
-            answer = session.request('GET' if send is None else 'POST', url, json=send,  # nosemgrep
-                                     timeout=timeout, allow_redirects=False, stream=True)
-            if answer.status_code == 401:
-                raise WledError(f"WLED at {address} is locked with a PIN. Enter the PIN in "
-                                "WLED's settings, then try again.")
-            if answer.status_code != 200:
-                raise WledError(f"{address} answered with an error ({answer.status_code}).")
-            body = b''
-            while part := answer.raw.read1(MAX_ANSWER, decode_content=True):
-                body += part
-                if len(body) > MAX_ANSWER:
-                    raise WledError(f"{address} sent an answer that is too long.")
-                if time.monotonic() > end:
-                    raise WledError(f"{address} answers too slowly.")
-            found = json.loads(body)
-    except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as e:
-        raise WledError(f"{address} can't be reached over HTTP.") from e
+        connection.connect()
+        sock = connection.sock
+        sock.settimeout(timeout[1])
+
+        def cut() -> None:
+            # The timeout above starts anew with every byte, so something that
+            # answers slowly enough would never end.
+            late.set()
+            with contextlib.suppress(OSError):  # over at the same moment
+                sock.shutdown(socket.SHUT_RDWR)
+        timer = threading.Timer(MAX_SECONDS, cut)
+        timer.daemon = True
+        timer.start()
+        connection.request('GET' if send is None else 'POST', f'/json/{path}',
+                           None if send is None else json.dumps(send).encode(),
+                           {'Content-Type': 'application/json'})
+        answer = connection.getresponse()
+        if answer.status == 401:
+            raise WledError(f"WLED at {address} is locked with a PIN. Enter the PIN in "
+                            "WLED's settings, then try again.")
+        if answer.status != 200:
+            raise WledError(f"{address} answered with an error ({answer.status}).")
+        body = answer.read(MAX_ANSWER + 1)
+        if late.is_set():
+            raise WledError(f"{address} answers too slowly.")
+        if len(body) > MAX_ANSWER:
+            raise WledError(f"{address} sent an answer that is too long.")
+        found = json.loads(body)
+    except (http.client.HTTPException, OSError) as e:
+        raise WledError(f"{address} answers too slowly." if late.is_set()
+                        else f"{address} can't be reached over HTTP.") from e
     except (ValueError, RecursionError) as e:
         raise WledError(f"{address} sent an answer that can't be read.") from e
+    finally:
+        if timer:
+            timer.cancel()
+        connection.close()
     if not isinstance(found, dict):
         raise WledError(f"{address} sent an answer that can't be read.")
     return found
