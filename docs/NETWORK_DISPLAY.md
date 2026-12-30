@@ -10,14 +10,14 @@ the finished picture.
 | One Pi that does everything | The [normal installation](../README.md#installation-steps). Nothing on this page applies, and nothing changes unless you turn it on |
 | Plugins on a PC, NAS or home server, panels on a Pi | This page, with the [Docker image](DOCKER.md) on the server |
 | Plugins on one Pi, panels on another | This page; both have a normal installation |
+| Plugins on a server, panels on an ESP32 board | [WLED.md](WLED.md) |
 | Plugins on another computer, and a Pi that does nothing but show the picture | This page, with the [display-only installation](#a-pi-that-only-shows-the-picture) on the Pi |
 | One scrolling picture across two Pis | Multi-Display Sync on the Display tab, not this |
 
 One server sends to one display, or to [several](#several-displays). A display is a Pi with either a normal
 LEDMatrix installation whose panels already work (tested on a Pi 4) or the
-display-only one (tested on a Pi Zero W). Pictures have only been tested on
-LEDMatrix displays so far. Other DDP receivers, such as WLED, should understand
-them but have not been tried.
+display-only one (tested on a Pi Zero W), or an ESP32 board with
+[WLED](WLED.md). Other DDP receivers should work but have not been tried.
 
 ## Set it up
 
@@ -60,7 +60,7 @@ machine, says how it is going:
 | --- | --- |
 | The display at ... is showing the picture | It works |
 | The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
-| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix |
+| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
 | Not running yet | The display service hasn't started with these settings |
