@@ -505,4 +505,4 @@ everything else through `_reinstall_with_rollback()`.
 | Add a web UI tab or control | `templates/v3/base.html`, the tab's partial, `pages_v3.py` |
 | Vegas scroll | [`src/vegas_mode/coordinator.py`](../src/vegas_mode/coordinator.py) |
 | Installer or permissions | [`first_time_install.sh`](../first_time_install.sh), [`scripts/install/`](../scripts/install/), [PERMISSIONS.md](PERMISSIONS.md) |
-| Work without a Pi | [DEV_PREVIEW.md](DEV_PREVIEW.md), [EMULATOR_SETUP_GUIDE.md](EMULATOR_SETUP_GUIDE.md), [HOW_TO_RUN_TESTS.md](HOW_TO_RUN_TESTS.md) |
+| Work without a Pi | [DEV_PREVIEW.md](DEV_PREVIEW.md), [HOW_TO_RUN_TESTS.md](HOW_TO_RUN_TESTS.md) |

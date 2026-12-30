@@ -1,356 +1,184 @@
-# Plugin Configuration Guide
+# Plugin settings
 
-## Overview
+How a plugin gets its settings form, what the form supports, and what happens when
+someone saves it. For plugin authors; to change the settings of a plugin you use, open
+its tab in the web interface ([WEB_INTERFACE_GUIDE.md](WEB_INTERFACE_GUIDE.md)).
 
-The LEDMatrix system uses a plugin-based architecture where each plugin manages its own configuration. This guide explains the configuration structure, how to configure plugins via the web interface, and advanced configuration options.
+## The short version
 
-## Quick Start
-
-1. **Install a plugin** from the Plugin Store in the web interface
-2. **Navigate to the plugin's configuration tab** (automatically created when installed)
-3. **Configure settings** using the auto-generated form
-4. **Save configuration**; the running display applies it without a restart
-
-For detailed information, see the sections below.
-
-## Configuration Structure
-
-### Core System Configuration
-
-The main configuration file (`config/config.json`) holds the system settings and one
-section per plugin. A shortened example (every key is in
-[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md)):
-
-```json
-{
-    "web_display_autostart": true,
-    "schedule": {
-        "enabled": true,
-        "start_time": "07:00",
-        "end_time": "23:00"
-    },
-    "timezone": "America/Chicago",
-    "location": {
-        "city": "Dallas",
-        "state": "Texas",
-        "country": "US"
-    },
-    "display": {
-        "hardware": {
-            "rows": 32,
-            "cols": 64,
-            "chain_length": 2,
-            "parallel": 1,
-            "brightness": 90,
-            "hardware_mapping": "adafruit-hat",
-            "scan_mode": 0,
-            "pwm_bits": 9,
-            "pwm_dither_bits": 1,
-            "pwm_lsb_nanoseconds": 130,
-            "disable_hardware_pulsing": false,
-            "inverse_colors": false,
-            "show_refresh_rate": false,
-            "limit_refresh_rate_hz": 100
-        },
-        "runtime": {
-            "gpio_slowdown": 3
-        },
-        "display_durations": {
-            "clock-simple": 30
-        }
-    },
-    "plugin_system": {
-        "plugins_directory": "plugin-repos"
-    }
-}
-```
-
-### Configuration Sections
-
-#### 1. System Settings
-- **web_display_autostart**: Enable web interface auto-start
-- **schedule**: Display schedule settings
-- **timezone**: System timezone
-- **location**: Default location for location-based plugins
-
-#### 2. Display Hardware
-- **hardware**: LED matrix hardware configuration
-- **runtime**: Runtime display settings
-- **display_durations**: How long each display mode shows (in seconds)
-
-#### 3. Plugin System
-- **plugin_system**: Plugin system configuration
-  - **plugins_directory**: Directory where plugins are stored (the only one the loader scans)
-  - `auto_discover`, `auto_load_enabled`, `development_mode` may still appear in
-    older configs; nothing reads them (see [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#plugin_system))
-
-## Plugin Configuration
-
-### Plugin Discovery
-
-Plugins are automatically discovered from the `plugin-repos` directory. Each plugin should have:
-- `manifest.json`: Plugin metadata
-- `config_schema.json`: The plugin's settings, which the web interface turns into a form
-- `manager.py`: Plugin implementation
-- `requirements.txt`: Plugin dependencies
-
-### Plugin Configuration in config.json
-
-Plugins are configured by adding their plugin ID as a top-level key in the config:
-
-```json
-{
-    "ledmatrix-weather": {
-        "enabled": true,
-        "location_city": "Dallas",
-        "update_interval": 1800
-    },
-    "ledmatrix-stocks": {
-        "enabled": true,
-        "symbols": ["AAPL", "GOOGL", "MSFT"],
-        "update_interval": 600
-    }
-}
-```
-
-How often the core calls a plugin's `update()`: the plugin's
-`get_update_interval()` if it returns a number, else `update_interval` in the
-plugin's `manifest.json`, else `update_interval` in its `config.json` section
-as above, else 60 seconds. A config `update_interval` therefore only sets the
-scheduler's cadence for a plugin whose manifest does not; plugins that expose
-it in their config schema typically also honour it themselves inside
-`update()`. See [PLUGIN_API_REFERENCE.md](PLUGIN_API_REFERENCE.md#get_update_interval---optionalfloat).
-
-### Plugin Display Durations
-
-Add plugin display modes to the `display_durations` section:
-
-```json
-{
-    "display": {
-        "display_durations": {
-            "calendar": 30,
-            "weather": 30,
-            "weather_forecast": 30,
-            "stocks": 30,
-            "stock_news": 20
-        }
-    }
-}
-```
-
-## Migration from Old Configuration
-
-### Removed Sections
-
-The following configuration sections have been removed as they are now handled by plugins:
-
-- All sports manager configurations (NHL, NBA, NFL, etc.)
-- Weather manager configuration
-- Stock manager configuration
-- News manager configuration
-- Music manager configuration
-- All other content manager configurations
-
-### What Remains
-
-Only core system components remain in the main configuration:
-- Display hardware settings
-- Schedule settings
-- Plugin system settings
-
-## Plugin Development
-
-### Plugin Structure
-
-Each plugin should follow this structure:
-
-```
-plugin-repos/
-└── my-plugin/
-    ├── manifest.json
-    ├── manager.py
-    ├── requirements.txt
-    └── README.md
-```
-
-### Plugin Manifest
-
-```json
-{
-    "id": "my-plugin",
-    "name": "My Plugin",
-    "version": "1.0.0",
-    "description": "Plugin description",
-    "author": "Your Name",
-    "entry_point": "manager.py",
-    "class_name": "MyPlugin",
-    "display_modes": ["my_plugin"],
-    "compatible_versions": [">=3.9.0"]
-}
-```
-
-The Plugin Store refuses a manifest that lacks any of `id`, `name`,
-`class_name` or `display_modes` (`store_install.py`); the loader itself
-needs `class_name`. `version` is not required, but the store compares it
-with the registry's `latest_version` to offer updates, so set it.
-`entry_point` defaults to `manager.py` if omitted. The config schema is not
-named in the manifest: it is always the file `config_schema.json` in the
-plugin directory. The `class_name` value must match the actual class
-defined in the entry point file **exactly** (case-sensitive, no spaces);
-otherwise the loader fails with a `PluginError` ("Class ... not found in
-module") at load time.
-
-### Plugin Manager Class
-
-```python
-from src.plugin_system.base_plugin import BasePlugin
-
-class MyPlugin(BasePlugin):
-    def __init__(self, plugin_id, config, display_manager, cache_manager, plugin_manager):
-        super().__init__(plugin_id, config, display_manager, cache_manager, plugin_manager)
-        # self.config, self.display_manager, self.cache_manager,
-        # self.plugin_manager, self.logger, and self.enabled are
-        # all set up by BasePlugin.__init__.
-
-    def update(self):
-        """Fetch/update data. Called based on update_interval."""
-        pass
-
-    def display(self, force_clear=False):
-        """Render plugin content to the LED matrix."""
-        pass
-    
-    # BasePlugin.get_display_duration() already returns
-    # self.config['display_duration'] (default 15s); override it only to
-    # vary the duration with the content.
-    def get_display_duration(self):
-        return self.config.get('display_duration', 30)
-```
-
-### Dynamic Duration Configuration
-
-Plugins that render multi-step content (scrolling leaderboards, tickers, etc.) can opt-in to dynamic durations so the display controller waits for a full cycle.
-
-```json
-{
-    "football-scoreboard": {
-        "enabled": true,
-        "dynamic_duration": {
-            "enabled": true,
-            "max_duration_seconds": 240
-        }
-    },
-    "display": {
-        "dynamic_duration": {
-            "max_duration_seconds": 180
-        }
-    }
-}
-```
-
-- Set `dynamic_duration.enabled` per plugin to toggle the behaviour.
-- Optional `dynamic_duration.max_duration_seconds` on the plugin sets a cap of its own. The smaller of that and the global cap (`display.dynamic_duration.max_duration_seconds`, default 180s) counts, so in the example above the plugin gets 180 seconds. A plugin whose normal display duration is longer than the cap keeps that duration.
-- Plugins should override `supports_dynamic_duration()`, `is_cycle_complete()`, and `reset_cycle_state()` (see `BasePlugin`) to control when a cycle completes.
-
-## Configuration Tabs
-
-Each installed plugin automatically gets its own dedicated configuration tab in the web interface. This provides a clean, organized way to configure plugins.
-
-### Accessing Plugin Configuration
-
-1. Navigate to the **Plugin Manager** tab to see all installed plugins
-2. Click the **Configure** button on any plugin card, or
-3. Click directly on the plugin's tab button in the navigation bar
-
-### Auto-Generated Forms
-
-Configuration forms are automatically generated from each plugin's `config_schema.json`:
-
-- **Boolean** → Toggle switch
-- **Number/Integer** → Number input with min/max validation
-- **String** → Text input with length constraints
-- **Array** → Comma-separated input
-- **Enum** → Dropdown menu
-
-### Configuration Features
-
-- **Type-safe inputs**: Form inputs match JSON Schema types
-- **Default values**: Fields show current values or schema defaults
-- **Real-time validation**: Input constraints enforced (min, max, maxLength, etc.)
-- **Help text**: Each field shows description from schema
-
-For more details, see [Plugin Configuration Tabs](PLUGIN_CONFIGURATION_TABS.md).
-
-For information about how core properties (enabled, display_duration, live_priority) are handled, see [Core Plugin Properties](PLUGIN_CONFIG_CORE_PROPERTIES.md).
-
-## Schema Validation
-
-The configuration system uses JSON Schema Draft-07 for validation:
-
-- **Pre-save validation**: Invalid configurations are rejected before saving
-- **Automatic defaults**: Default values extracted from schemas
-- **Error messages**: Clear error messages show exactly what's wrong
-- **Reliable loading**: Schema loading with caching and fallback paths
-- **Core properties handling**: System-managed properties (`enabled`, `display_duration`, `live_priority`) are automatically handled - they don't need to be in plugin schemas and aren't validated as required fields
-
-### Schema Structure
+Put a `config_schema.json` in the plugin's directory:
 
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "enabled": {
-      "type": "boolean",
-      "default": true,
-      "description": "Enable or disable this plugin"
+    "message": {
+      "type": "string",
+      "default": "Hello!",
+      "maxLength": 50,
+      "description": "The text to show"
     },
-    "update_interval": {
+    "refresh_minutes": {
       "type": "integer",
-      "default": 3600,
-      "minimum": 60,
-      "maximum": 86400,
-      "description": "Update interval in seconds"
+      "default": 15,
+      "minimum": 1,
+      "maximum": 240,
+      "description": "How often to fetch new data"
     }
   }
 }
 ```
 
-## Best Practices
+The web interface turns it into a form on the plugin's own tab. The values are saved in
+`config/config.json` under the plugin's id, and the plugin reads them with
+`self.config.get("message", "Hello!")`.
 
-1. **Keep main config minimal**: Only include core system settings
-2. **Use plugin-specific configs**: Each plugin manages its own configuration
-3. **Document plugin requirements**: Include clear documentation for each plugin
-4. **Version control**: Keep plugin configurations in version control
-5. **Testing**: Test plugins in emulator mode before hardware deployment
-6. **Use schemas**: Always provide `config_schema.json` for your plugins
-7. **Sensible defaults**: Ensure defaults work without additional configuration
-8. **Add descriptions**: Help users understand each setting
+The file name is fixed, and no manifest field points to it. A plugin without a schema
+still gets a tab, with plain inputs for the keys already in its section of
+`config.json`, and its settings are not checked.
 
-## Troubleshooting
+## Field types
 
-### Common Issues
+| Schema | Shown as |
+|---|---|
+| `"type": "boolean"` | Switch |
+| `"type": "integer"` or `"number"` | Number input, with `minimum` and `maximum` |
+| `"type": "string"` | Text input, with `minLength` and `maxLength` |
+| `"enum": ["small", "large"]` | Dropdown |
+| `"type": "array"` of simple values | Text input, values separated by commas |
+| `"type": "object"` with `properties` | A section that folds |
+| Any field with `"x-widget"` | The widget with that name: colour picker, slider, file upload, table of rows and more |
 
-1. **Plugin not loading**: Check plugin manifest and directory structure
-2. **Configuration errors**: Validate plugin configuration against schema
-3. **Display issues**: Check display durations and plugin display methods
-4. **Performance**: Monitor plugin update intervals and resource usage
-5. **Form missing or wrong**: Verify `config_schema.json` exists in the plugin directory and is valid JSON Schema
-6. **Settings not saving**: Check validation errors and ensure all required fields are filled
+An RGB colour, as an example of an array with limits:
 
-### Debug Mode
-
-There is no config key for debug logging. Run the display with debug
-logging instead:
-
-```bash
-python3 run.py -d            # or: LEDMATRIX_DEBUG=true python3 run.py
+```json
+"color": {
+  "type": "array",
+  "items": {"type": "integer", "minimum": 0, "maximum": 255},
+  "minItems": 3,
+  "maxItems": 3,
+  "default": [255, 255, 255],
+  "x-widget": "color-picker",
+  "description": "Text colour"
+}
 ```
 
-## See Also
+### Extra keywords
 
-- [Plugin Development Guide](PLUGIN_DEVELOPMENT_GUIDE.md) - Complete development guide
-- [Plugin Configuration Tabs](PLUGIN_CONFIGURATION_TABS.md) - Configuration tabs feature
-- [Plugin API Reference](PLUGIN_API_REFERENCE.md) - API documentation
-- [Main README](../README.md) - Project overview
+| Keyword | Does |
+|---|---|
+| `x-widget` | Chooses the input. All names, and how to make your own: [widget guide](../web_interface/static/v3/js/widgets/README.md) |
+| `x-secret: true` | An API key or password: masked in the form and stored in `config/config_secrets.json`. The plugin reads it with plain `self.config.get(...)` |
+| `x-advanced: true` | Moves a top-level setting to the folded **Advanced Settings** |
+| `x-options.labels` | Nicer texts for the choices of an `enum` |
+| `x-display: "hidden"` | Keeps a key in the schema without showing it |
+| `x-propertyOrder` | A list of keys: the order of the fields, instead of the order in the file |
+
+More on `x-options`, `x-advanced` and `x-display` is in the
+[widget guide](../web_interface/static/v3/js/widgets/README.md#schema-keywords-the-form-understands).
+
+### Writing a good schema
+
+- Give every field a `description`: it is the help text users see.
+- Give every field a `default` that works. The plugin should show something useful
+  before anyone changes a setting.
+- Set limits, so a wrong value is refused in the form instead of failing on the panel.
+- Put the settings most people change first, and mark the rest `x-advanced`.
+
+## Settings every plugin has
+
+LEDMatrix handles these itself, whether or not the schema names them. The list is
+`CORE_PLUGIN_PROPERTIES` in
+[`schema_manager.py`](../src/plugin_system/schema_manager.py).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true`; `false` without a `config_schema.json` | Whether the plugin is on |
+| `display_duration` | `15` | Seconds it stays on the panel, 1 to 300 |
+| `live_priority` | `false` | Take over the panel while the plugin has live content |
+| `vegas_participation` | the plugin's own | `"scroll"`, `"pause"` or `"exclude"` in Vegas mode. See [Vegas participation](PLUGIN_API_REFERENCE.md#vegas-participation) |
+| `vegas_live` | on | Whether cards already scrolling change with the data. Only for plugins with [live Vegas elements](PLUGIN_API_REFERENCE.md#live-vegas-elements) |
+| `vegas_width_pct`, `vegas_overflow`, `vegas_max_width_screens` | none | Vegas card width as a percentage of the panel, `"rotate"` or `"truncate"` when it is too long, and the widest it may be in screens |
+
+You may put `enabled`, `display_duration` and `live_priority` in your schema, for
+example to give `display_duration` another default. Don't list them under `required`:
+LEDMatrix takes them out again when it checks the settings.
+
+### How often `update()` runs
+
+The first of these that is set: the plugin's `get_update_interval()`,
+`update_interval` in its `manifest.json`, `update_interval` in its settings, 60 seconds.
+So an `update_interval` setting only changes the schedule of a plugin whose manifest has
+none. See [`get_update_interval()`](PLUGIN_API_REFERENCE.md#get_update_interval---optionalfloat).
+
+### Staying on until everything was shown
+
+A plugin that scrolls or has several pages can ask for as much time as it needs. It
+overrides `supports_dynamic_duration()`, `is_cycle_complete()` and
+`reset_cycle_state()`, and the user can set a limit:
+
+```json
+{
+  "football-scoreboard": {
+    "dynamic_duration": {"enabled": true, "max_duration_seconds": 240}
+  },
+  "display": {
+    "dynamic_duration": {"max_duration_seconds": 180}
+  }
+}
+```
+
+The smaller of the two limits counts, here 180 seconds. A plugin whose normal
+`display_duration` is longer than the limit keeps that duration.
+
+## The tab's icon
+
+`icon` in `manifest.json` is a [Font Awesome 6 Free](https://fontawesome.com/icons)
+class, style prefix included: `"icon": "fas fa-cloud-sun"`. Without one, the tab shows a
+puzzle piece. Emoji, picture files and web addresses don't work, and a misspelled or
+Pro-only name shows as a blank space.
+
+## What happens on save
+
+1. The browser checks the form and posts it to `POST /api/v3/plugins/config`.
+2. The handler starts from the stored settings and puts the posted fields on top, so a
+   field the form doesn't show is never lost. Nested fields have dotted names, such as
+   `transition.type`.
+3. It fills in missing defaults and checks the result against the schema. If something is
+   wrong, it answers `400` with the errors and saves nothing.
+4. `x-secret` fields go to `config_secrets.json`, the rest to `config.json`. A secret
+   left masked or empty keeps its stored value. Both files are backed up and replaced in
+   one step.
+5. The display service sees the changed file within seconds and calls the plugin's
+   `on_config_change(new_config)`. No restart is needed.
+
+Other programs can post `{"plugin_id": "...", "config": {...}}` to the same address; see
+the [REST API](REST_API_REFERENCE.md#save-plugin-configuration). Settings survive
+reinstalling the plugin, because they are not in its directory.
+
+| To change | Look in |
+|---|---|
+| Loading the tab, masking secrets | [`pages_v3.py`](../web_interface/blueprints/pages_v3.py), `_load_plugin_config_partial` |
+| The form | [`plugin_config.html`](../web_interface/templates/v3/partials/plugin_config.html), `render_field` |
+| Save, read, schema and reset | [`api_v3/plugin_config.py`](../web_interface/blueprints/api_v3/plugin_config.py) |
+| Schema loading, defaults, checks | [`schema_manager.py`](../src/plugin_system/schema_manager.py) |
+| Splitting off and masking secrets | [`secret_helpers.py`](../src/web_interface/secret_helpers.py) |
+| Widgets | [`widgets/`](../web_interface/static/v3/js/widgets/README.md) |
+
+Buttons that run a script of the plugin are declared in the manifest; see
+[PLUGIN_WEB_UI_ACTIONS.md](PLUGIN_WEB_UI_ACTIONS.md).
+
+## When it doesn't work
+
+| Problem | Check |
+|---|---|
+| No tab | Is the plugin listed under **Plugin Manager**? Reload the page |
+| Plain inputs instead of a form | `config_schema.json` is in the plugin's directory and is valid JSON |
+| A field is missing or odd | It has a `type`, and its `default` has that type |
+| Saving is refused | The message names the field. Compare its value with the schema's limits |
+| The plugin ignores a change | It copies settings in `__init__` and has no `on_config_change()` |
+
+To see the form while you work on it, without a panel, use the
+[development server](DEV_PREVIEW.md). Wrong or broken settings files are covered in
+[Troubleshooting](TROUBLESHOOTING.md#settings-problems).

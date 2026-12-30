@@ -280,7 +280,7 @@ frames stalled), the first window after one (the recovery), and otherwise once
 every 5 minutes per scroller as a heartbeat, so silence means stopped rather
 than fine. Every window is logged at DEBUG: to see them all, run the display
 with `-d` or `LEDMATRIX_DEBUG=true` (see
-[CONFIG_DEBUGGING.md](CONFIG_DEBUGGING.md#enable-debug-logging)).
+[Troubleshooting](TROUBLESHOOTING.md#enable-debug-logging)).
 
 ```bash
 journalctl -u ledmatrix --since "-10min" --no-pager | grep "Scroll frame stats"

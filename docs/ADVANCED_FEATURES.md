@@ -203,7 +203,7 @@ Override Vegas behavior for specific plugins:
 | `vegas_max_width_screens` | number of screens | The widest its card may be |
 
 These are core-owned settings (see
-[PLUGIN_CONFIG_CORE_PROPERTIES.md](PLUGIN_CONFIG_CORE_PROPERTIES.md)): every
+[PLUGIN_CONFIGURATION_GUIDE.md](PLUGIN_CONFIGURATION_GUIDE.md#settings-every-plugin-has)): every
 plugin accepts them whether or not its own schema lists them. Set them in
 the plugin's section of config.json, in the web UI's **Config Editor**
 tab.

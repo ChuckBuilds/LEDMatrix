@@ -2,7 +2,7 @@
 
 ``LEDMatrixWidgets.loadPluginWidget`` (static/v3/js/widgets/plugin-loader.js)
 has always fetched ``/static/plugin-widgets/<plugin>/<widget>.js``, and
-docs/widget-guide.md has always documented that path, but nothing served it --
+the widget guide has always documented that path, but nothing served it --
 so a plugin could declare a widget, ship the file, and still never load it.
 soccer-scoreboard has shipped exactly that since August.
 

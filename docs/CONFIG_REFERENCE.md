@@ -265,7 +265,7 @@ Every installed plugin stores its settings under a top-level key equal to
 its plugin id (the template ships one for the bundled `web-ui-info`
 plugin). The shape of each block is defined by that plugin's
 `config_schema.json`; common keys are `enabled` and `display_duration`.
-See [PLUGIN_CONFIG_CORE_PROPERTIES.md](PLUGIN_CONFIG_CORE_PROPERTIES.md).
+See [PLUGIN_CONFIGURATION_GUIDE.md](PLUGIN_CONFIGURATION_GUIDE.md#settings-every-plugin-has).
 
 ## `config/config_secrets.json`
 

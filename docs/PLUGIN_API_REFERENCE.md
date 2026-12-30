@@ -349,7 +349,7 @@ Declare the plugin's default in `manifest.json`:
 
 The user can override it per plugin with `vegas_participation` in that
 plugin's config section (it is one of the core-owned properties, see
-[PLUGIN_CONFIG_CORE_PROPERTIES.md](PLUGIN_CONFIG_CORE_PROPERTIES.md)).
+[PLUGIN_CONFIGURATION_GUIDE.md](PLUGIN_CONFIGURATION_GUIDE.md#settings-every-plugin-has)).
 Vegas resolves it in this order:
 
 1. the user's `vegas_participation` config value;
