@@ -18,7 +18,9 @@ tickers matter most to you, use a Pi ([NETWORK_DISPLAY.md](NETWORK_DISPLAY.md)).
 - Up to four HUB75 panels, the most WLED drives, with a 5 V power supply that is strong enough for them. Don't run
   panels from the computer's USB port.
 - A computer with Chrome or Edge, and a USB data cable.
-- LEDMatrix on a server: see [DOCKER.md](DOCKER.md).
+- LEDMatrix on a server: see [DOCKER.md](DOCKER.md). Skip its first step, which is
+  for a Pi, and use the board's address where it asks for the Pi's. A Pi with
+  LEDMatrix can be the server too.
 
 ## 1. Install WLED
 
@@ -40,7 +42,8 @@ type and save. This has to be done once by hand; LEDMatrix can do the rest.
 
 ## 3. Point LEDMatrix at it
 
-In LEDMatrix's web interface, on the **Display** tab:
+In LEDMatrix's web interface, on the **Display** tab (on a Pi, first choose "Runs
+plugins and sends the picture to a network display"; Docker has only this):
 
 | Setting | Value |
 | --- | --- |
