@@ -221,8 +221,9 @@ def settings_search_index():
 
         container = in_container()
         # The Display tab hides the settings of panels that aren't used.
-        no_panels = is_network(pages_v3.config_manager.load_config()
-                               if pages_v3.config_manager else {})
+        config = pages_v3.config_manager.load_config() if pages_v3.config_manager else {}
+        receiver = (config.get('display') or {}).get('receiver') or {}
+        no_panels = is_network(config) and not receiver.get('enabled')
         sig = (container, no_panels, *plugin_ids)
         if _SEARCH_INDEX_CACHE['sig'] == sig and _SEARCH_INDEX_CACHE['fields'] is not None:
             return jsonify({'fields': _SEARCH_INDEX_CACHE['fields']})
