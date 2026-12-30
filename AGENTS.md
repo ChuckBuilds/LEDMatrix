@@ -20,7 +20,7 @@ commands, use its one-file
   it on, and saved settings keep their names
 - Never commit `config/config.json`, `config/config_secrets.json` or a real key
 - How the parts fit together: `docs/ARCHITECTURE.md`. Branch names, commits and
-  review: `CONTRIBUTING.md`
+  review: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Project Structure
 - `src/plugin_system/` — Plugin loader, manager, store manager, base plugin class
