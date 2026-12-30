@@ -54,7 +54,8 @@ def answer(**display):
 
 def test_the_display_says_what_it_is_and_which_version(monkeypatch):
     monkeypatch.setattr(status, "__version__", "3.11.0")
-    assert answer(model="Raspberry Pi 3 Model B")["device"] == "pi-3"
+    known = answer(model="Raspberry Pi 3 Model B")
+    assert (known["device"], known["address"]) == ("pi-3", "pi")
     assert "device" not in answer()
     assert "update" not in answer(version="3.11.0")["message"]
     assert "3.10.0 and this one 3.11.0: update the display" in answer(version="3.10.0")["message"]
@@ -77,6 +78,8 @@ def test_a_silent_pi_gets_advice_that_fits():
 def test_the_scroll_step_setting():
     assert network_scroll_step(config(type="network", scroll_step=1)) == 1
     assert network_scroll_step(config(type="panels", scroll_step=1)) is None
+    # The panels here set the pace; the Display tab hides the setting.
+    assert network_scroll_step(config(type="panels_and_network", scroll_step=1)) is None
     for bad in (0, 7, "x", True):
         assert network_scroll_step(config(type="network", scroll_step=bad)) is None
         with pytest.raises(ValueError, match="scroll_step"):
