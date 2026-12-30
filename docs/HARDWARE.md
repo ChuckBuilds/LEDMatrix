@@ -73,9 +73,9 @@ chain for each row gives the steadiest picture.
 
 | Part | For |
 |---|---|
-| [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | One or two panels, with room to spare |
-| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One panel, not at full brightness |
-| 5 V, 15 A or more, with screw terminals | Three panels or more |
+| [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | One or two panels whatever they show; up to six with ordinary screens |
+| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One or two panels with ordinary screens, but not with a Pi 5 |
+| 5 V, 15 A, with screw terminals | Three panels, whatever they show. For more panels, see the table below |
 | A USB power supply for the Pi | Only when your adapter board doesn't power the Pi. The Adafruit Bonnet does |
 
 It must be **5 V**: 12 V destroys the panels. More amps than you need do no harm; the
@@ -83,19 +83,32 @@ panels take only what they use.
 
 **How many amps?**
 
-> **4 A for each panel + 2 A for the Pi**
+> To be safe whatever is shown: **4 A for each panel + 2 A for the Pi**
 
-| Panels (64x32, 64x64 or 96x48) | Worst case | Buy |
-|---|---|---|
-| 1 | 6 A | 10 A |
-| 2 | 10 A | 10 A |
-| 3 | 14 A | 15 A |
-| 4 | 18 A | 20 A |
-| 6 | 26 A | 30 A |
+| Panels (64x32, 64x64 or 96x48) | Always enough | Ordinary screens use at most about | Can get by with |
+|---|---|---|---|
+| 1 | 10 A (6 A needed) | 2.5 A | 4 A |
+| 2 | 10 A | 3.5 A | 5 A |
+| 3 | 15 A (14 A needed) | 4.5 A | 8 A |
+| 4 | 20 A (18 A needed) | 6 A | 10 A |
+| 6 | 30 A (26 A needed) | 8 A | 10 A |
 
-That is enough for an all white picture at full brightness, so no setting and no plugin can
-overload it. For another panel, use the maximum its maker states instead of 4 A. For a Pi 5,
-count 5 A, or give it its own supply.
+**You can go smaller.** "Always enough" assumes the worst: every dot white, at 100% brightness.
+LEDMatrix hardly ever looks like that. Scores, clocks and weather are mostly black: of 744
+pictures from our plugins, a typical one needs 7% of the power of an all white one, and the
+brightest 28%. So a smaller supply often works fine.
+
+What you risk with a smaller one: when something bright does come up, such as a photo, an
+album cover or a white background, the picture can dim or flicker, or the Pi can restart.
+That is a nuisance, not a danger, with a supply that protects itself against overload, as
+those of known brands do. Lowering the brightness helps a lot.
+
+If you are buying anyway, buy "always enough". If you already have a smaller one, try it. The
+**Display** tab works this out for your panels and brightness (from the release after v3.10.0).
+
+A panel 128 dots wide counts as two, one 256 wide as four. If a panel's maker states its maximum, use that instead
+of 4 A. For a Pi 5, count 5 A instead of 2 A (and 1.5 A more
+in the last two columns), or give it its own supply.
 
 With three panels or more, run the power cables from the supply straight to the panels, not
 through the Bonnet's round socket: its maker states no limit for it, and suggests a 4 A
@@ -121,13 +134,13 @@ light(brightness) = ((brightness + 16) / 116)³
   |---|---|---|---|---|---|
   | Light, and so amps | 100% | 76% | 57% | 41% | 18% |
 
-- **Picture** is how much of it is lit: 1 for all white. Scores and clocks on black are
-  far below that.
+- **Picture** is how much light it has: 1 for all white, 0.07 for a typical LEDMatrix
+  screen, 0.28 for the brightest of our plugins' test pictures and screenshots.
 - **Pi:** a Pi 4 takes 0.6 A when idle and about 1.25 A at most
   ([Raspberry Pi](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#power-supply)).
 
-Two panels at 80%, all white, with a Pi 4: 2 x 4 x 0.57 + 1.25 = 5.8 A. This is calculated,
-not measured. Buy for the worst case all the same: someone will turn the brightness up.
+Two panels at 80% with a Pi 4: all white, 2 x 4 x 0.57 + 1.25 = 5.8 A; a typical screen,
+2 x 4 x 0.57 x 0.07 + 1.25 = 1.6 A. All of this is calculated, not measured.
 </details>
 
 **Too weak?** The picture dims or the Pi restarts when it gets bright. The **Tools** tab says
