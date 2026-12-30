@@ -177,7 +177,6 @@ Renders as: Dropdown select
       "description": "Display mode"
     }
   },
-  "required": ["enabled"],
   "additionalProperties": false
 }
 ```
@@ -258,9 +257,8 @@ If your plugin doesn't have a config schema:
 ## Beyond the Basic Types
 
 Nested objects (rendered as collapsible sections), `x-widget` widgets such as
-`color-picker` and `file-upload`, and more are supported; see
-[PLUGIN_CONFIGURATION_GUIDE.md](PLUGIN_CONFIGURATION_GUIDE.md) and
-`web_interface/static/v3/js/widgets/README.md`.
+`color-picker` and `file-upload`, and more are supported; see the
+[widget guide](../web_interface/static/v3/js/widgets/README.md).
 
 ## Example Plugins
 

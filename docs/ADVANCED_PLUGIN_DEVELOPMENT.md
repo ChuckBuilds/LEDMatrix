@@ -56,6 +56,7 @@ from src.common.scroll_helper import ScrollHelper
 
 def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
+    self.enable_scrolling = True  # without this, display() is called once a second
     self.scroll_helper = ScrollHelper(
         self.display_manager.width, self.display_manager.height, self.logger)
     self.scroll_settings = scroll_config.configure(
@@ -77,6 +78,7 @@ def display(self, force_clear=False):
     if force_clear or self.scroll_helper.cached_image is None:
         self._build_scroll_image(
             "This is a long scrolling message that needs to scroll across the display...")
+        self.scroll_helper.reset_scroll()
 
     # Mark as scrolling (calling it every frame is fine)
     self.display_manager.set_scrolling_state(
@@ -173,7 +175,7 @@ def update(self):
     # Automatically uses appropriate cache duration for weather data
     cached = self.cache_manager.get_cached_data_with_strategy(
         cache_key,
-        data_type="weather"
+        data_type="weather_current"
     )
     
     if cached:
@@ -564,12 +566,11 @@ def test_plugin_caching():
 
 ```python
 def test_error_handling():
-    display_manager = MockDisplayManager()
-    cache_manager = MockCacheManager()
-    plugin = MyPlugin("my-plugin", config, display_manager, cache_manager, plugin_manager)
+    plugin = MyPlugin("my-plugin", {"enabled": True}, MockDisplayManager(),
+                      MockCacheManager(), Mock())
     
     # Simulate API error
-    with patch('plugin._fetch_from_api', side_effect=Exception("API Error")):
+    with patch.object(plugin, '_fetch_from_api', side_effect=requests.ConnectionError):
         plugin.update()
         # Verify plugin handles error gracefully
         assert plugin.data is not None or hasattr(plugin, 'error_state')
@@ -585,11 +586,11 @@ Plugins can communicate with each other through the Plugin Manager.
 
 ```python
 def update(self):
-    # Get weather data from weather plugin
-    weather_plugin = self.plugin_manager.get_plugin("weather")
-    if weather_plugin and hasattr(weather_plugin, 'current_temp'):
-        self.weather_temp = weather_plugin.current_temp
-        self.logger.info(f"Got temperature from weather plugin: {self.weather_temp}")
+    # Use the plugin's id, as in its manifest. Its attributes are its own
+    # business and can change, so check before you read one.
+    other = self.plugin_manager.get_plugin("other-plugin")
+    if other and hasattr(other, 'shared_data'):
+        self.temperature = other.shared_data.get('temperature')
 ```
 
 ### Checking Plugin Status
@@ -598,7 +599,7 @@ def update(self):
 def update(self):
     # get_enabled_plugins() was removed in 3.8.0 — check the instance's
     # `enabled` flag instead
-    weather_plugin = self.plugin_manager.get_plugin("weather")
+    weather_plugin = self.plugin_manager.get_plugin("ledmatrix-weather")
     if weather_plugin is not None and weather_plugin.enabled:
         # Use weather data
         pass
@@ -608,8 +609,8 @@ def update(self):
 
 ```python
 class MyPlugin(BasePlugin):
-    def __init__(self, ...):
-        super().__init__(...)
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.shared_data = {}  # Data accessible to other plugins
     
     def update(self):
@@ -634,8 +635,8 @@ Implement live priority to automatically take over the display when your plugin 
 
 ```python
 class MyPlugin(BasePlugin):
-    def __init__(self, ...):
-        super().__init__(...)
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         # Enable live priority in config
         # "live_priority": true
     
@@ -698,8 +699,8 @@ Implement dynamic duration to extend display time until content cycle completes.
 
 ```python
 class MyPlugin(BasePlugin):
-    def __init__(self, ...):
-        super().__init__(...)
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.current_step = 0
         self.total_steps = 5
     
@@ -730,46 +731,19 @@ class MyPlugin(BasePlugin):
 
 ### Scrolling Content Example
 
+Take the [scrolling example above](#basic-scrolling-implementation) and tell core when the
+text has passed once:
+
 ```python
 class ScrollingPlugin(BasePlugin):
-    def __init__(self, ...):
-        super().__init__(...)
-        self.scroll_position = 0
-        self.scroll_complete = False
-    
     def supports_dynamic_duration(self) -> bool:
         return True
-    
+
     def is_cycle_complete(self) -> bool:
-        """Return True when scrolling is complete."""
-        return self.scroll_complete
-    
+        return self.scroll_helper.is_scroll_complete()
+
     def reset_cycle_state(self) -> None:
-        """Reset scroll state."""
-        self.scroll_position = 0
-        self.scroll_complete = False
-    
-    def display(self, force_clear=False):
-        if force_clear:
-            self.display_manager.clear()
-            self.reset_cycle_state()
-        
-        # Scroll content
-        text = "Long scrolling message..."
-        text_width = self.display_manager.get_text_width(text, self.display_manager.regular_font)
-        
-        if self.scroll_position < -text_width:
-            # Scrolling complete
-            self.scroll_complete = True
-        else:
-            self.display_manager.clear()
-            self.display_manager.draw_text(
-                text,
-                x=self.scroll_position,
-                y=16
-            )
-            self.display_manager.update_display()
-            self.scroll_position -= 2
+        self.scroll_helper.reset_scroll()
 ```
 
 ---
@@ -778,6 +752,6 @@ class ScrollingPlugin(BasePlugin):
 
 - [Plugin API Reference](PLUGIN_API_REFERENCE.md) - Complete API documentation
 - [Plugin Development Guide](PLUGIN_DEVELOPMENT_GUIDE.md) - Development workflow
-- [Plugin Architecture Spec](PLUGIN_ARCHITECTURE_SPEC.md) - System architecture
+- [Plugin Architecture Spec](PLUGIN_ARCHITECTURE_SPEC.md) - The original design (historical)
 - [BasePlugin Source](../src/plugin_system/base_plugin.py) - Base class implementation
 

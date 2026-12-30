@@ -107,6 +107,17 @@ accepts both, but the store flags the old spelling as deprecated
 - New route: `POST /api/v3/plugins/install-from-zip`.
 - New module: `src.plugin_system.plugin_zip`.
 
+### Fixed: small problems found while checking the documentation
+
+- Multi-display sync: **Follower Position** is now shown on the leader too. Each
+  device uses its own copy, and the leader's could not be set.
+- Starlark: Force Render drew at the smallest size when **Magnify** was 0
+  (automatic).
+- The one-shot installer renames an existing `~/LEDMatrix` that has no git data,
+  such as one made from a ZIP file, instead of deleting it with its settings.
+- Plugin check: a plugin that says it has nothing to show no longer fails for
+  leaving a large panel empty.
+
 ## 3.10.0
 
 Visual editing. The Layout Editor moves, recolours and hides what existing

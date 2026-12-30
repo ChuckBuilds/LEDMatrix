@@ -2201,7 +2201,7 @@ else
     # Get primary IP for web UI access
     PRIMARY_IP=""
     if command -v hostname >/dev/null 2>&1; then
-        PRIMARY_IP=$(hostname -I 2>/dev/null | awk '{print $1}' | grep -v '^$' || echo "")
+        PRIMARY_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -m1 '\.' || echo "")
     fi
     
     if [ -n "$PRIMARY_IP" ] && [ "$PRIMARY_IP" != "127.0.0.1" ] && [ "$PRIMARY_IP" != "192.168.4.1" ]; then
