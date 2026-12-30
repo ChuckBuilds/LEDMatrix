@@ -179,14 +179,6 @@ def test_the_first_start_sets_up_a_network_display(image):
     assert list((data / "python" / "lib").glob("python3.*/site-packages"))
 
 
-def test_the_temporary_folder_is_on_the_volume_and_starts_empty(image):
-    app, data = image
-    supervisor.prepare(app, data, {})
-    (data / "tmp" / "half a plugin").mkdir()
-    supervisor.prepare(app, data, {})
-    assert list((data / "tmp").iterdir()) == []
-
-
 def test_an_update_keeps_what_is_yours(image):
     app, data = image
     supervisor.prepare(app, data, {})
@@ -225,3 +217,11 @@ def test_backups_are_kept_on_the_volume(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv("LEDMATRIX_CONTAINER", "1")
     assert api_v3._resolve_backup_export_dir() == tmp_path / "app" / "config" / "backups" / "exports"
     assert "will delete" not in caplog.text
+
+
+def test_the_temporary_folder_is_on_the_volume_and_starts_empty(image):
+    app, data = image
+    supervisor.prepare(app, data, {})
+    (data / "tmp" / "half a plugin").mkdir()
+    supervisor.prepare(app, data, {})
+    assert list((data / "tmp").iterdir()) == []
