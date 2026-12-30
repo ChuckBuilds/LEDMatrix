@@ -1,6 +1,0 @@
-<?xml version="1.0"?>
-<CommunityApplications>
-  <Profile>LEDMatrix shows sports scores, weather, stocks, music and more on LED panels.</Profile>
-  <Icon>https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/installers/home-assistant/ledmatrix/icon.png</Icon>
-  <WebPage>https://github.com/ChuckBuilds/LEDMatrix</WebPage>
-</CommunityApplications>
