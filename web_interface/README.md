@@ -22,7 +22,13 @@ web_interface/
 │   ├── api_v3/              # API endpoints (package: config, display,
 │   │                        #   plugins, system, backup, fonts, misc,
 │   │                        #   wifi, starlark)
+│   ├── composer.py          # Plugin Composer API
 │   └── pages_v3.py          # Page routes
+├── auth.py                   # Optional login and API tokens
+├── origin_guard.py           # Refuses changes requested by other web sites
+├── update_channel.py         # Stable or beta updates
+├── auto_update.py            # Weekly updates
+├── unit_refresh.py           # Installs changed systemd units after an update
 ├── tailwind/                 # Tailwind config + input CSS (build inputs,
 │                             #   not served; see "Styling" below)
 ├── templates/                # HTML templates
@@ -160,8 +166,8 @@ reference for the most common endpoints:
 
 ### Real-time Streams (SSE)
 SSE stream endpoints are defined directly on the Flask app in `app.py`
-(`stream_stats`, `stream_display`, `stream_logs`, followed by their CSRF
-exemption and rate-limit hookup), not on the api_v3 blueprint:
+(`stream_stats`, `stream_display`, `stream_logs`, followed by their rate-limit
+hookup), not on the api_v3 blueprint:
 - `GET /api/v3/stream/stats` - System statistics stream
 - `GET /api/v3/stream/display` - Display preview stream
 - `GET /api/v3/stream/logs` - Service logs stream

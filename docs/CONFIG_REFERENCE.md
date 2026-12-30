@@ -26,7 +26,7 @@ tooling against it.
 
 | Key | Type / default | Meaning |
 |---|---|---|
-| `enabled` | bool, `false` | Master switch for scheduled display on/off |
+| `enabled` | bool, `false` | Whether the schedule is used. In `per-day` mode the display is off on every day that isn't enabled under `days`. The template has all seven off, so turning on only this key keeps the panel dark: use the **Schedule** tab, or set `mode` to `"global"` as well |
 | `mode` | `"global"` or `"per-day"`, template uses `"per-day"` | Whether one time range applies to all days or each day has its own |
 | `start_time` / `end_time` | `"HH:MM"`, `07:00`–`23:00` | Global-mode on/off times |
 | `days.<weekday>.{enabled,start_time,end_time}` | per-day objects | Per-day-mode overrides |
@@ -47,7 +47,7 @@ Same shape as `schedule` (the template sets its `mode` to `"global"`), plus:
 
 | Key | Type / default | Meaning |
 |---|---|---|
-| `dim_brightness` | int, `30` | Brightness percentage applied while the dim window is active |
+| `dim_brightness` | int, `30` (0–100) | Brightness percentage applied while the dim window is active |
 
 Read by `DisplayController._check_dim_schedule()` (`src/display_controller.py`;
 saved via `POST /api/v3/config/dim-schedule`). The display returns to
@@ -170,22 +170,22 @@ logical image to multiple chained physical panels.
 | Key | Type / default | Meaning |
 |---|---|---|
 | `enabled` | bool, `false` | Mirror output across panel copies |
-| `copies` | int, `2` | Number of physical copies in the chain |
-| `axis` | `"horizontal"`, default | Axis along which panels are chained |
+| `copies` | int, `2` (2–8) | Number of physical copies. The panels must divide evenly by it |
+| `axis` | `"horizontal"`, default, or `"vertical"` | Whether the copies are side by side or above each other |
 
 ## `display` — other keys
 
 | Key | Type / default | Meaning | Read by |
 |---|---|---|---|
-| `display_durations` | object, `{}` | Per-plugin display duration in seconds, keyed by plugin id (e.g. `"clock": 15`) | `DisplayController._get_display_duration()` (`src/display_controller.py`) |
+| `display_durations` | object, `{}` | Seconds each screen stays on, keyed by screen, as listed in the **Rotation** tab. Many plugins have several: hockey has `nhl_live`, `nhl_recent` and `nhl_upcoming`. A plugin id that isn't also the name of a screen is ignored. Without an entry the plugin's own duration counts | `DisplayController._get_display_duration()` (`src/display_controller.py`) |
 | `plugin_rotation_order` | array, `[]` | Explicit rotation order of plugin ids; empty = all enabled plugins in discovery order | `DisplayController._apply_plugin_rotation_order()` (`src/display_controller.py`) |
 | `use_short_date_format` | bool, `true` | Compact date rendering in sports scoreboards | Nothing since `src/base_classes` was removed; scoreboards read `display.use_short_date_format` from their own plugin config |
 | `scan_order_compensation` | string, `"auto"` | `"auto"` shows one half of each panel a refresh behind while something scrolls at one frame per refresh, which removes the 1px step a 1:N-scan panel shows across its middle; `"off"` disables it. Applies only to layouts whose row order is known: plain or parallel chains, 0 or 180 degree orientation, `multiplexing` 0, `scan_mode` 0, and not in the emulator | `DisplayManager._setup_scan_order_compensation()` (`src/display_manager.py`, `src/scan_order.py`) |
-| `dynamic_duration.max_duration_seconds` | int, optional | Cap for plugins that request dynamic display time | `DisplayController._get_global_dynamic_cap()` (`src/display_controller.py`) |
+| `dynamic_duration.max_duration_seconds` | int, optional; `180` if not set, 30–1800 in the web interface | Cap for plugins that request dynamic display time | `DisplayController._get_global_dynamic_cap()` (`src/display_controller.py`) |
 
 ## `display.vegas_scroll` — continuous scroll mode
 
-Read by `src/vegas_mode/config.py` (`VegasScrollConfig.from_config`). See
+Read by `src/vegas_mode/config.py` (`VegasModeConfig.from_config`). See
 [ADVANCED_FEATURES.md](ADVANCED_FEATURES.md) for behavior details, including
 [live content in the ticker](ADVANCED_FEATURES.md#live-content-in-the-ticker).
 
@@ -224,8 +224,8 @@ Read by `src/vegas_mode/config.py` (`VegasScrollConfig.from_config`). See
 | `dynamic_duration_enabled` | bool, `true` |
 | `min_cycle_duration` | int, `60` |
 | `max_cycle_duration` | int, `240` |
-| `frame_based_scrolling` | bool, `true` — does not step or set a frame rate; motion is by elapsed time either way. When `true`, `scroll_speed` passes through a clamp of 0.1–5 px per `scroll_delay` (see next row) |
-| `scroll_delay` | float, `0.02` — not a frame period. Only used with `frame_based_scrolling`: the applied speed is `clamp(scroll_speed × scroll_delay, 0.1, 5) / scroll_delay` px/s, so at `0.02` speeds under 5 px/s run at 5, and at `0.001` nothing runs slower than 100 px/s |
+| `frame_based_scrolling` | bool, `true` — only used with `smooth_scroll` off. Does not step or set a frame rate; motion is by elapsed time either way. When `true`, `scroll_speed` passes through a clamp of 0.1–5 px per `scroll_delay` (see next row) |
+| `scroll_delay` | float, `0.02` — only used with `smooth_scroll` off. Not a frame period. Only used with `frame_based_scrolling`: the applied speed is `clamp(scroll_speed × scroll_delay, 0.1, 5) / scroll_delay` px/s, so at `0.02` speeds under 5 px/s run at 5, and at `0.001` nothing runs slower than 100 px/s |
 | `live_in_ticker` | bool, `true` — keep scrolling during live games instead of handing the display to a full-screen scoreboard. `false` was the default before 3.8.0; the first start on 3.8.0 turns a stored `false` on once and sets `live_in_ticker_migrated` |
 | `live_weight` | int, `3` (1–10) — slots per cycle for a plugin with live content |
 | `favorite_live_weight` | int, `5` (1–10) — slots per cycle when a plugin reports a favorite team is live |
@@ -237,8 +237,20 @@ Read by `src/common/sync_manager.py` and `src/display_controller.py`.
 | Key | Type / default | Meaning |
 |---|---|---|
 | `role` | `"standalone"` (default), `"leader"`, or `"follower"` | This device's role in a synced pair |
-| `port` | int, `5765` | TCP port used for sync traffic |
-| `follower_position` | `"left"` (default) or `"right"` | Which half of the combined image this follower renders (`src/display_controller.py`) |
+| `port` | int, `5765` | UDP port for pictures. Vegas scrolling also uses TCP on the next port. With a firewall, open both on both devices. For the default port: `sudo ufw allow 5765/udp` and `sudo ufw allow 5766/tcp`; if you change the port, use that number and the next one |
+| `follower_position` | `"left"` (default) or `"right"` | Which side of the leader the follower stands on. Set the same value on both devices: the leader uses it for ordinary scrolling, the follower for Vegas (`src/display_controller.py`) |
+
+## `fetch_service` — shared downloads
+
+Plugins that ask the same server share downloads and a rate limit. Leave this alone
+unless a plugin author asks you to change it. Read when the display starts, by
+`src/common/fetch_service.py`.
+
+| Key | Type / default | Meaning |
+|---|---|---|
+| `enabled` | bool, `true` | Use the shared service |
+| `max_wait_seconds` | float, `2` | The longest a request waits for the rate limit |
+| `rate_limits.<host>` | object | `per_second` and `burst` for one server |
 
 ## `plugin_system`
 

@@ -51,7 +51,7 @@ I'm trying to be open to constructive criticism and support, as long as it's a r
 <details>
 <summary>Core Features</summary>
 LEDMatrix is a plugin platform: the displays below are plugins installed
-from the built-in Plugin Store (web interface → Plugins), where each can be
+from the built-in Plugin Store (web interface → Plugin Manager), where each can be
 individually enabled, ordered, and configured — display durations, teams,
 stocks, weather, timezones, and more. The core repo ships with just two
 bundled plugins (`starlark-apps` and `web-ui-info`); the official plugins
@@ -221,7 +221,7 @@ or
 
 
 ## Mount/Stand
-I 3D printed stands to keep the panels upright and snug. STL Files are included in the Repo but are also available at https://www.thingiverse.com/thing:5169867 Thanks to "Randomwire" for making these for the 4mm Pixel Pitch LED Matrix.
+I 3D printed stands to keep the panels upright and snug. The STL files are at https://www.thingiverse.com/thing:5169867. Thanks to "Randomwire" for making these for the 4mm Pixel Pitch LED Matrix.
 
 Special Thanks for Rmatze for making:
 - 3mm Pixel Pitch RGB Stand for 32x64 Display : https://www.thingiverse.com/thing:7149818 
@@ -272,7 +272,7 @@ turned on. New to this? Open the pictures below.
 
 <img width="512" height="361" alt="Step 2 Other " src="https://github.com/user-attachments/assets/166a22e8-8067-48df-9f80-50c91f573356" />
 
-5. Then choose Raspbian OS (64-bit) Lite (Trixie). Bookworm Lite (listed as Legacy) also works; see [Operating system](#operating-system) below
+5. Then choose Raspbian OS (64-bit) Lite (Trixie). Bookworm Lite (listed as Legacy) also works; see [Operating system](#operating-system)
 
 <img width="512" height="361" alt="Step 4 Trixie Lite 64" src="https://github.com/user-attachments/assets/3b8590ce-b810-4dfe-9253-26e0d4f8ed1e" />
 
@@ -292,7 +292,7 @@ turned on. New to this? Open the pictures below.
 
 <img width="512" height="361" alt="Step 7 Choose Timezone" src="https://github.com/user-attachments/assets/6cf38b5a-ec72-42af-93b8-e6f5b0874fa6" />
 
-9. Set your username and password. This is your "root" password and is important, make sure you remember it! We will use it to access the Raspberry Pi via SSH.
+9. Set your username and password. Remember both: you log in to the Raspberry Pi over SSH with them.
 
 <img width="512" height="361" alt="Step 8 set password for root" src="https://github.com/user-attachments/assets/5a3f9eb2-b2fd-4db3-8c51-490fff091fd4" />
 
@@ -341,11 +341,15 @@ curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/
 
 It takes 10 to 30 minutes, longest on a Pi 3 and other boards with 1GB or less.
 At the end it prints the address of the web interface and **reboots the Pi**, so
-your SSH session disconnects. It is safe to run again if something goes wrong,
+your SSH session disconnects. After the restart the panel shows that address
+too (a single panel shows only part of it until you set Chain Length to 1). The installer is safe to run again if something goes wrong,
 and it says what failed and how to fix it.
+If you made `~/LEDMatrix` from a ZIP file instead of with git, that folder is
+renamed and a new one is made; copy your settings over from the old one.
 
 **4. Set it up.** Open `http://ledpi:5000`, or the Pi's IP address with `:5000`.
-Enter your panel size on the Display tab, save, and choose **Restart Display
+On the Display tab, enter your panel size, the number of panels (Chain Length)
+and how they are connected (Hardware Mapping), save, and choose **Restart Display
 Service** on the Overview tab. Then install plugins from the Plugin Manager.
 [Getting Started](docs/GETTING_STARTED.md#initial-configuration-15-minutes)
 goes through it step by step.
@@ -462,6 +466,8 @@ I recommend using the web-ui "Quick Actions" to control the Display.
 ## Plugins
 
 <details>
+<summary>How plugins work</summary>
+
 LEDMatrix uses a plugin-based architecture where all display functionality is implemented as plugins. All managers that were previously built into the core system are now available as plugins through the Plugin Store.
 
 ### Plugin Store
@@ -696,14 +702,14 @@ These settings control runtime behavior and GPIO timing:
 
 ### Display Durations (`display.display_durations`)
 
-Controls how long each installed plugin stays visible in seconds before switching to the next one, keyed by plugin id.
+Controls how long each screen stays visible in seconds before switching to the next one, keyed by screen. The easy way is the **Rotation** tab, which lists every screen.
 
-- **Plugin-specific durations**
-  - Each plugin can have its own duration setting
-  - Format: `"<plugin-id>": <seconds>`
-  - Example: `"hockey-scoreboard": 45` shows hockey scores for 45 seconds
-  - Example: `"weather": 20` shows weather for 20 seconds
-  - If a plugin doesn't have a duration here, it uses its default (usually 15 seconds)
+- **Durations per screen**
+  - Many plugins have several screens: hockey has `nhl_live`, `nhl_recent` and `nhl_upcoming`
+  - Format: `"<screen>": <seconds>`
+  - Example: `"nhl_live": 45` shows live hockey for 45 seconds
+  - Example: `"weather": 20` shows the current weather for 20 seconds
+  - If a screen has no duration here, the plugin's own is used (usually 15 seconds)
   - You can also set `display_duration` in each plugin's individual configuration
 
 **Tips for Display Durations:**
@@ -740,7 +746,7 @@ Controls how long each installed plugin stays visible in seconds before switchin
       "chain_length": 2,
       "parallel": 1,
       "brightness": 90,
-      "hardware_mapping": "adafruit-hat-pwm",
+      "hardware_mapping": "adafruit-hat",
       "scan_mode": 0,
       "pwm_bits": 9,
       "pwm_dither_bits": 1,
@@ -755,7 +761,7 @@ Controls how long each installed plugin stays visible in seconds before switchin
     },
     "display_durations": {
       "calendar": 30,
-      "hockey-scoreboard": 45,
+      "nhl_live": 45,
       "weather": 20,
       "stocks": 25
     },
