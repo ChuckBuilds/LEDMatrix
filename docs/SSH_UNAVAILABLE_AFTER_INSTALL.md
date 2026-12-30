@@ -72,7 +72,9 @@ If the script reboots the Pi (which it recommends), network services may restart
 
 ### Option 2: Disable WiFi Monitor Service Temporarily
 
-If you have physical access to the Pi or can connect via AP mode:
+Use this with a keyboard and monitor, or over Ethernet. **Not over the
+`LEDMatrix-Setup` network:** it ends your connection halfway, and if joining your WiFi
+then fails, the Pi can no longer be reached. Over that network, use Option 1.
 
 ```bash
 # Stop the WiFi monitor service
@@ -84,6 +86,7 @@ sudo systemctl disable ledmatrix-wifi-monitor
 # Turn the setup hotspot off
 curl -X POST http://localhost:5000/api/v3/wifi/ap/disable
 # or, if the web interface is not running:
+sudo systemctl stop hostapd dnsmasq
 sudo nmcli connection down LEDMatrix-Setup-AP
 
 # Reconnect to your WiFi network
@@ -187,6 +190,7 @@ sudo nmcli device wifi connect "SSID" password "password"
 # Turn the setup hotspot off
 curl -X POST http://localhost:5000/api/v3/wifi/ap/disable
 # or, if the web interface is not running:
+sudo systemctl stop hostapd dnsmasq
 sudo nmcli connection down LEDMatrix-Setup-AP
 
 # Restart network services

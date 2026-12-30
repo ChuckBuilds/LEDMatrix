@@ -235,7 +235,7 @@ Read by `src/common/sync_manager.py` and `src/display_controller.py`.
 | Key | Type / default | Meaning |
 |---|---|---|
 | `role` | `"standalone"` (default), `"leader"`, or `"follower"` | This device's role in a synced pair |
-| `port` | int, `5765` | UDP port for pictures. Vegas scrolling also uses TCP on the next port. With a firewall, open both on both devices: `sudo ufw allow 5765/udp` and `sudo ufw allow 5766/tcp` |
+| `port` | int, `5765` | UDP port for pictures. Vegas scrolling also uses TCP on the next port. With a firewall, open both on both devices. For the default port: `sudo ufw allow 5765/udp` and `sudo ufw allow 5766/tcp`; if you change the port, use that number and the next one |
 | `follower_position` | `"left"` (default) or `"right"` | Which side of the leader the follower stands on. Set the same value on both devices: the leader uses it for ordinary scrolling, the follower for Vegas (`src/display_controller.py`) |
 
 ## `fetch_service` — shared downloads

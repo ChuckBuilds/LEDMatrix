@@ -71,7 +71,8 @@ The official plugin store contains curated, verified plugins that have been revi
 4. Click "Install" on the desired plugin
 5. Wait for installation to complete
 6. Switch the plugin on in **Installed Plugins**. It appears within a few seconds,
-   without a restart; when one is needed, the page says so
+   without a restart; when one is needed, the page says so. (If you turned hot reload
+   off with `LEDMATRIX_HOT_RELOAD=false`, restart the display after every change.)
 
 **Via REST API:**
 ```bash

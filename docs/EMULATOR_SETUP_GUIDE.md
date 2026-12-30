@@ -50,6 +50,10 @@ python3 -m venv .venv && source .venv/bin/activate   # once
 pip install -r requirements-emulator.txt
 ```
 
+On Windows, create it with `py -m venv .venv` and activate it with
+`.venv\Scripts\Activate.ps1` (PowerShell) or `.venv\Scripts\activate.bat` (Command
+Prompt).
+
 This installs:
 - `RGBMatrixEmulator` - the emulation library (and whatever it depends on)
 

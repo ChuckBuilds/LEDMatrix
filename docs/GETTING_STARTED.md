@@ -69,8 +69,10 @@ Raspberry Pi OS Lite yourself:
    the General tab.
 
 **Expected Behavior after install:**
-- After the restart the panel shows the address of the web interface. That means
-  that the wiring and settings are right. If it stays dark or shows garbage, go on
+- After the restart the panel shows the address of the web interface, which the
+  installer also printed. LEDMatrix starts out set up for two 64x32 panels, so a
+  single panel shows only part of the address until you set Chain Length to 1 in
+  Step 1. If the panel stays dark or shows garbage, go on
   with Step 1 below and
   [the panel is blank, garbled or flickers](TROUBLESHOOTING.md#the-panel-is-blank-garbled-or-flickers)
 - A fresh install ships only the bundled `starlark-apps` and

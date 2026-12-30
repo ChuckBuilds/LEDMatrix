@@ -304,6 +304,7 @@ View real-time system logs:
    has its own tab)
 2. Edit the auto-generated form
 3. Click **Save**. The running plugin gets the new settings; no restart is needed
+   unless you turned hot reload off (`LEDMATRIX_HOT_RELOAD=false`)
 
 ### Setting Favorite Sports Teams
 

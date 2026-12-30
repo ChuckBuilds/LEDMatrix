@@ -341,8 +341,8 @@ curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/
 
 It takes 10 to 30 minutes, longest on a Pi 3 and other boards with 1GB or less.
 At the end it prints the address of the web interface and **reboots the Pi**, so
-your SSH session disconnects. After the restart the panel shows the address of
-the web interface. The installer is safe to run again if something goes wrong,
+your SSH session disconnects. After the restart the panel shows that address
+too (a single panel shows only part of it until you set Chain Length to 1). The installer is safe to run again if something goes wrong,
 and it says what failed and how to fix it. One exception: if you made
 `~/LEDMatrix` from a ZIP file instead of with git, it is replaced, settings
 included.
