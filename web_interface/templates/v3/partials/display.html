@@ -117,7 +117,7 @@
 {%- endfor %}</textarea>
                 </div>
                 <div class="form-group" id="setting-display-network_arrangement" data-setting-key="display.output.arrangement">
-                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same picture (default): all of them must be the same size.\nOne wide picture: the displays stand side by side, the first one on the left. The size below is that of all of them together. With panels on this device too, those come first, on the left, and the size below is theirs alone.', 'With more than one') }}</label>
+                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same picture (default): all of them must be the same size. A display of another size needs a LEDMatrix of its own, see the Docker guide.\nOne wide picture: the displays stand side by side, the first one on the left. The size below is that of all of them together. With panels on this device too, those come first, on the left, and the size below is theirs alone.', 'With more than one') }}</label>
                     <select id="network_arrangement" name="network_arrangement" class="form-control">
                         <option value="same" {% if output.get('arrangement') != 'side_by_side' %}selected{% endif %}>All show the same picture</option>
                         <option value="side_by_side" {% if output.get('arrangement') == 'side_by_side' %}selected{% endif %}>One wide picture, side by side</option>

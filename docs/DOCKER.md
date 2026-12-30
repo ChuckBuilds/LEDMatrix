@@ -44,6 +44,24 @@ After that the settings are in `config/config.json`, as on a Pi.
 The Overview tab shows the processor and memory use of the container, not of the
 whole computer. Settings that only matter for panels on a Pi are hidden.
 
+## Displays of different sizes
+
+Displays that show the same picture must be the same size: a picture made for one
+size can't be read when it is shrunk to another. **Matching sizes are the simplest
+choice**: one LEDMatrix, and the displays stay in step.
+
+For displays of different sizes, or with different plugins, run one LEDMatrix for
+each. [`docker/compose.two-displays.yaml`](../docker/compose.two-displays.yaml) does
+that for two. Each draws for its own display, so text and logos fit, and has its own
+web page, on ports 5000 and 5001. An existing setup made with `compose.yaml` goes on
+as the first one; stop it before you start this file. Keep in mind that:
+
+- the two don't change screens at the same moment;
+- plugins and settings are set up twice. A backup from the first (Backup & Restore)
+  can be restored in the second; then enter the second display's address and size
+  again;
+- each took 110 to 140 MB of memory in our tests.
+
 ## Updates
 
 ```bash

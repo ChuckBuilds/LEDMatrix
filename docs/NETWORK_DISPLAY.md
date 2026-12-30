@@ -154,8 +154,9 @@ second.
 
 **With more than one** decides what they show:
 
-- **All show the same picture.** All of them must be the same size. For a display of
-  another size, run a LEDMatrix of its own, so that everything is drawn to fit it.
+- **All show the same picture.** All of them must be the same size. A display of
+  another size needs a [LEDMatrix of its own](DOCKER.md#displays-of-different-sizes),
+  so that everything is drawn to fit it.
 - **One wide picture, side by side.** Each shows its part, the first display on
   the left, then the others in the order listed. Under **Hardware
   Configuration**, enter the size of all of them together: for two displays of
@@ -171,7 +172,8 @@ its setting: with 100 and 30, it gets 25. Use 30 for an original Pi Zero W. A
 display that is off doesn't hold up the others.
 
 All displays show the same plugins at the same time. For different plugins on
-each, run one LEDMatrix for each.
+each, [run one LEDMatrix for
+each](DOCKER.md#displays-of-different-sizes).
 
 ## A Pi's own panels, and more
 

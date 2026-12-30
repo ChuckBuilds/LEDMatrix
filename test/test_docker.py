@@ -202,6 +202,21 @@ def test_an_update_keeps_what_is_yours(image):
     assert (data / "plugins" / "web-ui-info" / "manifest.json").read_text() == "new"
 
 
+def test_two_displays_are_two_of_the_same_setup():
+    yaml = pytest.importorskip("yaml")
+    one, two = (yaml.safe_load((ROOT / "docker" / name).read_text())
+                for name in ("compose.yaml", "compose.two-displays.yaml"))
+    usual = one["services"]["ledmatrix"]
+    first, second = two["services"]["first"], two["services"]["second"]
+    for service in (first, second):
+        for key in ("image", "restart", "stop_grace_period"):
+            assert service[key] == usual[key]
+        assert service["environment"].keys() == usual["environment"].keys()
+    assert (first["ports"], first["volumes"]) == (usual["ports"], usual["volumes"])
+    assert two["volumes"]["ledmatrix"] == one["volumes"]["ledmatrix"]
+    assert first["ports"] != second["ports"] and first["volumes"] != second["volumes"]
+
+
 def test_no_device_files_go_into_the_image():
     ignored = (ROOT / ".dockerignore").read_text().split()
     for kept_out in ("config/*", "plugin-repos/*", ".git", ".env", "assets/plugins"):
