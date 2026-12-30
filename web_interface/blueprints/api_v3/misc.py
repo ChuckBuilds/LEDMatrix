@@ -320,9 +320,10 @@ def find_displays():
         return jsonify({'status': 'error', 'message': 'A search is already running.'}), 409
     try:
         displays = find.search(network, whole_number(data.get('port'), 1, 65535) or 4048)
-    except OSError:
+    except OSError as e:
         logger.error("Searching for displays failed", exc_info=True)
-        return jsonify({'status': 'error', 'message': "This device can't search the network now."}), 503
+        return jsonify({'status': 'error', 'message': "This device can't search the network now.",
+                        'details': describe_exception(e)}), 503
     finally:
         _finding.release()
     first, last = network[1], network[254]

@@ -75,7 +75,7 @@
                 <div class="form-group" id="setting-display-network_device" data-setting-key="display.output.device">
                     <label for="network_device" class="block text-sm font-medium text-gray-700">Device with the panels{{ ui.help_tip('Fills in settings that suit the device. You can change them afterwards.\nWith several displays, choose the first one here.', 'Device with the panels') }}</label>
                     <select id="network_device" name="network_device" class="form-control">
-                        <option value="">Another device</option>
+                        <option value="">Choose a device, or set it up yourself</option>
                         {% for device in network_devices %}
                         <option value="{{ device.id }}" data-fps="{{ device.fps }}" data-max-fps="{{ device.max_fps }}" data-step="{{ device.scroll_step or '' }}" data-support="{{ device.support }}" data-note="{{ device.note }}" data-guide="{{ device.guide }}" {% if output.get('device') == device.id %}selected{% endif %}>{{ device.name }}</option>
                         {% endfor %}

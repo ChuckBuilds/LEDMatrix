@@ -295,7 +295,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...asks near the address typed', asked[0].address === '10.0.0.1' && asked[0].port === 4048, asked);
   ok('...a problem is said', !search.disabled && results.textContent === 'type an address', results.textContent);
   foundDisplays = []; search.click(); await tick(20);
-  ok('...nothing found says where it looked', /None found from 1 to 254/.test(results.textContent), results.textContent);
+  ok('...nothing found says where it looked', /None found in 1 to 254/.test(results.textContent), results.textContent);
   foundDisplays = [{ address: '10.0.0.7', name: HOSTILE, device: 'pi-zero', width: 128, height: 32, other_server: true },
                    { address: '10.0.0.9', name: 'WLED', device: '' }];
   search.click(); await tick(20);

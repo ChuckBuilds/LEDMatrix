@@ -570,7 +570,7 @@ function findDisplays(root, ctx, button) {
         port: Number(root.querySelector('#network_port').value),
     }, { signal: ctx.signal }).then(function(body) {
         const found = body.data.displays;
-        out.textContent = found.length ? '' : 'None found from ' + body.data.searched
+        out.textContent = found.length ? '' : 'None found in ' + body.data.searched
             + '. Is it on? If it is on another network, type any address of that network above and search again.';
         found.forEach(function(d) { out.appendChild(foundLine(root, out, d)); });
     }).catch(function(error) {

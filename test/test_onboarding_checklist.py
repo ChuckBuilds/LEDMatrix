@@ -42,7 +42,7 @@ BASE_CONFIG = {
 }
 
 
-def render(config):
+def render(config, in_container=False):
     """Render the overview partial against one config, as app.py would."""
     base = PROJECT_ROOT / "web_interface"
     app = Flask(
@@ -51,6 +51,7 @@ def render(config):
         static_folder=str(base / "static"),
     )
     app.config["TESTING"] = True
+    app.context_processor(lambda: {"in_container": in_container})
 
     from web_interface.blueprints import pages_v3 as pv
 
@@ -238,3 +239,13 @@ def test_panel_size_step_still_reflects_config(hardware, expected):
     match = re.search(r"<button[^>]*data-tab=\"display\"[^>]*>", body)
     assert match, "panel-size step not found"
     assert f'data-done="{expected}"' in match.group(0), match.group(0)
+
+
+@pytest.mark.parametrize("address,done", [("", "0"), ("192.168.1.50", "1")])
+def test_docker_starts_with_connecting_a_display(address, done):
+    display = {**BASE_CONFIG["display"], "output": {"type": "network", "address": address}}
+    body = render(config_with(display=display), in_container=True)
+    first = body.split('id="getting-started-items"')[1].split("</li>")[0]
+    assert "Connect your display" in first and f'data-done="{done}"' in first
+    assert "Connect your display" not in render(config_with(display=display))
+    assert 'data-done="0"' in render(config_with(display={}), in_container=True)
