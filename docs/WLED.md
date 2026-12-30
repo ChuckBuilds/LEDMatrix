@@ -48,7 +48,7 @@ plugins and sends the picture to a network display"; Docker has only this):
 | Setting | Value |
 | --- | --- |
 | Device with the panels | Your board. It fills in the frames per second and how text scrolls |
-| Display address | The board's address |
+| Display address | The board's address. **Find displays on my network** fills it in |
 | Port | 4048 |
 | Frames per second | 21 |
 | Rows, Columns | One panel: 32 and 64 |
