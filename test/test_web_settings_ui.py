@@ -235,7 +235,9 @@ def test_the_display_tab_knows_its_board(client, monkeypatch):
 
     def page(model):
         monkeypatch.setattr(devices, "board_model", lambda: model)
-        return client.get("/v3/partials/display").get_data(as_text=True)
+        response = client.get("/v3/partials/display")
+        assert response.status_code == 200
+        return response.get_data(as_text=True)
     body = page("Raspberry Pi 3 Model B Rev 1.2")
     assert 'data-model="Raspberry Pi 3 Model B" data-low="1" data-high="3"' in body
     assert "little for plugins" not in body
