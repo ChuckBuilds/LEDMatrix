@@ -92,6 +92,7 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [Architecture](ARCHITECTURE
 | [Control socket](IPC_CONTROL_SOCKET.md) | How the web interface talks to the display |
 | [Run loop](RUN_LOOP_REDESIGN.md) | Design of the display's main loop |
 | [Offscreen rendering](OFFSCREEN_RENDERING.md) | Drawing plugins off the render thread |
+| [Display layouts](DISPLAY_LAYOUTS.md) | Proposal: several displays of different sizes from one server |
 | [Shared sports code](SPORTS_UNIFICATION.md) | How the scoreboards share code |
 | [Deprecations](DEPRECATIONS_3.8.md) | Who still used old functions in 3.8; they go away in 3.11.0 |
 
