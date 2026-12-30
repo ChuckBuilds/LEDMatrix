@@ -46,24 +46,25 @@
                 + 'Keep the ZIP: backups do not include this plugin.';
     }
 
+    function show(status, text, color) {
+        status.className = `mt-2 text-sm ${color}`;
+        status.textContent = text;
+    }
+
     async function onChoose(input) {
         const file = input.files && input.files[0];
         const status = document.getElementById('zip-plugin-status');
         if (!file || !status) return;
-        const show = (text, color) => {
-            status.className = `mt-2 text-sm ${color}`;
-            status.textContent = text;
-        };
         input.disabled = true;
-        show('Reading the file…', 'text-gray-600');
+        show(status, 'Reading the file…', 'text-gray-600');
         try {
-            const done = await install(file, text => window.confirm(text), text => show(text, 'text-gray-600'));
-            show(done || 'Not installed.', done ? 'text-green-600' : 'text-gray-600');
+            const done = await install(file, text => window.confirm(text), text => show(status, text, 'text-gray-600'));
+            show(status, done || 'Not installed.', done ? 'text-green-600' : 'text-gray-600');
             if (done && window.pluginManager && window.pluginManager.loadInstalledPlugins) {
                 await window.pluginManager.loadInstalledPlugins(true);
             }
         } catch (error) {
-            show(error.message, 'text-red-600');
+            show(status, error.message, 'text-red-600');
         } finally {
             input.disabled = false;
             input.value = ''; // so the same file can be chosen again

@@ -655,7 +655,7 @@ class _InstallMixin:
             existing = self.installed_dir(upload.manifest['id'])
             return self._install_unpacked(temp_dir, existing.name if existing else None)
         except PluginZipError as e:
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error': e.user_message}
         except Exception as e:
             self.logger.error(f"Error installing an uploaded plugin: {e}", exc_info=True)
             return {'success': False, 'error': str(e)}

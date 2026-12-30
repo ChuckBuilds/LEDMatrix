@@ -700,7 +700,7 @@ def install_plugin_from_zip():
         upload = PluginZip(file.stream.read(MAX_UPLOAD_BYTES + 1))
         packages = upload.packages()
     except PluginZipError as exc:
-        return jsonify({'status': 'error', 'message': str(exc)}), 422
+        return jsonify({'status': 'error', 'message': exc.user_message}), 422
 
     plugin_id = upload.manifest['id']
     if not store._is_valid_plugin_id(plugin_id):

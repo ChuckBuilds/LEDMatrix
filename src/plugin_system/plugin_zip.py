@@ -24,7 +24,11 @@ _SKIPPED = frozenset({'.git', '__pycache__', '__MACOSX', '.DS_Store', '.plugin_m
 
 
 class PluginZipError(Exception):
-    """Why a ZIP cannot be installed; the text is shown to the user."""
+    """Why a ZIP cannot be installed; ``user_message`` is safe to show."""
+
+    def __init__(self, user_message: str):
+        super().__init__(user_message)
+        self.user_message = user_message
 
 
 class PluginZip:
