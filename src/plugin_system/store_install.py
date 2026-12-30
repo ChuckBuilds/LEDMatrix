@@ -207,6 +207,47 @@ class _InstallMixin:
             found = self._resolve_installed(plugin_id, dirs)
         return found
 
+    @staticmethod
+    def _staging_path(target_path: Path) -> Path:
+        """Where a plugin is completed before it is put at ``target_path``:
+        next to it, so that a rename is enough, under a name discovery skips."""
+        return target_path.with_name(f".downloading-{target_path.name}")
+
+    def _clear_staging(self, target_path: Path) -> Path:
+        """The staging path, without what an interrupted install left there."""
+        staging = self._staging_path(target_path)
+        if not self._safe_remove_directory(staging):
+            raise OSError(f"cannot remove an unfinished download at {staging}")
+        return staging
+
+    def _put_in_place(self, target_path: Path, unpacked: Optional[Path] = None) -> None:
+        """Make the plugin in the staging path the one at ``target_path``.
+
+        ``unpacked``: a complete plugin elsewhere, moved to the staging path
+        first; that is a copy when it is on another disk. A power cut at any
+        moment leaves either no plugin there or a whole one: its files are
+        written out before the rename, which is written out last.
+        """
+        staging = self._staging_path(target_path)
+        if unpacked is not None:
+            self._clear_staging(target_path)
+            shutil.move(str(unpacked), str(staging))
+        for folder, _, files in os.walk(staging):
+            for path in [os.path.join(folder, name) for name in files] + [folder]:
+                if not os.path.islink(path):
+                    self._write_out(path)
+        staging.rename(target_path)
+        self._write_out(target_path.parent)
+
+    @staticmethod
+    def _write_out(path: Any) -> None:
+        """Have a file or directory written to the disk now."""
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
     def _set_aside(self, plugin_path: Path, backup_path: Path) -> Optional[str]:
         """Rename an installed plugin to ``backup_path`` so a failed
         (re)install can put it back.
@@ -686,7 +727,7 @@ class _InstallMixin:
                         }
 
                 try:
-                    shutil.move(str(temp_dir), str(final_path))
+                    self._put_in_place(final_path, temp_dir)
                 except Exception:
                     if backup_path is not None:
                         self._restore_backup(plugin_id, final_path, backup_path, "Install")
@@ -932,7 +973,7 @@ class _InstallMixin:
         # Downloaded next to the target under a hidden name, which discovery
         # skips, and renamed when complete: a power cut or restart half-way
         # must not leave a plugin with files missing.
-        staging = target_path.with_name(f".downloading-{target_path.name}")
+        staging = self._staging_path(target_path)
         try:
             owner_repo = github_owner_repo(repo_url)
             if owner_repo is None:
@@ -976,10 +1017,7 @@ class _InstallMixin:
 
             # Step 3: Download each file, then put the plugin in place
             ensure_directory_permissions(target_path.parent, get_plugin_dir_mode())
-            if staging.exists() and not self._safe_remove_directory(staging):
-                self.logger.error(f"Cannot remove an unfinished download at {staging}")
-                return False
-            staging.mkdir(parents=True)
+            self._clear_staging(target_path).mkdir(parents=True)
 
             prefix_len = len(prefix)
             target_root = staging.resolve()
@@ -1010,7 +1048,7 @@ class _InstallMixin:
 
                 dest_file.write_bytes(file_response.content)
 
-            staging.rename(target_path)
+            self._put_in_place(target_path)
 
             self.logger.info(f"Successfully installed {plugin_subpath} via API ({len(file_entries)} files)")
             return True
@@ -1074,12 +1112,11 @@ class _InstallMixin:
                 source_plugin_dir = temp_extract / root_dir / plugin_subpath
 
                 ensure_directory_permissions(target_path.parent, get_plugin_dir_mode())
-                # Ensure target doesn't exist to prevent shutil.move nesting
                 if target_path.exists():
                     if not self._safe_remove_directory(target_path):
                         self.logger.error(f"Cannot remove existing target {target_path} for monorepo install")
                         return False
-                shutil.move(str(source_plugin_dir), str(target_path))
+                self._put_in_place(target_path, source_plugin_dir)
 
             return True
 
@@ -1144,10 +1181,10 @@ class _InstallMixin:
                     source_dir = temp_extract / root_dir
                     if source_dir.exists():
                         ensure_directory_permissions(target_path.parent, get_plugin_dir_mode())
-                        shutil.move(str(source_dir), str(target_path))
+                        self._put_in_place(target_path, source_dir)
                     else:
                         # No root dir, move everything
-                        shutil.move(str(temp_extract), str(target_path))
+                        self._put_in_place(target_path, temp_extract)
                 
                 return True
                 

@@ -1,7 +1,13 @@
 """A download that stops half-way must never look like an installed plugin."""
 
+import errno
+import io
 import json
+import os
+import shutil
+import zipfile
 
+import flask
 import pytest
 
 from src.plugin_system.plugin_dirs import is_ignored_dir_name
@@ -78,3 +84,73 @@ def test_the_folder_of_an_install_from_a_url_may_exist(store, monkeypatch, tmp_p
     target.mkdir()
     assert store._install_from_monorepo_api(URL, "main", "plugins/demo", target)
     assert (target / "lib" / "helper.py").exists()
+
+
+def archive(folder):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as made:
+        for name, content in FILES.items():
+            made.writestr(f"{folder}/{name}", content)
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("folder,download_zip", [
+    ("repo-main/plugins/demo", lambda store, target: store._install_from_monorepo_zip(
+        URL, "plugins/demo", target)),
+    ("repo-main", lambda store, target: store._install_via_download(URL, target))])
+def test_an_archive_from_another_disk_is_all_or_nothing_too(store, monkeypatch, folder, download_zip):
+    class Archive(Response):
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield archive(folder)
+    monkeypatch.setattr(store, "_http_get_with_retries", lambda *a, **k: Archive())
+    target = store.plugins_dir / "demo"
+    rename, copy = os.rename, shutil.copy2
+
+    def other_disk(source, to, **kwargs):
+        if ".downloading-" in str(to):
+            raise OSError(errno.EXDEV, "another disk")
+        return rename(source, to, **kwargs)
+
+    def cut(source, to, **kwargs):
+        if os.fspath(source).endswith("manager.py"):
+            raise KeyboardInterrupt
+        return copy(source, to, **kwargs)
+    monkeypatch.setattr(os, "rename", other_disk)
+    with monkeypatch.context() as power:
+        power.setattr(shutil.move, "__defaults__", (cut,))
+        with pytest.raises(KeyboardInterrupt):
+            download_zip(store, target)
+    assert not target.exists()
+    assert download_zip(store, target)
+    assert [p.name for p in store.plugins_dir.iterdir()] == ["demo"]
+    assert (target / "lib" / "helper.py").read_bytes() == FILES["lib/helper.py"]
+
+
+def test_the_files_are_on_the_disk_before_the_plugin_is_there(store, monkeypatch):
+    serve(store, monkeypatch)
+    target, written = store.plugins_dir / "demo", []
+    write_out = store._write_out
+
+    def note(path):
+        written.append((os.path.relpath(path, store.plugins_dir), target.exists()))
+        write_out(path)
+    monkeypatch.setattr(store, "_write_out", note)
+    assert download(store)
+    assert written[-1] == (".", True)
+    assert not any(there for _, there in written[:-1])
+    assert {name for name, _ in written[:-1]} == {
+        f".downloading-demo{rest}" for rest in ("", "/manifest.json", "/manager.py", "/lib", "/lib/helper.py")}
+
+
+def test_the_composer_does_not_offer_an_unfinished_download(store, monkeypatch):
+    from web_interface.blueprints import composer
+    monkeypatch.setattr(composer.composer_bp, "plugins_dir", str(store.plugins_dir), raising=False)
+    for name in ("whole", ".downloading-demo"):
+        (store.plugins_dir / name).mkdir()
+        (store.plugins_dir / name / "manifest.json").write_text(json.dumps({"id": name}))
+    app = flask.Flask(__name__)
+    app.register_blueprint(composer.composer_bp, url_prefix="/composer")
+    assert [p["id"] for p in app.test_client().get("/composer/api/plugins").get_json()] == ["whole"]
