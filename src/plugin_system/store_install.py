@@ -24,6 +24,7 @@ from src.plugin_system.plugin_loader import (
 )
 from src.plugin_system.plugin_dirs import BACKUP_MARKER, resolve_plugin_dir
 from src.plugin_system.plugin_local_files import carry_over_local_files
+from src.plugin_system.plugin_zip import PluginZip, PluginZipError
 from src.plugin_system.repo_urls import (
     USER_AGENT, github_api_headers, github_owner_repo, normalize_repo_url,
 )
@@ -578,147 +579,8 @@ class _InstallMixin:
                         'error': 'Failed to clone or download repository'
                     }
             
-            # Read manifest to get plugin ID
-            manifest_path = temp_dir / "manifest.json"
-            if not manifest_path.exists():
-                return {
-                    'success': False,
-                    'error': 'No manifest.json found in repository' + (f' at path: {plugin_path}' if plugin_path else '')
-                }
-            
-            with open(manifest_path, 'r', encoding='utf-8') as f:
-                manifest = json.load(f)
-            
-            requested_id = plugin_id
-            plugin_id = plugin_id or manifest.get('id')
-            if not plugin_id:
-                return {
-                    'success': False,
-                    'error': 'No plugin ID found in manifest'
-                }
-            # plugin_id names the directory that is removed and then replaced
-            # below, and it comes from the request body or a downloaded
-            # manifest -- so "../x" would reach outside plugins_dir.
-            if not self._is_valid_plugin_id(plugin_id):
-                return {
-                    'success': False,
-                    'error': f'Invalid plugin ID: {plugin_id!r}'
-                }
-            
-            # Validate manifest has required fields
-            required_fields = ['id', 'name', 'class_name', 'display_modes']
-            missing_fields = [field for field in required_fields if field not in manifest]
-            if missing_fields:
-                return {
-                    'success': False,
-                    'error': f'Manifest missing required fields: {", ".join(missing_fields)}'
-                }
-            
-            # Refuse a plugin that needs a newer core than this one, exactly as
-            # _install_plugin_impl does after its download. Sideloading is an
-            # explicit act rather than an automatic store update, but the floor
-            # is not advice about intent -- it is a statement that the plugin
-            # cannot run here, and letting it through produces the same silent
-            # PluginState.ERROR at load. This was the last of the three routes
-            # in that skipped the check.
-            #
-            # Before the move, so the `finally` below removes the temp tree and
-            # nothing half-installed is left behind.
-            from src.plugin_system import compatibility
-            core_version = compatibility.current_core_version()
+            return self._install_unpacked(temp_dir, plugin_id, repo_url, plugin_path, branch_used)
 
-            compatible, reason = compatibility.check(manifest, core_version)
-            if not compatible:
-                self.logger.error(
-                    "Refusing to install %s from %s: %s",
-                    plugin_id, repo_url, reason)
-                return {'success': False, 'error': reason, 'refused': True}
-
-            # Validate version fields consistency (warnings only, not required)
-            validation_errors = self._validate_manifest_version_fields(manifest)
-            if validation_errors:
-                self.logger.warning(f"Manifest version field validation warnings for {plugin_id}: {', '.join(validation_errors)}")
-            
-            # Optional: Full schema validation if available
-            schema_errors = self._validate_manifest_schema(manifest, plugin_id)
-            if schema_errors:
-                self.logger.warning(f"Manifest schema validation warnings for {plugin_id}: {', '.join(schema_errors)}")
-            
-            # entry_point is optional, default to "manager.py" if not specified
-            if 'entry_point' not in manifest:
-                manifest['entry_point'] = 'manager.py'
-                # Write updated manifest back to file
-                with open(manifest_path, 'w', encoding='utf-8') as f:
-                    json.dump(manifest, f, indent=2)
-                self.logger.info(f"Added missing entry_point field to {plugin_id} manifest (defaulted to manager.py)")
-
-            # Not a git checkout (a monorepo subdirectory or an archive
-            # download): nothing else records where this came from, and
-            # without it update_plugin can only look in the official registry,
-            # which does not list a plugin installed from a URL. Written into
-            # the staged tree, so the record moves into place with the files
-            # it describes -- written after the move, it could land on a
-            # concurrent reinstall's copy instead.
-            if not (temp_dir / '.git').exists():
-                self._write_origin_metadata(temp_dir, repo_url, plugin_path, branch_used)
-
-            # The directory is named for the caller's plugin_id when one was
-            # given (update_plugin passes the installed id), else for the
-            # manifest's id -- so it can differ from the manifest id, which
-            # discovery tolerates by reading the manifest.
-            final_path = self.plugins_dir / plugin_id
-            # Set the existing copy aside rather than deleting it, and put it
-            # back if the move fails: deleting first left the user with no
-            # plugin at all whenever the move broke part-way. Under the
-            # per-plugin reinstall lock, as install_plugin() is, so two
-            # overlapping installs of one id can't interleave their renames.
-            with self._get_reinstall_lock(plugin_id):
-                backup_path = None
-                if final_path.exists():
-                    self.logger.warning(f"Plugin {plugin_id} already exists, replacing existing copy")
-                    backup_path = final_path.with_name(
-                        f"{final_path.name}{BACKUP_MARKER}preinstall")
-                    problem = self._set_aside(final_path, backup_path)
-                    if problem:
-                        return {
-                            'success': False,
-                            'error': f'Failed to replace existing plugin directory: {problem}'
-                        }
-
-                try:
-                    shutil.move(str(temp_dir), str(final_path))
-                except Exception:
-                    if backup_path is not None:
-                        self._restore_backup(plugin_id, final_path, backup_path, "Install")
-                    raise
-                temp_dir = None  # Prevent cleanup since we moved it
-                if backup_path is not None:
-                    self._discard_backup(
-                        plugin_id, backup_path, "install", new_path=final_path)
-
-            # Install dependencies
-            self._install_dependencies(final_path)
-
-            branch_info = f" (branch: {branch_used})" if branch_used else ""
-            self.logger.info(f"Successfully installed plugin from URL: {plugin_id}{branch_info}")
-            # User deliberately (re)installed this plugin -- clear any persistent
-            # uninstall record, exactly as install_plugin() does. Without this the
-            # id stays in config/uninstalled_plugins.json and
-            # purge_uninstalled_plugins(), which runs at every web-app startup,
-            # deletes the directory again: the plugin works for the rest of the
-            # session and is gone after the next reboot.
-            self.forget_uninstalled_plugin(
-                *(pid for pid in (requested_id, plugin_id, manifest.get('id')) if pid)
-            )
-            result = {
-                'success': True,
-                'plugin_id': plugin_id,
-                'name': manifest.get('name')
-            }
-            if branch_used:
-                result['branch'] = branch_used
-            return result
-            
         except json.JSONDecodeError as e:
             self.logger.error(f"Error parsing manifest JSON: {e}")
             return {
@@ -735,6 +597,177 @@ class _InstallMixin:
             # Cleanup temp directory if it still exists
             if temp_dir and temp_dir.exists():
                 shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def installed_dir(self, plugin_id: str) -> Optional[Path]:
+        """The folder of the installed plugin whose manifest has this exact id."""
+        return resolve_plugin_dir(plugin_id, [self.plugins_dir], prefix=False, case_insensitive=False)
+
+    def install_from_zip(self, upload: PluginZip) -> Dict[str, Any]:
+        """Install a plugin the user uploaded, replacing a copy with its id.
+
+        Returns what install_from_url returns.
+        """
+        temp_dir = Path(tempfile.mkdtemp(prefix='ledmatrix_plugin_'))
+        try:
+            upload.unpack(temp_dir)
+            # A copy may be in a folder with another name, such as ledmatrix-<id>.
+            existing = self.installed_dir(upload.manifest['id'])
+            return self._install_unpacked(temp_dir, existing.name if existing else None)
+        except PluginZipError as e:
+            return {'success': False, 'error': str(e)}
+        except Exception as e:
+            self.logger.error(f"Error installing an uploaded plugin: {e}", exc_info=True)
+            return {'success': False, 'error': str(e)}
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)  # gone already once moved into place
+
+    def _install_unpacked(self, temp_dir: Path, plugin_id: Optional[str] = None,
+                          repo_url: Optional[str] = None, plugin_path: Optional[str] = None,
+                          branch_used: Optional[str] = None) -> Dict[str, Any]:
+        """Check the plugin in ``temp_dir`` and move it into place.
+
+        ``repo_url`` is where it came from, or None for an upload. Raises what
+        the file system does; the caller removes ``temp_dir``.
+        """
+        # Read manifest to get plugin ID
+        manifest_path = temp_dir / "manifest.json"
+        if not manifest_path.exists():
+            return {
+                'success': False,
+                'error': 'No manifest.json found in repository' + (f' at path: {plugin_path}' if plugin_path else '')
+            }
+
+        with open(manifest_path, 'r', encoding='utf-8') as f:
+            manifest = json.load(f)
+
+        requested_id = plugin_id
+        plugin_id = plugin_id or manifest.get('id')
+        if not plugin_id:
+            return {
+                'success': False,
+                'error': 'No plugin ID found in manifest'
+            }
+        # plugin_id names the directory that is removed and then replaced
+        # below, and it comes from the request body or a downloaded
+        # manifest -- so "../x" would reach outside plugins_dir.
+        if not self._is_valid_plugin_id(plugin_id):
+            return {
+                'success': False,
+                'error': f'Invalid plugin ID: {plugin_id!r}'
+            }
+
+        # Validate manifest has required fields
+        required_fields = ['id', 'name', 'class_name', 'display_modes']
+        missing_fields = [field for field in required_fields if field not in manifest]
+        if missing_fields:
+            return {
+                'success': False,
+                'error': f'Manifest missing required fields: {", ".join(missing_fields)}'
+            }
+
+        # Refuse a plugin that needs a newer core than this one, exactly as
+        # _install_plugin_impl does after its download. Sideloading is an
+        # explicit act rather than an automatic store update, but the floor
+        # is not advice about intent -- it is a statement that the plugin
+        # cannot run here, and letting it through produces the same silent
+        # PluginState.ERROR at load. This was the last of the three routes
+        # in that skipped the check.
+        #
+        # Before the move, so the `finally` below removes the temp tree and
+        # nothing half-installed is left behind.
+        from src.plugin_system import compatibility
+        core_version = compatibility.current_core_version()
+
+        compatible, reason = compatibility.check(manifest, core_version)
+        if not compatible:
+            self.logger.error(
+                "Refusing to install %s from %s: %s",
+                plugin_id, repo_url or 'an uploaded ZIP', reason)
+            return {'success': False, 'error': reason, 'refused': True}
+
+        # Validate version fields consistency (warnings only, not required)
+        validation_errors = self._validate_manifest_version_fields(manifest)
+        if validation_errors:
+            self.logger.warning(f"Manifest version field validation warnings for {plugin_id}: {', '.join(validation_errors)}")
+
+        # Optional: Full schema validation if available
+        schema_errors = self._validate_manifest_schema(manifest, plugin_id)
+        if schema_errors:
+            self.logger.warning(f"Manifest schema validation warnings for {plugin_id}: {', '.join(schema_errors)}")
+
+        # entry_point is optional, default to "manager.py" if not specified
+        if 'entry_point' not in manifest:
+            manifest['entry_point'] = 'manager.py'
+            # Write updated manifest back to file
+            with open(manifest_path, 'w', encoding='utf-8') as f:
+                json.dump(manifest, f, indent=2)
+            self.logger.info(f"Added missing entry_point field to {plugin_id} manifest (defaulted to manager.py)")
+
+        # Not a git checkout (a monorepo subdirectory or an archive
+        # download): nothing else records where this came from, and
+        # without it update_plugin can only look in the official registry,
+        # which does not list a plugin installed from a URL. Written into
+        # the staged tree, so the record moves into place with the files
+        # it describes -- written after the move, it could land on a
+        # concurrent reinstall's copy instead.
+        if repo_url and not (temp_dir / '.git').exists():
+            self._write_origin_metadata(temp_dir, repo_url, plugin_path, branch_used)
+
+        # The directory is named for the caller's plugin_id when one was
+        # given (update_plugin passes the installed id), else for the
+        # manifest's id -- so it can differ from the manifest id, which
+        # discovery tolerates by reading the manifest.
+        final_path = self.plugins_dir / plugin_id
+        # Set the existing copy aside rather than deleting it, and put it
+        # back if the move fails: deleting first left the user with no
+        # plugin at all whenever the move broke part-way. Under the
+        # per-plugin reinstall lock, as install_plugin() is, so two
+        # overlapping installs of one id can't interleave their renames.
+        with self._get_reinstall_lock(plugin_id):
+            backup_path = None
+            if final_path.exists():
+                self.logger.warning(f"Plugin {plugin_id} already exists, replacing existing copy")
+                backup_path = final_path.with_name(
+                    f"{final_path.name}{BACKUP_MARKER}preinstall")
+                problem = self._set_aside(final_path, backup_path)
+                if problem:
+                    return {
+                        'success': False,
+                        'error': f'Failed to replace existing plugin directory: {problem}'
+                    }
+
+            try:
+                shutil.move(str(temp_dir), str(final_path))
+            except Exception:
+                if backup_path is not None:
+                    self._restore_backup(plugin_id, final_path, backup_path, "Install")
+                raise
+            if backup_path is not None:
+                self._discard_backup(
+                    plugin_id, backup_path, "install", new_path=final_path)
+
+        # Install dependencies
+        self._install_dependencies(final_path)
+
+        branch_info = f" (branch: {branch_used})" if branch_used else ""
+        self.logger.info(f"Successfully installed plugin from {repo_url or 'an uploaded ZIP'}: {plugin_id}{branch_info}")
+        # User deliberately (re)installed this plugin -- clear any persistent
+        # uninstall record, exactly as install_plugin() does. Without this the
+        # id stays in config/uninstalled_plugins.json and
+        # purge_uninstalled_plugins(), which runs at every web-app startup,
+        # deletes the directory again: the plugin works for the rest of the
+        # session and is gone after the next reboot.
+        self.forget_uninstalled_plugin(
+            *(pid for pid in (requested_id, plugin_id, manifest.get('id')) if pid)
+        )
+        result = {
+            'success': True,
+            'plugin_id': plugin_id,
+            'name': manifest.get('name')
+        }
+        if branch_used:
+            result['branch'] = branch_used
+        return result
 
     def _write_origin_metadata(self, plugin_dir: Path, repo_url: str,
                                plugin_subpath: Optional[str], branch: Optional[str]) -> None:

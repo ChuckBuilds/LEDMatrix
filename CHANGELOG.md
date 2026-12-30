@@ -76,6 +76,14 @@ accepts both, but the store flags the old spelling as deprecated
   work as before, paced by `display.output.fps`. The default, `"panels"`, is
   unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 
+### Added: install a plugin from a ZIP file
+- **Plugin Manager → Install from GitHub → Install a Plugin from a ZIP File** takes
+  a plugin from your computer, for example one an AI assistant wrote for you. It says
+  what the ZIP holds and asks before installing, and names the line of a mistake. A
+  plugin is a program that can read your saved keys, so only install one you trust.
+- New route: `POST /api/v3/plugins/install-from-zip`.
+- New module: `src.plugin_system.plugin_zip`.
+
 ## 3.10.0
 
 Visual editing. The Layout Editor moves, recolours and hides what existing

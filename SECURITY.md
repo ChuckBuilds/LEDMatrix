@@ -89,7 +89,7 @@ are intentional rather than vulnerabilities:
 - **Plugins run unsandboxed.** Installed plugins execute in the same
   Python process as the display loop with full file-system and
   network access. Review plugin code (especially third-party plugins
-  from arbitrary GitHub URLs) before installing. The Plugin Store
+  from arbitrary GitHub URLs or uploaded as a ZIP) before installing. The Plugin Store
   marks community plugins as **Custom** to highlight this.
 - **The display service runs as root** for hardware GPIO access. This
   is required by `rpi-rgb-led-matrix`.

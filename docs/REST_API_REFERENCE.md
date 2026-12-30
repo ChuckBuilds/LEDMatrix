@@ -955,6 +955,42 @@ Install a plugin directly from a GitHub repository URL. Runs synchronously.
 
 `restart_required` follows the same rule as `/plugins/install`.
 
+### Install Plugin from ZIP
+
+**POST** `/api/v3/plugins/install-from-zip`
+
+Install a plugin from an uploaded ZIP. Send the file as a form
+(`multipart/form-data`), not as JSON. The plugin's code runs on the device, so
+only send one you trust.
+
+**Fields**:
+- `file` (required): the ZIP, up to 20 MB. `manifest.json` is at the top or inside
+  one folder
+- `install`: `1` to install. Without it the answer only says what the ZIP holds
+- `overwrite`: `1` to replace an installed plugin with the same id
+
+```bash
+curl -X POST http://your-pi-ip:5000/api/v3/plugins/install-from-zip \
+  -F file=@tide-clock.zip -F install=1
+```
+
+**Response** without `install`:
+```json
+{
+  "status": "success",
+  "plugin": {
+    "id": "tide-clock", "name": "Tide Clock", "author": "Ann", "version": "1.0.0",
+    "description": "High and low tide", "installed": false, "packages": ["requests>=2.31"]
+  }
+}
+```
+
+**Response** with `install`: as for `/plugins/install-from-url`, and as for
+`/plugins/update` when it replaced a plugin.
+
+Errors: `422` when the file is not a plugin that can work, with the reason; `409`
+when the plugin is installed and `overwrite` is not set.
+
 ### Load Registry from URL
 
 **POST** `/api/v3/plugins/registry-from-url`

@@ -12,6 +12,7 @@ from web_interface.blueprints.api_v3 import (
     request, success_response, validate_request_json,
 )
 from src.common.path_safety import resolve_under, safe_path_component
+from src.plugin_system.plugin_zip import MAX_UPLOAD_BYTES, PluginZip, PluginZipError
 from typing import Optional
 
 
@@ -680,6 +681,50 @@ def install_plugin_from_url():
             'status': 'error',
             'message': result.get('error', 'Failed to install plugin from URL')
         }), 500
+
+
+@api_v3.route('/plugins/install-from-zip', methods=['POST'])
+def install_plugin_from_zip():
+    """Say what is in an uploaded plugin ZIP; with ``install`` set, install it.
+
+    The plugin's own code will run on the device, so the page shows what the
+    ZIP holds and asks before it sends the file again with ``install=1``.
+    """
+    store = api_v3.plugin_store_manager
+    if not store:
+        return jsonify({'status': 'error', 'message': 'Plugin store manager not initialized'}), 500
+    file = request.files.get('file')
+    if file is None:
+        return jsonify({'status': 'error', 'message': 'Choose a ZIP file first'}), 400
+    try:
+        upload = PluginZip(file.stream.read(MAX_UPLOAD_BYTES + 1))
+        packages = upload.packages()
+    except PluginZipError as exc:
+        return jsonify({'status': 'error', 'message': str(exc)}), 422
+
+    plugin_id = upload.manifest['id']
+    if not store._is_valid_plugin_id(plugin_id):
+        return jsonify({'status': 'error', 'message': 'The id in manifest.json may only have letters, digits, '
+                                                      'hyphens and underscores.'}), 422
+    installed = store.installed_dir(plugin_id) is not None
+    if request.form.get('install') != '1':
+        shown = {key: str(upload.manifest.get(key) or '') for key in ('id', 'name', 'author', 'version', 'description')}
+        return jsonify({'status': 'success', 'plugin': {**shown, 'installed': installed, 'packages': packages}})
+    if installed and request.form.get('overwrite') != '1':
+        return jsonify({'status': 'conflict', 'message': f'Plugin "{plugin_id}" is already installed.'}), 409
+
+    result = store.install_from_zip(upload)
+    if not result.get('success'):
+        return jsonify({'status': 'error', 'message': result.get('error', 'Failed to install the plugin')}), 500
+    if api_v3.schema_manager:
+        api_v3.schema_manager.invalidate_cache(plugin_id)
+    if api_v3.plugin_catalog:
+        api_v3.plugin_catalog.discover_plugins()
+    fields = _store_restart_fields('update' if installed else 'install', _plugin_enabled_in_config(plugin_id))
+    if installed:
+        fields = _reload_after_store_update(plugin_id, fields)
+    return jsonify({'status': 'success', 'message': f'Plugin {plugin_id} installed successfully',
+                    'plugin_id': plugin_id, 'name': result.get('name'), **fields})
 
 
 @api_v3.route('/plugins/registry-from-url', methods=['POST'])
