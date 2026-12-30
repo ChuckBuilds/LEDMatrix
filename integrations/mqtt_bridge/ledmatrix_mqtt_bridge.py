@@ -483,7 +483,7 @@ class Bridge:
             return 1
 
         # VERSION2 is the current callback API. The compatibility note in
-        # CLAUDE.md is about code written against the v1 signatures; this file
+        # AGENTS.md is about code written against the v1 signatures; this file
         # is written against v2 and requires paho-mqtt >= 2.0.
         self._mqtt = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,

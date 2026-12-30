@@ -1,6 +1,6 @@
 """BasePlugin.get_vegas_render_width reads display_manager.width first.
 
-CLAUDE.md asks plugins to size themselves from ``display_manager.width`` --
+AGENTS.md asks plugins to size themselves from ``display_manager.width`` --
 not ``display_manager.matrix.width`` -- because ``matrix`` is None when
 hardware init fails and the property falls back to the canvas size. The base
 class's own helper read ``matrix.width`` first. For the real DisplayManager

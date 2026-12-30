@@ -333,7 +333,7 @@ def store_search_dirs(plugins_dir: PathLike) -> List[Path]:
     """Directories the plugin store searches: the configured one, then a
     sibling ``plugins/`` (the legacy/dev location) when that is a different
     directory. Discovery deliberately does NOT use this -- it scans only the
-    configured directory (see CLAUDE.md, test_discovery_path_contract.py)."""
+    configured directory (see AGENTS.md, test_discovery_path_contract.py)."""
     plugins_dir = Path(plugins_dir)
     dirs = [plugins_dir]
     try:
