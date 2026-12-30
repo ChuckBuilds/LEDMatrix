@@ -285,6 +285,21 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   $('network_fps').value = '30'; device.value = ''; fire(device, 'change');
   ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
 
+  // ── the board's usual GPIO slowdown ─────────────────────────────────────
+  const slowdown = $('gpio_slowdown'), rio = $('rp1_rio');
+  const hint = doc.createElement('p');  // the server draws it only on a Pi
+  hint.id = 'slowdown_hint';
+  Object.assign(hint.dataset, { board: 'pi-5', model: HOSTILE, low: '1', high: '3' });
+  slowdown.after(hint);
+  const slow = value => { slowdown.value = value; fire(slowdown, 'input'); return hint.textContent; };
+  ok('the usual GPIO slowdown is said', /: 1 to 3 is usual\.$/.test(slow('2')) && !hint.querySelector('img'), hint.innerHTML);
+  ok('...lower is warned about', /garbage/.test(slow('0')) && /yellow/.test(hint.className));
+  ok('...higher is fine', /Higher is fine/.test(slow('8')) && !/yellow/.test(hint.className));
+  ok('...nothing typed is no warning', /usual\.$/.test(slow('')));
+  rio.value = '1'; fire(rio, 'input');
+  ok('...and RIO mode, which reverses it, says nothing', hint.textContent === '');
+  rio.value = '0'; hint.remove();
+
   // ── finding displays ────────────────────────────────────────────────────
   const search = $('find_displays'), results = $('found_displays');
   const before = $('network_address').value;

@@ -230,6 +230,19 @@ def test_in_docker_the_picture_always_goes_to_a_network_display(client):
     assert '<div id="network_output_settings" class="grid grid-cols-1 md:grid-cols-3 gap-4"\n                 >' in body
 
 
+def test_the_display_tab_knows_its_board(client, monkeypatch):
+    from src.frame_stream import devices
+
+    def page(model):
+        monkeypatch.setattr(devices, "board_model", lambda: model)
+        return client.get("/v3/partials/display").get_data(as_text=True)
+    body = page("Raspberry Pi 3 Model B Rev 1.2")
+    assert 'data-model="Raspberry Pi 3 Model B" data-low="1" data-high="3"' in body
+    assert "little for plugins" not in body
+    assert "A Raspberry Pi Zero W has one processor core, which is little for plugins" in page("Raspberry Pi Zero W Rev 1.1")
+    assert 'id="slowdown_hint"' not in page("")
+
+
 def test_the_form_starts_with_the_role_that_runs(client, monkeypatch):
     """With both set, run.py shows the other device's picture; a save must keep that."""
     from web_interface.blueprints import pages_v3 as pv

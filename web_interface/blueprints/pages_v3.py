@@ -543,7 +543,7 @@ def _load_display_partial():
         return render_template('v3/partials/display.html',
                              main_config=main_config,
                              is_pi5=is_raspberry_pi_5(),
-                             network_devices=devices.DEVICES)
+                             network_devices=devices.DEVICES, board=devices.this_board())
 
 def _plugin_default_duration(plugin_id, plugin_config):
     """Seconds a plugin shows each screen when the Rotation page sets none.

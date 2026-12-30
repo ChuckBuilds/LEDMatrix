@@ -45,6 +45,21 @@ DEVICES = (
 BY_ID: Dict[str, Device] = {device.id: device for device in DEVICES}
 
 
+#: The usual ``gpio_slowdown`` per board: the starting points the Display tab gives.
+USUAL_SLOWDOWN = {'pi-zero': (0, 1), 'pi-zero-2': (1, 3), 'pi-2': (1, 3), 'pi-3': (1, 3),
+                  'pi-4': (2, 4), 'pi-5': (1, 3)}
+
+
+def this_board() -> Dict[str, Any]:
+    """What the Display tab can say about the Pi it runs on; {} when it is none."""
+    model = board_model()
+    device = raspberry_pi(model)
+    if not device:
+        return {}
+    low, high = USUAL_SLOWDOWN[device]
+    return {'id': device, 'model': model.split(' Rev ')[0], 'low': low, 'high': high}
+
+
 def running_wled(board: Any) -> str:
     """The id of the device WLED's release name says it runs on, or ''."""
     name = board.lower() if isinstance(board, str) else ''

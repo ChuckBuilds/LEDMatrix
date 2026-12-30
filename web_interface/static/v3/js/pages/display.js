@@ -374,6 +374,24 @@ function deviceFound(root, id) {
     showDevice(root);
 }
 
+/** What GPIO slowdown is usual on this board. RIO mode (Pi 5) turns it around. */
+function showSlowdownHint(root) {
+    const out = root.querySelector('#slowdown_hint');
+    const field = root.querySelector('#gpio_slowdown');
+    if (!out || !field) return;
+    const rio = root.querySelector('#rp1_rio');
+    const low = Number(out.dataset.low), high = Number(out.dataset.high);
+    const value = field.value === '' ? NaN : Number(field.value);
+    if (out.dataset.board === 'pi-5' && rio && rio.value === '1') {
+        out.textContent = '';
+        return;
+    }
+    const range = out.dataset.model + ': ' + low + ' to ' + high + ' is usual.';
+    out.className = 'text-sm mt-1 ' + (value < low ? 'text-yellow-700' : 'text-gray-600');
+    out.textContent = range + (value < low ? ' Lower can show garbage or flicker.'
+        : value > high ? ' Higher is fine if your panels need it, but refreshes them less often.' : '');
+}
+
 function useDevice(root) {
     const chosen = root.querySelector('#network_device').selectedOptions[0];
     if (chosen && chosen.value) {
@@ -641,6 +659,11 @@ export function init(root, ctx) {
         if (el) el.addEventListener('change', function() { showDevice(root); }, on);
     });
     showDevice(root);
+    ['gpio_slowdown', 'rp1_rio'].forEach(function(id) {
+        const el = $(id);
+        if (el) el.addEventListener('input', function() { showSlowdownHint(root); }, on);
+    });
+    showSlowdownHint(root);
 
     const role = $('sync_role');
     if (role) role.addEventListener('change', function() { changeSyncRole(root, ctx); }, on);
