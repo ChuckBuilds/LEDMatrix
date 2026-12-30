@@ -198,7 +198,7 @@ for plugin_id in store.list_installed_plugins():
 **Via Web Interface:**
 1. Navigate to the "Plugin Manager" tab
 2. Use the toggle switch next to each plugin. The display follows within a few
-   seconds
+   seconds (with hot reload off, restart it)
 
 **Via REST API:**
 ```bash
@@ -278,7 +278,8 @@ Each plugin can have its own configuration in `config/config.json`:
 1. Navigate to the "Plugin Manager" tab
 2. Click the Configure (⚙️) button next to the plugin
 3. Edit the configuration in the form
-4. Save changes. The running plugin gets them without a restart
+4. Save changes. The running plugin gets them without a restart (unless hot reload
+   is off)
 
 The name of a plugin's section is its installed id. For a few plugins it differs from
 the store's: `weather`, `stocks`, `music` and `leaderboard` install as
@@ -470,7 +471,7 @@ store.uninstall_plugin('clock-simple')
 ## FAQ
 
 **Q: Do I need to restart the display after installing a plugin?**
-A: No. Switch the plugin on, and the running display loads it. If a restart is needed,
+A: No, unless you turned hot reload off. Switch the plugin on, and the running display loads it. If a restart is needed,
 such as after reinstalling a plugin that is in use, the page says so.
 
 **Q: Can I install plugins while the display is running?**
