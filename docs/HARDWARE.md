@@ -74,8 +74,8 @@ chain for each row gives the steadiest picture.
 | Part | For |
 |---|---|
 | [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | One or two panels whatever they show; up to six with ordinary screens |
-| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One or two panels with ordinary screens |
-| 5 V, 15 A or more, with screw terminals | Three panels or more, whatever they show |
+| [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One or two panels with ordinary screens, but not with a Pi 5 |
+| 5 V, 15 A, with screw terminals | Three panels, whatever they show. For more panels, see the table below |
 | A USB power supply for the Pi | Only when your adapter board doesn't power the Pi. The Adafruit Bonnet does |
 
 It must be **5 V**: 12 V destroys the panels. More amps than you need do no harm; the
@@ -106,8 +106,9 @@ those of known brands do. Lowering the brightness helps a lot.
 If you are buying anyway, buy "always enough". If you already have a smaller one, try it. The
 **Display** tab works this out for your panels and brightness (from the release after v3.10.0).
 
-A panel 128 dots wide counts as two. If a panel's maker states its maximum, use that instead
-of 4 A. For a Pi 5, count 5 A, or give it its own supply.
+A panel 128 dots wide counts as two, one 256 wide as four. If a panel's maker states its maximum, use that instead
+of 4 A. For a Pi 5, count 5 A instead of 2 A (and 1.5 A more
+in the last two columns), or give it its own supply.
 
 With three panels or more, run the power cables from the supply straight to the panels, not
 through the Bonnet's round socket: its maker states no limit for it, and suggests a 4 A

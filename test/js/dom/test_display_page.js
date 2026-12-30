@@ -202,6 +202,9 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
 
   // ── the power supply ────────────────────────────────────────────────────
   const role0 = $('display_role') && $('display_role').value;
+  const ownBoard = $('slowdown_hint');  // only when the server is a Pi: count as a Pi 4
+  const board0 = ownBoard && ownBoard.dataset.board;
+  if (ownBoard) ownBoard.dataset.board = 'pi-4';
   const power = (cols, chain, parallel, brightness) => {
     if ($('display_role')) $('display_role').value = 'panels';
     Object.entries({ cols, chain_length: chain, parallel, brightness })
@@ -215,11 +218,22 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      /5 V, 10 A/.test(power(64, 2, 1, 80)) && /about 2\.5 A/.test($('power_hint').textContent), $('power_hint').textContent);
   ok('...rows of panels count', /5 V, 20 A/.test(power(64, 2, 2, 90)), $('power_hint').textContent);
   ok('...a panel 128 wide counts as two', power(128, 1, 1, 100) === power(64, 2, 1, 100));
+  ok('...and one 256 wide as four', power(256, 1, 1, 100) === power(64, 4, 1, 100));
   ok('...a very big display needs several supplies', /several of 5 V, together 74 A/.test(power(64, 6, 3, 100)), $('power_hint').textContent);
   ok('...and nothing is said while a field is empty', power('', 2, 1, 100) === '');
   const watts = board => displayPage.powerNeeded({ cols: 64, panels: 2, brightness: 50, board });
   ok('...a Pi 5 needs more itself', watts('pi-5').always === 13 && watts('pi-4').always === 10);
   ok('...and WLED has a brightness of its own', watts('esp32').ordinary > watts('pi-4').ordinary);
+  if ($('display_role') && $('network_device')) {
+    const device0 = $('network_device').value;
+    power(64, 2, 1, 100);
+    $('display_role').value = 'network';
+    const sentTo = id => { $('network_device').value = id; fire($('network_device'), 'change'); return $('power_hint').textContent; };
+    ok('...a network display of an unknown kind counts as the one that needs most',
+       /5 V, 15 A/.test(sentTo('')) && sentTo('') === sentTo('pi-5') && /5 V, 10 A/.test(sentTo('pi-4')), $('power_hint').textContent);
+    sentTo(device0);
+  }
+  if (ownBoard) ownBoard.dataset.board = board0;
   if ($('display_role')) { $('display_role').value = role0; fire($('display_role'), 'change'); }
 
   $('rows').value = '32'; $('cols').value = '64'; $('chain_length').value = '3'; $('parallel').value = '2';

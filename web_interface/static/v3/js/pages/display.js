@@ -69,13 +69,13 @@ function showResolution(root) {
 // docs/HARDWARE.md#power explains the numbers. A panel lights two rows at a
 // time, so its width counts, not its height.
 const PANEL_AMPS = 4;           // all white at full brightness, as makers state
-const WIDEST_SINGLE_PANEL = 96; // wider ones light as many LEDs as two
+const WIDEST_SINGLE_PANEL = 96; // a wider one counts as several of 64
 const ORDINARY_PICTURE = 0.28;  // light of the brightest plugin pictures; 1 is all white
 const SUPPLY_AMPS = [10, 15, 20, 30, 40, 60];
 
 /** The amps that are always enough, and those ordinary screens use at most. */
 export function powerNeeded({ cols, panels, brightness, board }) {
-    const full = panels * PANEL_AMPS * (cols > WIDEST_SINGLE_PANEL ? 2 : 1);
+    const full = panels * PANEL_AMPS * (cols > WIDEST_SINGLE_PANEL ? Math.ceil(cols / 64) : 1);
     // As the panel library dims (CIE 1931). WLED has a brightness of its own.
     const light = board === 'esp32' ? 1 : Math.pow((brightness + 16) / 116, 3);
     return {
@@ -97,7 +97,9 @@ function showPower(root) {
     const role = root.querySelector('#display_role'), device = root.querySelector('#network_device');
     const slowdown = root.querySelector('#slowdown_hint');  // only on a Pi
     const sends = role && role.value === 'network';
-    const board = sends ? (device && device.value.startsWith('esp32') ? 'esp32' : device && device.value)
+    // Not said which device has the panels? Count the one that needs most.
+    const target = (device && device.value) || 'pi-5';
+    const board = sends ? (target.startsWith('esp32') ? 'esp32' : target)
         : slowdown && slowdown.dataset.board;
     const need = powerNeeded({ cols, panels, brightness, board });
     const supply = SUPPLY_AMPS.find(amps => amps >= need.always);
