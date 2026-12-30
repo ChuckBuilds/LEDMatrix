@@ -87,6 +87,7 @@ the Pi.
 | `Could not resolve hostname` | Try `ssh ledpi@ledpi.local`. Or look up the Pi's address in your router's list of devices, and use it: `ssh ledpi@192.168.1.50` |
 | `Connection timed out` or `refused` | Wait two more minutes. Then check that your computer is on the same network, and that SSH was turned on in step 2 |
 | `Permission denied` | The username or password isn't the one from step 2 |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal after writing the SD card again: [what to do](TROUBLESHOOTING.md#remote-host-identification-has-changed) |
 
 If the Pi never appears, write the SD card again and check the Wi-Fi name and password,
 or connect the Pi with a network cable.
