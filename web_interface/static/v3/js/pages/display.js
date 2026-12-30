@@ -564,7 +564,7 @@ function foundLine(root, out, d) {
 function findDisplays(root, ctx, button) {
     const out = root.querySelector('#found_displays');
     button.disabled = true;
-    out.textContent = 'Searching, about five seconds...';
+    out.textContent = 'Searching, a few seconds...';
     ctx.api.post('/api/v3/display/find', {
         address: root.querySelector('#network_address').value.trim(),
         port: Number(root.querySelector('#network_port').value),

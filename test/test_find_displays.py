@@ -12,6 +12,11 @@ from src.frame_stream import find
 from src.frame_stream.ddp import parse_packet, parse_status, status_packet, status_query
 
 
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(find, "ASK_AGAIN_SECONDS", 0.2)
+
+
 @pytest.mark.parametrize("addresses,network", [
     (("192.168.1.50",), "192.168.1.0/24"),
     (("", "10.0.30.29"), "10.0.30.0/24"),

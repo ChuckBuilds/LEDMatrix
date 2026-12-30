@@ -6,6 +6,7 @@ Every address of one network is asked directly. WLED also announces itself
 
 import ipaddress
 import select
+import selectors
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +17,9 @@ from src.frame_stream.ddp import parse_status, status_query
 from src.frame_stream.devices import raspberry_pi, running_wled
 
 CONNECT_SECONDS = 1.5  # Wi-Fi boards that save power can take a second
-ANSWER_SECONDS = 1.5
+ASK_TIMES = 3  # LEDMatrix displays, in case a packet is lost
+ASK_AGAIN_SECONDS = 0.8  # longer than a display waits between answers
+PER_SOCKET = 16
 ASKED_AT_ONCE = 16
 
 
@@ -78,31 +81,49 @@ def _wled(address: str) -> Optional[Dict[str, Any]]:
 def _ledmatrix(addresses: Iterable[str], port: int) -> List[Dict[str, Any]]:
     """The devices that show the picture of a LEDMatrix."""
     found: Dict[str, Dict[str, Any]] = {}
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        for address in addresses:
-            try:
-                sock.sendto(status_query(), (address, port))
-            except OSError:
-                continue  # no such device; the others may still answer
-        end = time.monotonic() + ANSWER_SECONDS
-        while (left := end - time.monotonic()) > 0:
-            sock.settimeout(left)
-            try:
-                raw, sender = sock.recvfrom(2048)
-            except socket.timeout:
-                break
-            except OSError:
-                continue
-            status = parse_status(raw)
-            if status is None:
-                continue
-            found[sender[0]] = {
-                'address': sender[0], 'kind': 'LEDMatrix',
-                'name': str(status.get('model') or 'LEDMatrix display')[:60],
-                'device': raspberry_pi(status.get('model')),
-                'width': status.get('width'), 'height': status.get('height'),
-                'other_server': status.get('yours') is False}
+    addresses = list(addresses)
+    with selectors.DefaultSelector() as answers:
+        try:
+            # A question to an address without a device waits in its socket for
+            # seconds. Through one socket they would leave no room for the rest.
+            for first in range(0, len(addresses), PER_SOCKET):
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                answers.register(sock, selectors.EVENT_READ, addresses[first:first + PER_SOCKET])
+                sock.setblocking(False)
+            for _ in range(ASK_TIMES):
+                for key in answers.get_map().values():
+                    for address in key.data:
+                        if address not in found:
+                            try:
+                                key.fileobj.sendto(status_query(), (address, port))
+                            except OSError:
+                                continue  # no such device; the others may still answer
+                end = time.monotonic() + ASK_AGAIN_SECONDS
+                while (left := end - time.monotonic()) > 0:
+                    for key, _ in answers.select(left):
+                        display = _answer(key.fileobj)
+                        if display:
+                            found[display['address']] = display
+        finally:
+            for key in list(answers.get_map().values()):
+                key.fileobj.close()
     return list(found.values())
+
+
+def _answer(sock: Any) -> Optional[Dict[str, Any]]:
+    """The display whose status has arrived, or None for anything else."""
+    try:
+        raw, (address, _) = sock.recvfrom(2048)
+    except OSError:
+        return None
+    status = parse_status(raw)
+    if status is None:
+        return None
+    return {'address': address, 'kind': 'LEDMatrix',
+            'name': str(status.get('model') or 'LEDMatrix display')[:60],
+            'device': raspberry_pi(status.get('model')),
+            'width': status.get('width'), 'height': status.get('height'),
+            'other_server': status.get('yours') is False}
 
 
 def search(network: ipaddress.IPv4Network, port: int, http_port: int = 80) -> List[Dict[str, Any]]:
