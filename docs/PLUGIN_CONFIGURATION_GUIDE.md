@@ -56,7 +56,7 @@ section per plugin. A shortened example (every key is in
             "gpio_slowdown": 3
         },
         "display_durations": {
-            "clock": 30
+            "clock-simple": 30
         }
     },
     "plugin_system": {
