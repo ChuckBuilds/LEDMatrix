@@ -12,8 +12,10 @@ from web_interface.blueprints.api_v3 import (
 )
 from src.common.path_safety import resolve_under
 from src.display_geometry import ORIENTATION_ROTATE_DEGREES
+from src.frame_stream import devices
 from src.frame_stream.settings import (
-    check_layout, is_network, network_output, parse_displays, receiver_settings, whole_number)
+    BOTH, check_layout, is_network, network_output, network_scroll_step, parse_displays,
+    receiver_settings, whole_number)
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -197,8 +199,9 @@ def get_scroll_speed_advice():
         return jsonify({'status': 'error', 'message': 'speed must be a number'}), 400
     if not api_v3.config_manager:
         return jsonify({'status': 'error', 'message': 'Config manager not initialized'}), 500
-    hz, source = _panel_refresh_hz(api_v3.config_manager.load_config())
-    advice = scroll_config.speed_advice(speed, hz, lo, hi)
+    config = api_v3.config_manager.load_config()
+    hz, source = _panel_refresh_hz(config)
+    advice = scroll_config.speed_advice(speed, hz, lo, hi, network_scroll_step(config))
     advice['refresh_source'] = source
     return jsonify({'status': 'success', 'data': advice})
 
@@ -1009,6 +1012,7 @@ def save_main_config():
         # device without plugins of its own, the picture of another LEDMatrix.
         network_fields = ['display_role', 'network_address', 'network_port', 'network_fps',
                           'network_more_displays', 'network_arrangement',
+                          'network_device', 'network_scroll_step',
                           'receiver_server', 'receiver_port']
         if any(k in data for k in network_fields):
             display = current_config.setdefault('display', {})
@@ -1016,10 +1020,10 @@ def save_main_config():
             receiver = display['receiver'] = dict(display.get('receiver') or {})
             role = data.get('display_role')
             if role is not None:
-                if role not in ('panels', 'network', 'receiver'):
+                if role not in ('panels', 'network', BOTH, 'receiver'):
                     return jsonify({'status': 'error', 'message':
-                                    "display_role must be 'panels', 'network' or 'receiver'"}), 400
-                output['type'] = 'network' if role == 'network' else 'panels'
+                                    f"display_role must be 'panels', 'network', '{BOTH}' or 'receiver'"}), 400
+                output['type'] = role if role in ('network', BOTH) else 'panels'
                 receiver['enabled'] = role == 'receiver'
             for field, section, key in (
                     ('network_address', output, 'address'), ('network_port', output, 'port'),
@@ -1040,6 +1044,15 @@ def save_main_config():
                     section[key] = number
                 else:
                     section[key] = value
+            if data.get('network_device') is not None:
+                device = devices.find(data['network_device'])
+                output['device'] = device.id if device else ''
+            step = data.get('network_scroll_step')
+            if step is not None:
+                if str(step).strip():
+                    output['scroll_step'] = whole_number(step) or str(step)
+                else:
+                    output.pop('scroll_step', None)  # automatic
             # Only what is in use has to be complete, or a half-filled part
             # that is hidden would block every other display setting.
             try:
@@ -1048,7 +1061,7 @@ def save_main_config():
                         output['more_displays'] = parse_displays(
                             str(data['network_more_displays']), output.get('more_displays'))
                     except ValueError:
-                        if is_network(current_config):
+                        if output.get('type', 'panels') != 'panels':
                             raise
                 network_output(current_config)
                 receiver_settings(current_config)

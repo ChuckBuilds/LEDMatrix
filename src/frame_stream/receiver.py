@@ -21,6 +21,7 @@ from src.display_geometry import (
     DEFAULT_CHAIN_LENGTH, DEFAULT_COLS, DEFAULT_PARALLEL, DEFAULT_ROWS,
 )
 from src.frame_stream.ddp import FrameAssembler, status_packet
+from src.frame_stream.devices import board_model
 from src.frame_stream.settings import ReceiverSettings, receiver_settings
 from src.frame_stream.status import write_status
 from src.logging_config import get_logger
@@ -275,7 +276,7 @@ class Receiver:
         playout = self.playout
         return {'width': self.size[0], 'height': self.size[1],
                 'refresh_hz': round(1 / playout.refresh, 1),
-                'version': __version__,
+                'version': __version__, 'model': board_model(),
                 'shown': self.shown, 'incomplete': self.assembler.incomplete,
                 'unusable': self.assembler.malformed, 'late': playout.late,
                 'skipped': playout.skipped,

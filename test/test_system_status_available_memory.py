@@ -111,3 +111,31 @@ def test_status_and_live_stream_give_the_same_answer(client, monkeypatch):
     for key in system_metrics.METRIC_KEYS:
         if key != "uptime_seconds":  # the two reads are a moment apart
             assert status[key] == streamed[key], key
+
+
+def test_in_docker_cpu_and_memory_are_the_containers_own(tmp_path, monkeypatch):
+    from web_interface import system_metrics as metrics
+    monkeypatch.setattr(metrics, "_CGROUP", tmp_path)
+    monkeypatch.setattr(metrics, "in_container", lambda: True)
+    monkeypatch.setattr(metrics, "_last_cpu", None)
+    monkeypatch.setattr(metrics.os, "cpu_count", lambda: 4)
+    clock = [100.0]
+    monkeypatch.setattr(metrics.time, "monotonic", lambda: clock[0])
+    (tmp_path / "cpu.stat").write_text("usage_usec 1000000\nuser_usec 5\n")
+    (tmp_path / "memory.current").write_text(str(500 * MB))
+    (tmp_path / "memory.stat").write_text(f"anon 1\ninactive_file {100 * MB}\n")
+    (tmp_path / "memory.max").write_text("max\n")
+    memory = _memory(8000, 6000, 1500)
+    with patch("psutil.virtual_memory", return_value=memory):
+        first = metrics.collect_system_metrics()
+        clock[0] += 10
+        (tmp_path / "cpu.stat").write_text("usage_usec 5000000\n")
+        (tmp_path / "memory.max").write_text(str(1000 * MB))
+        second = metrics.collect_system_metrics()
+        (tmp_path / "cpu.stat").unlink()
+        (tmp_path / "memory.current").unlink()
+        gone = metrics.collect_system_metrics()
+    assert (first["cpu_percent"], first["memory_used_percent"]) == (None, 5.0)
+    assert second["cpu_percent"] == 10.0  # 4 s of 10 s, on 4 processors
+    assert (second["memory_used_percent"], second["memory_available_mb"]) == (40.0, 600.0)
+    assert (gone["cpu_percent"], gone["memory_used_percent"]) == (None, None)

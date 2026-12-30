@@ -120,9 +120,9 @@ class PluginDirEntry:
 
 def _read_entry(path: Path) -> PluginDirEntry:
     manifest_path = path / 'manifest.json'
-    if not manifest_path.is_file():
-        return PluginDirEntry(path, ManifestStatus.MISSING)
     try:
+        if not manifest_path.is_file():
+            return PluginDirEntry(path, ManifestStatus.MISSING)
         with open(manifest_path, 'r', encoding='utf-8') as handle:
             manifest = json.load(handle)
     except (OSError, ValueError) as exc:  # ValueError covers JSON + decode errors

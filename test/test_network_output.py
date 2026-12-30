@@ -16,9 +16,10 @@ from src.frame_stream import network_matrix
 from src.frame_stream.ddp import FrameAssembler, Packetizer, parse_status, status_packet
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream import status
+from src.display_geometry import logical_size
 from src.frame_stream.settings import (
-    NetworkOutput, ReceiverSettings, is_network, network_fps, network_output, parse_displays,
-    receiver_settings)
+    BOTH, NetworkOutput, ReceiverSettings, added_width, is_network, network_fps, network_output,
+    parse_displays, receiver_settings, wants_panels)
 
 ROOT = Path(__file__).resolve().parent.parent
 RED = (255, 0, 0)
@@ -535,6 +536,121 @@ for name in ('RGBMatrix', 'RGBMatrixOptions'):
 DisplayManager(config(type='panels'))
 """, 4048)
     assert done.returncode == 1 and "ModuleNotFoundError" in done.stderr
+
+
+# --- panels here and network displays together ----------------------------
+
+def both(arrangement="same", hardware=None, **display):
+    return {"display": {"output": {
+        "type": BOTH, "address": "a", "fps": 50, "arrangement": arrangement, **display.pop("output", {})},
+        "hardware": hardware or {"rows": 32, "cols": 64, "chain_length": 2}, **display}}
+
+
+def test_panels_here_and_network_displays(monkeypatch):
+    monkeypatch.delenv("EMULATOR", raising=False)
+    cfg = both()
+    assert wants_panels(cfg) and not is_network(cfg) and network_fps(cfg) is None
+    assert network_output(cfg).parts(128) == [(0, 128)]
+    assert added_width(cfg) == 0 and logical_size(cfg) == (128, 32)
+    wide = both("side_by_side", output={"more_displays": [{"address": "b", "width": 64}]})
+    assert added_width(wide) == 192 and logical_size(wide) == (320, 32)
+    assert network_output(wide).parts(192) == [(0, 128), (128, 64)]
+
+
+def test_the_emulator_shows_only_the_panels_here(monkeypatch):
+    monkeypatch.delenv("EMULATOR", raising=False)
+    wide = config(type=BOTH, address="a", arrangement="side_by_side", width=64)
+    assert added_width(wide) == 64
+    monkeypatch.setenv("EMULATOR", "true")
+    assert added_width(wide) == 0
+
+
+def test_an_impossible_width_is_refused():
+    with pytest.raises(ValueError, match="pixels wide"):
+        network_output(config(type=BOTH, address="a", arrangement="side_by_side", width=2**31))
+
+
+def test_one_wide_picture_cannot_be_double_sided():
+    cfg = both("side_by_side", double_sided={"enabled": True, "copies": 2})
+    with pytest.raises(ValueError, match="double-sided"):
+        network_output(cfg)
+    assert added_width(cfg) == 0
+
+
+class HerePanel:
+    """The panel library's matrix, as far as DisplayManager needs it."""
+
+    def __init__(self, options=None):
+        self.width, self.height, self.brightness, self.swapped = 64, 32, 100, []
+
+    def CreateFrameCanvas(self):
+        return network_matrix.NetworkCanvas(self.width, self.height)
+
+    def SwapOnVSync(self, canvas, hold=1):
+        self.swapped.append(canvas.image.copy())
+        return canvas
+
+    def Clear(self):
+        pass
+
+
+@pytest.fixture
+def manager(monkeypatch, status_file):
+    from src import display_manager
+    made = []
+
+    def make(display, arrangement, **output):
+        monkeypatch.setattr(display_manager.DisplayManager, "_open_panel_matrix",
+                            lambda self: HerePanel())
+        monkeypatch.setattr(display_manager, "_RGBMATRIX_ERROR", None)
+        monkeypatch.setattr(display_manager.DisplayManager, "_instance", None)
+        monkeypatch.setenv("EMULATOR", "false")
+        made.append(display_manager.DisplayManager(both(
+            arrangement, {"rows": 32, "cols": 64, "chain_length": 1, "brightness": 100},
+            output={"address": "127.0.0.1", "port": display.port, "fps": 100, **output})))
+        return made[-1]
+    yield make
+    for one in made:
+        one.cleanup()
+
+
+def until(display, color):
+    return any(display.frame() == color for _ in range(20))
+
+
+def test_the_same_picture_here_and_on_the_network(display, manager):
+    dm = manager(display, "same")
+    assert dm.width == 64
+    dm.image.paste(RED, (0, 0, 64, 32))
+    dm.update_display()
+    assert until(display, RED)
+    assert dm.matrix.swapped[-1].getpixel((0, 0)) == RED
+
+
+def test_the_picture_goes_on_across_the_network_display(display, manager):
+    dm = manager(display, "side_by_side")
+    assert (dm.width, dm.image.size) == (128, (128, 32))
+    dm.image.paste((0, 0, 255), (0, 0, 64, 32))
+    dm.image.paste(RED, (64, 0, 128, 32))
+    dm.update_display()
+    assert until(display, RED)
+    here = dm.matrix.swapped[-1]
+    assert here.size == (64, 32) and here.getpixel((63, 0)) == (0, 0, 255)
+
+
+def test_unusable_network_settings_leave_the_panels_here_working(display, manager):
+    dm = manager(display, "same", port=0)
+    dm.image.paste(RED, (0, 0, 64, 32))
+    dm.update_display()
+    assert dm.matrix.swapped[-1].getpixel((0, 0)) == RED
+
+
+def test_dimming_reaches_the_network_display(display, manager):
+    dm = manager(display, "same")
+    dm.set_brightness(50)
+    dm.image.paste(RED, (0, 0, 64, 32))
+    dm.update_display()
+    assert until(display, (128, 0, 0))
 
 
 # --- a device that shows the picture --------------------------------------

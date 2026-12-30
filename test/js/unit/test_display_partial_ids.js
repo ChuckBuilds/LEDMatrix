@@ -31,7 +31,7 @@ function fakeElement(id) {
   const classes = new Set();
   return {
     id, value: '1', textContent: '', min: '', max: '', checked: false,
-    style: {}, dataset: {}, className: '',
+    style: {}, dataset: {}, className: '', selectedOptions: [{ dataset: {} }],
     classList: {
       add: c => classes.add(c), remove: c => classes.delete(c),
       contains: c => classes.has(c),
@@ -63,6 +63,7 @@ function fakeElement(id) {
   const root = {
     ownerDocument: doc,
     querySelector(sel) {
+      if (sel === '.settings-filter') return null;  // not in this part of the page
       const m = /^#([\w-]+)$/.exec(sel);
       if (!m) throw new Error('unexpected selector ' + sel);
       asked.add(m[1]);
@@ -72,6 +73,7 @@ function fakeElement(id) {
     },
     addEventListener: (type, fn) => { (rootListeners[type] ||= []).push(fn); },
     contains: () => true,
+    toggleAttribute() {},
   };
   const never = () => new Promise(() => {});
   const polls = [];

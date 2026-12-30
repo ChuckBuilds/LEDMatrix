@@ -165,8 +165,9 @@ class WebUIInfoPlugin(BasePlugin):
             if result.returncode == 0:
                 ips = result.stdout.strip().split()
                 for ip in ips:
-                    ip = ip.strip()
-                    if ip and not ip.startswith("127.") and ip != "192.168.4.1":
+                    # IPv4 only: the web interface doesn't listen on IPv6, and
+                    # right after a start an IPv6 address can be the only one.
+                    if ':' not in ip and not ip.startswith("127.") and ip != "192.168.4.1":
                         self.logger.debug(f"Found IP via hostname -I: {ip}")
                         return ip
 
@@ -217,6 +218,10 @@ class WebUIInfoPlugin(BasePlugin):
             self.logger.warning(f"Error getting IP address: {e}, using 'localhost'")
             return "localhost"
     
+    def get_update_interval(self) -> float:
+        """Seconds between looks at the IP address: soon again while there is none."""
+        return 10.0 if self.device_ip == "localhost" else self.ip_refresh_interval
+
     def update(self) -> None:
         """
         Update method - refreshes IP address periodically to handle network state changes.
@@ -225,7 +230,7 @@ class WebUIInfoPlugin(BasePlugin):
         but IP address can change when network state changes (WiFi connect/disconnect, AP mode, etc.)
         """
         current_time = time.time()
-        if current_time - self.last_ip_refresh >= self.ip_refresh_interval:
+        if current_time - self.last_ip_refresh >= self.get_update_interval():
             new_ip = self._get_local_ip()
             if new_ip != self.device_ip:
                 self.logger.info(f"IP address changed from {self.device_ip} to {new_ip}")
@@ -272,7 +277,7 @@ class WebUIInfoPlugin(BasePlugin):
             draw = ImageDraw.Draw(img)
 
             # Determine which address to display
-            if self.current_display_mode == "ip":
+            if self.current_display_mode == "ip" and self.device_ip != "localhost":
                 address = self.device_ip
             else:
                 address = self.device_id

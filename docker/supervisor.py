@@ -10,6 +10,7 @@ interface therefore needs no special code for it.
 Standard library only.
 """
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -240,6 +241,16 @@ def ask(argv):
 
 # -- first start -----------------------------------------------------------
 
+def known_devices():
+    """The devices that have starting settings (src/frame_stream/devices.py)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from src.frame_stream.devices import BY_ID
+    finally:
+        sys.path.pop(0)
+    return BY_ID
+
+
 def prepare(app, data, environ):
     """Fill the volume with what the image brings; never touches your files.
 
@@ -265,6 +276,21 @@ def prepare(app, data, environ):
     version = f'python{sys.version_info.major}.{sys.version_info.minor}'
     (data / 'python' / 'lib' / version / 'site-packages').mkdir(parents=True, exist_ok=True)
 
+    # Empty again on every start. Temporary files are kept on the volume (see
+    # main()), and what is left there after a stop is of no use to anyone, but
+    # for the fonts plugins have downloaded (src/font_manager.py). An error must
+    # stop the start: Python would silently use the container's /tmp instead.
+    (data / 'tmp').mkdir(exist_ok=True)
+    for item in (data / 'tmp').iterdir():
+        if item.name == 'ledmatrix_fonts':
+            continue
+        if item.is_dir() and not item.is_symlink():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+    if not os.access(data / 'tmp', os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, 'not writable', str(data / 'tmp'))
+
     config = data / 'config' / 'config.json'
     if config.exists():
         return
@@ -273,6 +299,16 @@ def prepare(app, data, environ):
     output = display.setdefault('output', {})
     output['type'] = 'network'  # a container has no panels
     output['address'] = environ.get('LEDMATRIX_DISPLAY_ADDRESS', '')
+    chosen = environ.get('LEDMATRIX_DISPLAY_DEVICE', '')
+    devices = known_devices()
+    device = devices.get(chosen)
+    if device:
+        output.update(device=device.id, fps=device.fps)
+        if device.scroll_step:
+            output['scroll_step'] = device.scroll_step
+    elif chosen:
+        print(f'LEDMATRIX_DISPLAY_DEVICE {chosen!r} is not one of: '
+              + ', '.join(devices), flush=True)
     # The device with the panels dims the picture; not twice.
     display.setdefault('hardware', {})['brightness'] = 100
     if environ.get('TZ'):
@@ -289,6 +325,10 @@ def main():
         sys.exit(f'{exc.filename} is not writable by user {os.getuid()}. Give that user the '
                  f'folder you mounted on {DATA}, or run the container as its owner '
                  '(user: "UID:GID" in compose.yaml). See docs/DOCKER.md.')
+    # Plugins are unpacked in the temporary folder and then moved. With SELinux,
+    # a file moved from the container to the volume keeps the label of this
+    # container, and the next one, after an update, can't read it.
+    os.environ['TMPDIR'] = str(DATA / 'tmp')
     services = {name: Service(name, [sys.executable, '-u', *command], APP)
                 for name, command in COMMANDS.items()}
     server = _Server(SOCKET, services)

@@ -24,6 +24,7 @@
  */
 
 const SYNC_POLL_MS = 5000;
+const WLED_EVERY = 3;  // of those polls: it asks the displays themselves
 const HINT_DELAY_MS = 150;
 const RETRY_MS = 100;
 const MAX_TRIES = 50;
@@ -214,7 +215,9 @@ function showSyncRole(root) {
         position.style.display = 'none';
     } else {
         bar.classList.remove('hidden');
-        position.style.display = role === 'follower' ? '' : 'none';
+        // Both devices read their own copy: the leader to cut the follower's
+        // part of a scroll, the follower in Vegas mode.
+        position.style.display = '';
     }
     return role;
 }
@@ -295,12 +298,102 @@ const NETWORK_COLORS = { ok: 'text-green-600', waiting: 'text-yellow-700', probl
 function showDisplayRole(root) {
     const select = root.querySelector('#display_role');
     if (!select) return;
-    const shown = { network_output_settings: 'network', network_output_note: 'network',
-                    network_receiver_settings: 'receiver' };
-    Object.entries(shown).forEach(function([id, role]) {
+    const both = 'panels_and_network';
+    const shown = { network_output_settings: ['network', both], network_device_note: ['network', both], network_output_note: ['network'],
+                    network_both_note: [both], network_receiver_settings: ['receiver'] };
+    Object.entries(shown).forEach(function([id, roles]) {
         const el = root.querySelector('#' + id);
-        if (el) el.style.display = select.value === role ? '' : 'none';
+        if (el) el.style.display = roles.includes(select.value) ? '' : 'none';
     });
+    // Without panels here, their settings are hidden (base.html), not disabled:
+    // they are kept for when the panels are used again.
+    root.toggleAttribute('data-no-panels', select.value === 'network');
+    // Panels here set the pace of scrolling for the network displays too.
+    root.toggleAttribute('data-own-pace', select.value === both);
+}
+
+const SUPPORT = { tested: 'Tested by LEDMatrix\'s developers.',
+                  expected: 'Should work, but nobody has reported trying it yet.' };
+
+function setField(el, value) {
+    const win = el.ownerDocument.defaultView;
+    el.value = value;
+    el.dispatchEvent(new win.Event('input', { bubbles: true }));
+    el.dispatchEvent(new win.Event('change', { bubbles: true }));
+}
+
+/** What is known about the chosen device, and an offer when a setting doesn't suit it. */
+function showDevice(root) {
+    const select = root.querySelector('#network_device');
+    const out = root.querySelector('#network_device_note');
+    const fps = root.querySelector('#network_fps');
+    const step = root.querySelector('#network_scroll_step');
+    if (!select || !out || !fps || !step) return;
+    out.textContent = '';
+    if (!select.value) {
+        offerDevice(root, select, out);
+        return;
+    }
+    const d = select.selectedOptions[0].dataset;
+    const doc = root.ownerDocument;
+    const line = doc.createElement('p');
+    line.textContent = [SUPPORT[d.support] || '', d.note].filter(Boolean).join(' ') + ' ';
+    const guide = doc.createElement('a');
+    Object.assign(guide, { target: '_blank', rel: 'noopener', className: 'underline', textContent: 'Setup guide',
+                           href: 'https://github.com/ChuckBuilds/LEDMatrix/blob/main/docs/' + encodeURIComponent(d.guide) });
+    line.appendChild(guide);
+    out.appendChild(line);
+    const tooFast = Number(fps.value) > Number(d.maxFps);
+    if (fps.value === d.fps && step.value === d.step) return;
+    const offer = doc.createElement('p');
+    offer.className = 'mt-1 ' + (tooFast ? 'text-yellow-700' : '');
+    offer.textContent = (tooFast ? 'More than ' + d.maxFps + ' frames per second is too fast for this device. '
+        : 'You have changed the suggested settings. ');
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'underline font-medium';
+    button.textContent = 'Use the suggested ones (' + d.fps + ' frames per second)';
+    button.addEventListener('click', function() { useDevice(root); });
+    offer.appendChild(button);
+    out.appendChild(offer);
+}
+
+/** A device that said what it is, before anyone has chosen one. */
+function offerDevice(root, select, out) {
+    const option = Array.from(select.options || []).find(function(one) {
+        return one.value && one.value === select.dataset.found; });
+    if (!option) return;
+    const button = root.ownerDocument.createElement('button');
+    button.type = 'button';
+    button.className = 'underline font-medium';
+    button.textContent = 'Use the settings for ' + option.textContent;
+    button.addEventListener('click', function() { setField(select, option.value); });
+    out.appendChild(button);
+}
+
+/** What the display at an address runs on; only of use while it is the one chosen. */
+function deviceFound(root, id, address) {
+    const select = root.querySelector('#network_device');
+    const field = root.querySelector('#network_address');
+    if (!select || !id || !field || field.value.trim() !== address || select.dataset.found === id) return;
+    select.dataset.found = id;
+    showDevice(root);
+}
+
+function forgetDevice(root) {
+    const select = root.querySelector('#network_device');
+    if (!select || !select.dataset.found) return;
+    delete select.dataset.found;
+    showDevice(root);
+}
+
+function useDevice(root) {
+    const chosen = root.querySelector('#network_device').selectedOptions[0];
+    if (chosen && chosen.value) {
+        setField(root.querySelector('#network_fps'), chosen.dataset.fps);
+        setField(root.querySelector('#network_scroll_step'), chosen.dataset.step);
+    }
+    showDevice(root);
 }
 
 /** Offer the display's own panel settings when the ones here don't match. */
@@ -346,10 +439,115 @@ function pollNetworkDisplay(root, ctx) {
             out.textContent = d.message || '';
             out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
             offerPanels(root, d.panels);
+            deviceFound(root, d.device, d.address);
         })
         .catch(function(error) {
             if (poll === networkPolls && !quiet(error)) out.textContent = '';
         });
+}
+
+// ── displays that run WLED ───────────────────────────────────────────────────
+function wledFacts(d) {
+    const minutes = Math.floor((d.uptime || 0) / 60);
+    const facts = ['WLED ' + d.version, d.board, d.width ? d.width + 'x' + d.height : '',
+                   d.signal == null ? '' : 'Wi-Fi ' + d.signal + '%',
+                   d.free_memory == null ? '' : Math.round(d.free_memory / 1024) + ' KB memory free',
+                   'on for ' + (minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h'),
+                   d.receiving ? 'receiving the picture' : 'not receiving a picture'];
+    return facts.filter(Boolean).join(' · ');
+}
+
+function wledCard(root, ctx, d) {
+    const doc = root.ownerDocument;
+    const make = function(tag, className, text) {
+        const el = doc.createElement(tag);
+        el.className = className;
+        if (text) el.textContent = text;
+        return el;
+    };
+    const card = make('div', 'border border-gray-300 rounded-lg p-3 text-sm');
+    card.dataset.address = d.address;
+    card.appendChild(make('p', 'font-medium text-gray-900', (d.name || 'Display') + ' (' + d.address + ')'));
+    if (d.error) {
+        card.appendChild(make('p', 'text-yellow-700', d.error));
+        return card;
+    }
+    card.appendChild(make('p', 'text-gray-600', wledFacts(d)));
+
+    const send = function(body) {
+        return ctx.api.post('/api/v3/display/wled', Object.assign({ address: d.address }, body), { signal: ctx.signal })
+            .then(function(answer) { if (body.action) ctx.notify(answer.message, 'success'); })
+            .catch(function(error) { if (!quiet(error)) ctx.notify(error.message, 'error'); });
+    };
+    const label = make('label', 'flex items-center gap-2 mt-2 text-gray-700', 'WLED brightness');
+    const slider = make('input', 'flex-1');
+    Object.assign(slider, { type: 'range', min: 1, max: 255, value: d.brightness || 1 });
+    slider.addEventListener('change', function(event) {
+        event.stopPropagation();  // not a field of the form around it
+        send({ brightness: Number(slider.value) });
+    });
+    label.appendChild(slider);
+    card.appendChild(label);
+
+    if (d.problems.length) {
+        const list = make('ul', 'list-disc ml-5 mt-2 text-red-600');
+        d.problems.forEach(function(problem) { list.appendChild(make('li', '', problem)); });
+        card.appendChild(list);
+        if (d.can_set_up) {
+            const button = make('button', 'underline font-medium mt-2', 'Correct these in WLED');
+            button.type = 'button';
+            button.addEventListener('click', function() {
+                button.disabled = true;
+                send({ action: 'set_up' }).then(function() { button.disabled = false; });
+            });
+            card.appendChild(button);
+        } else {
+            card.appendChild(make('p', 'mt-2 text-gray-600',
+                'First choose the HUB75 type once in WLED, under Config > LED Preferences.'));
+        }
+    }
+    return card;
+}
+
+/** Give ``parent`` new children, but leave ``kept`` where it is, for the one at ``index``. */
+function replaceAround(parent, children, kept, index) {
+    Array.from(parent.childNodes).forEach(function(node) { if (node !== kept) node.remove(); });
+    kept.before(...children.slice(0, index));
+    kept.after(...children.slice(index + 1));
+}
+
+/** Show new cards. A slider in use stays: replacing it would take the focus away. */
+function showWledCards(out, cards) {
+    const slider = out.ownerDocument.activeElement;
+    const inUse = slider && slider.type === 'range' && out.contains(slider) ? slider : null;
+    const old = inUse && Array.from(out.children).find(function(card) { return card.contains(inUse); });
+    const at = old ? cards.findIndex(function(card) {
+        return card.dataset.address === old.dataset.address && card.querySelector('input'); }) : -1;
+    if (at < 0) {
+        out.replaceChildren(...cards);
+        return;
+    }
+    const card = cards.at(at);
+    const parts = Array.from(card.children);
+    const label = parts.findIndex(function(part) { return part.contains(card.querySelector('input')); });
+    replaceAround(old, parts, inUse.parentElement, label);
+    replaceAround(out, cards, old, at);
+}
+
+let wledPolls = 0;
+
+function pollWled(root, ctx) {
+    const out = root.querySelector('#wled_displays');
+    if (!out || ctx.signal.aborted) return;
+    const poll = ++wledPolls;
+    ctx.api.get('/api/v3/display/wled', { signal: ctx.signal })
+        .then(function(body) {
+            if (poll !== wledPolls) return;
+            const displays = (body.data || {}).displays || [];
+            displays.forEach(function(d) { deviceFound(root, d.device, d.address); });
+            showWledCards(out, displays.map(function(d) { return wledCard(root, ctx, d); }));
+        })
+        .catch(function() {});  // the status line above says when the service is down
 }
 
 // ── lifecycle ────────────────────────────────────────────────────────────────
@@ -399,18 +597,35 @@ export function init(root, ctx) {
     }, on);
 
     const displayRole = $('display_role');
-    if (displayRole) displayRole.addEventListener('change', function() { showDisplayRole(root); }, on);
+    if (displayRole) displayRole.addEventListener('change', function() {
+        showDisplayRole(root);
+        // The filter box hides fields too: let it decide again.
+        const filter = root.querySelector('.settings-filter');
+        if (filter) filter.dispatchEvent(new win.Event('input', { bubbles: true }));
+    }, on);
     showDisplayRole(root);
+    const device = $('network_device');
+    if (device) device.addEventListener('change', function() { useDevice(root); }, on);
+    const target = $('network_address');
+    if (target) target.addEventListener('input', function() { forgetDevice(root); }, on);
+    ['network_fps', 'network_scroll_step'].forEach(function(id) {
+        const el = $(id);
+        if (el) el.addEventListener('change', function() { showDevice(root); }, on);
+    });
+    showDevice(root);
 
     const role = $('sync_role');
     if (role) role.addEventListener('change', function() { changeSyncRole(root, ctx); }, on);
     showSyncRole(root);
     // The first request goes out as soon as the tab is on screen (at once,
     // when it already is), then every 5 s while it stays there.
+    let polls = 0;
     ctx.visibility.every(SYNC_POLL_MS, function() {
+        if (polls++ % WLED_EVERY === 0) pollWled(root, ctx);
         pollSyncStatus(root, ctx);
         pollNetworkDisplay(root, ctx);
     });
+
 
     showRefreshRateHint(root, ctx);
     startPluginOrder(root, ctx);

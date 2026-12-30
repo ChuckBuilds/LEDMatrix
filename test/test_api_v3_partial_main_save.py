@@ -19,6 +19,7 @@ auto-update setup like the General form does, and both schedule POSTs accept
 the per-day shape their GETs return.
 """
 
+import time
 import copy
 import json
 import re
@@ -441,16 +442,120 @@ class TestNetworkDisplay:
         data = api_v3_client.get('/api/v3/display/network').get_json()['data']
         assert (data['role'], data['state']) == (role, state)
 
+    def test_panels_here_and_a_network_display(self, api_v3_client, saved):
+        body = {'display_role': 'panels_and_network', 'network_address': 'a', 'rows': 32,
+                'cols': 64, 'chain_length': 2, 'network_arrangement': 'side_by_side'}
+        # One wide picture can't be shown double-sided too.
+        assert 'double-sided' in _post_json(api_v3_client, body).get_json()['message']
+        body = {**body, 'double_sided_enabled': False}
+        assert _post_json(api_v3_client, body).status_code == 200
+        assert saved['config']['display']['output']['type'] == 'panels_and_network'
+        # The panels here still have to be ones the library can drive.
+        body = {**body, 'parallel': 3, 'hardware_mapping': 'adafruit-hat'}
+        assert _post_json(api_v3_client, body).status_code == 400
+
+    def test_the_device_and_how_text_scrolls(self, api_v3_client, api_v3_module, saved):
+        body = {'display_role': 'network', 'network_address': 'a', 'network_device': 'pi-zero',
+                'network_scroll_step': '1'}
+        assert _post_json(api_v3_client, body).status_code == 200
+        output = saved['config']['display']['output']
+        assert (output['device'], output['scroll_step']) == ('pi-zero', 1)
+        before = copy.deepcopy(saved['config'])
+        api_v3_module.api_v3.config_manager.load_config.side_effect = \
+            lambda *a, **k: copy.deepcopy(before)
+        assert _post_json(api_v3_client, {**body, 'network_device': 'toaster',
+                                          'network_scroll_step': ''}).status_code == 200
+        output = saved['config']['display']['output']
+        assert output['device'] == '' and 'scroll_step' not in output
+        assert _post_json(api_v3_client, {**body, 'network_scroll_step': '9'}).status_code == 400
+
+    @pytest.fixture
+    def boards(self, api_v3_module, monkeypatch):
+        """WLED at 'a' and 'b', side by side; what was asked of them."""
+        from web_interface.blueprints.api_v3 import misc
+        load = api_v3_module.api_v3.config_manager.load_config
+        load.side_effect = lambda: {'display': {
+            'output': {'type': 'network', 'address': 'a', 'arrangement': 'side_by_side',
+                       'more_displays': [{'address': 'b'}, {'address': 'ours'}]},
+            'hardware': {'rows': 32, 'cols': 64, 'chain_length': 6, 'parallel': 1}}}
+        monkeypatch.setattr(misc, 'read_status', lambda: {
+            'displays': [{'address': 'ours', 'display': {'width': 128}}]})
+        asked = []
+
+        def look(address, width, height, panels):
+            asked.append((address, width, height, tuple(panels)))
+            if address == 'b':
+                raise misc.wled.WledError('b is off')
+            return {'address': address, 'problems': []}
+        monkeypatch.setattr(misc.wled, 'look', look)
+        monkeypatch.setattr(misc.wled, 'set_up', lambda *args: asked.append(args))
+        monkeypatch.setattr(misc.wled, 'set_brightness', lambda *args: asked.append(args))
+        return asked
+
+    def test_wled_receiving_the_picture_is_no_warning(self, api_v3_client, boards, monkeypatch):
+        """WLED never answers the picture, so what it says of itself counts."""
+        from web_interface.blueprints.api_v3 import misc
+
+        def state():
+            return api_v3_client.get('/api/v3/display/network').get_json()['data']['state']
+        monkeypatch.setattr(misc, '_wled_receiving', {})
+        monkeypatch.setattr(misc, 'read_status', lambda: {
+            'role': 'network', 'written_at': time.time(), 'displays': [{'address': 'a'}]})
+        assert state() == 'waiting'
+        for receiving, said in ((True, 'ok'), (False, 'waiting')):
+            monkeypatch.setattr(misc.wled, 'look', lambda *_, r=receiving: {'address': 'a', 'receiving': r})
+            api_v3_client.get('/api/v3/display/wled')
+            assert state() == said
+
+    def test_wled_displays(self, api_v3_client, boards):
+        data = api_v3_client.get('/api/v3/display/wled').get_json()['data']
+        assert data == {'displays': [{'address': 'a', 'problems': []},
+                                     {'address': 'b', 'error': 'b is off'}]}
+        assert sorted(boards) == [('a', 128, 32, (64, 32, 2, 1)), ('b', 128, 32, (64, 32, 2, 1))]
+
+    def test_wled_displays_without_a_network_display(self, api_v3_client, api_v3_module):
+        api_v3_module.api_v3.config_manager.load_config.side_effect = dict
+        assert api_v3_client.get('/api/v3/display/wled').get_json()['data'] == {'displays': []}
+
+    def test_changing_a_wled_display(self, api_v3_client, boards):
+        def post(**body):
+            return api_v3_client.post('/api/v3/display/wled', json=body).status_code
+        assert post(address='a', action='set_up') == 200
+        assert post(address='a', brightness=90) == 200
+        assert [args[0] for args in boards] == ['a', 'a'] and boards[1] == ('a', 90)
+        # Only what the picture is sent to, and nothing else is asked of it.
+        for body in ({'address': '10.0.0.1', 'action': 'set_up'}, {'address': ['a']}, {},
+                     {'address': 'a'}, {'address': 'a', 'brightness': 0},
+                     {'address': 'a', 'brightness': 256}):
+            assert post(**body) == 400, body
+        assert len(boards) == 2
+
+    def test_what_wled_refuses_is_said(self, api_v3_client, boards, monkeypatch):
+        from web_interface.blueprints.api_v3 import misc
+
+        def refuse(*_args):
+            raise misc.wled.WledError('locked with a PIN')
+        monkeypatch.setattr(misc.wled, 'set_up', refuse)
+        resp = api_v3_client.post('/api/v3/display/wled', json={'address': 'a', 'action': 'set_up'})
+        assert (resp.status_code, resp.get_json()['message']) == (409, 'locked with a PIN')
+
     def test_the_offer_to_copy_panels_needs_no_mapper_here(self, api_v3_client, api_v3_module,
                                                            monkeypatch):
         from web_interface.blueprints.api_v3 import misc
-        monkeypatch.setattr(misc, 'describe', lambda *_: {'state': 'problem', 'panels': {'rows': 32}})
+        monkeypatch.setattr(misc, 'describe', lambda *_, **__: {'state': 'problem', 'panels': {'rows': 32}})
         load = api_v3_module.api_v3.config_manager.load_config
         for mapper, offered in (('', True), ('U-mapper', False)):
             load.side_effect = lambda m=mapper: {'display': {
                 'output': {'type': 'network', 'address': 'a'}, 'hardware': {'pixel_mapper_config': m}}}
             data = api_v3_client.get('/api/v3/display/network').get_json()['data']
             assert ('panels' in data) == offered
+
+    def test_a_receiver_with_an_unreadable_output_still_has_a_status(self, api_v3_client,
+                                                                     api_v3_module):
+        api_v3_module.api_v3.config_manager.load_config.side_effect = lambda: {'display': {
+            'output': 'network', 'receiver': {'enabled': True, 'server': 's'}}}
+        answer = api_v3_client.get('/api/v3/display/network')
+        assert (answer.status_code, answer.get_json()['data']['role']) == (200, 'receiver')
 
     def test_a_sender_can_have_any_layout(self, api_v3_client, saved):
         """A display's layout, whatever this device's own hardware mapping has."""

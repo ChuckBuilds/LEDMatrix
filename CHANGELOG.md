@@ -19,12 +19,36 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Fixed: a restart during a plugin installation
+- A plugin from the store is put in place only when all its files have arrived.
+  A restart or power cut half-way used to leave one with files missing.
+
 ### Added: a network display stream test
 - `scripts/stream_test.py` sends a moving test pattern from any computer and
   `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late
   frames. The first step towards running LEDMatrix on a server; the display
   service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 - New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
+
+### Added: starting settings for each kind of display
+- **Device with the panels** on the Display tab fills in settings that suit a
+  Raspberry Pi (Zero to 5) or an ESP32-S3 with WLED, and says which ones have been
+  tested. The list is `src/frame_stream/devices.py`; adding a device is one entry.
+  In Docker, `LEDMATRIX_DISPLAY_DEVICE` does the same on the first start.
+- `docker/compose.two-displays.yaml`: displays of different sizes, or with
+  different plugins, from one server.
+- `display.output.scroll_step`: how far scrolling text moves per frame. Below 40
+  frames per second it now moves at most 2 pixels at a time, also on panels with a
+  refresh limit that low.
+
+### Added: ESP32 boards with WLED as displays
+- [docs/WLED.md](docs/WLED.md): setup guide. The Display tab shows a WLED
+  display's state and corrects settings that don't suit LEDMatrix on request.
+- `display.output.type: "panels_and_network"`: a Pi's own panels and network
+  displays together, as copies or as one wide picture.
+- Settings that only matter for panels on this device are hidden without them, and
+  in Docker the CPU and memory shown are the container's own.
+- New module: `src.frame_stream.wled`.
 
 ### Added: several network displays
 - One server can send its picture to up to 16 displays: the same picture on each,
@@ -55,12 +79,22 @@ accepts both, but the store flags the old spelling as deprecated
 - In Docker, WiFi setup, power buttons and in-place updates are hidden.
 - New: `GET /api/v3/display/network`, module `src.frame_stream.status`.
 
+### Security
+- `urllib3` 2.8.0 and `werkzeug` 3.1.9 are now the oldest versions accepted: they
+  fix published vulnerabilities.
+
 ### Added: Docker image (beta)
 - `docker/` builds an image that runs the plugins and the web interface on a PC,
   NAS or home server and sends the picture to a network display. Settings,
   plugins and uploads live in one volume. Releases publish it as
   `ghcr.io/chuckbuilds/ledmatrix`. See [docs/DOCKER.md](docs/DOCKER.md).
 - New module: `src.common.container` (whether we run from that image).
+
+### Fixed: plugins after an update of the Docker image
+- With SELinux (Fedora, Red Hat), plugins installed from the store could not be
+  read any more once the container was replaced. Temporary files are now kept on
+  the volume.
+- One plugin folder that can't be read no longer stops all the other plugins.
 
 ### Added: a Pi that shows another LEDMatrix's picture
 - `display.receiver` in `config.json` makes the display service show the picture
@@ -75,6 +109,17 @@ accepts both, but the store flags the old spelling as deprecated
   panel library. Plugins need no changes: the canvas, scrolling and web preview
   work as before, paced by `display.output.fps`. The default, `"panels"`, is
   unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+
+### Fixed: small problems found while checking the documentation
+
+- Multi-display sync: **Follower Position** is now shown on the leader too. Each
+  device uses its own copy, and the leader's could not be set.
+- Starlark: Force Render drew at the smallest size when **Magnify** was 0
+  (automatic).
+- The one-shot installer renames an existing `~/LEDMatrix` that has no git data,
+  such as one made from a ZIP file, instead of deleting it with its settings.
+- Plugin check: a plugin that says it has nothing to show no longer fails for
+  leaving a large panel empty.
 
 ## 3.10.0
 

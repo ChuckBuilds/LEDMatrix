@@ -15,6 +15,8 @@ _SAFE_WIDGET_SCRIPT_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}\.js$')
 from src.web_interface.secret_helpers import mask_all_secret_values, mask_secret_fields
 from src.plugin_system.schema_manager import plugin_config_defaults, prepare_plugin_config
 from src.common.container import in_container
+from src.frame_stream import devices
+from src.frame_stream.settings import is_network
 from src.common.path_safety import resolve_under, safe_path_component
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface import widget_bundle
@@ -62,10 +64,11 @@ class _SettingsIndexParser(HTMLParser):
     search index cannot drift from what users actually see.
     """
 
-    def __init__(self, tab, tab_label):
+    def __init__(self, tab, tab_label, pi_only=True):
         super().__init__(convert_charrefs=True)
         self.tab = tab
         self.tab_label = tab_label
+        self.pi_only = pi_only     # whether data-pi-only fields are shown
         self.fields = []
         self._section = ''
         self._field = None
@@ -85,7 +88,7 @@ class _SettingsIndexParser(HTMLParser):
         if tag == 'div':
             fid = a.get('id', '')
             if (self._field is None and 'form-group' in classes and fid.startswith('setting-')
-                    and not ('data-pi-only' in a and in_container())):
+                    and not ('data-pi-only' in a and not self.pi_only)):
                 self._field = {
                     'anchorId': fid,
                     'key': a.get('data-setting-key', '') or fid[len('setting-'):],
@@ -148,14 +151,14 @@ def _partial_html(loader):
         return ''
 
 
-def _extract_settings_fields(html, tab, tab_label):
-    parser = _SettingsIndexParser(tab, tab_label)
+def _extract_settings_fields(html, tab, tab_label, pi_only=True):
+    parser = _SettingsIndexParser(tab, tab_label, pi_only)
     parser.feed(html)
     return parser.fields
 
 
-# Cache the built index keyed on the installed-plugin set. Core labels/tooltips
-# are static template text, so only a change in installed plugins invalidates it.
+# Cache the built index keyed on the installed-plugin set and on whether panels
+# are used here. Core labels/tooltips are static template text.
 _SEARCH_INDEX_CACHE = {'sig': None, 'fields': None}
 
 
@@ -216,19 +219,26 @@ def settings_search_index():
             except Exception:
                 logger.warning("search-index: could not enumerate plugins", exc_info=True)
 
-        sig = tuple(plugin_ids)
+        container = in_container()
+        # The Display tab hides the settings of panels that aren't used.
+        config = pages_v3.config_manager.load_config() if pages_v3.config_manager else {}
+        receiver = (config.get('display') or {}).get('receiver') or {}
+        no_panels = is_network(config) and not receiver.get('enabled')
+        sig = (container, no_panels, *plugin_ids)
         if _SEARCH_INDEX_CACHE['sig'] == sig and _SEARCH_INDEX_CACHE['fields'] is not None:
             return jsonify({'fields': _SEARCH_INDEX_CACHE['fields']})
 
         fields = []
         for tab, label, loader in core_tabs:
-            fields.extend(_extract_settings_fields(_partial_html(loader), tab, label))
+            fields.extend(_extract_settings_fields(
+                _partial_html(loader), tab, label,
+                pi_only=not (container or (no_panels and tab == 'display'))))
 
         for pid in plugin_ids:
             info = pages_v3.plugin_catalog.get_plugin_info(pid) or {}
             label = info.get('name', pid)
             html = _partial_html(lambda pid=pid: _load_plugin_config_partial(pid))
-            fields.extend(_extract_settings_fields(html, pid, label))
+            fields.extend(_extract_settings_fields(html, pid, label, pi_only=not container))
 
         _SEARCH_INDEX_CACHE['sig'] = sig
         _SEARCH_INDEX_CACHE['fields'] = fields
@@ -532,7 +542,8 @@ def _load_display_partial():
         main_config = pages_v3.config_manager.load_config()
         return render_template('v3/partials/display.html',
                              main_config=main_config,
-                             is_pi5=is_raspberry_pi_5())
+                             is_pi5=is_raspberry_pi_5(),
+                             network_devices=devices.DEVICES)
 
 def _plugin_default_duration(plugin_id, plugin_config):
     """Seconds a plugin shows each screen when the Rotation page sets none.
