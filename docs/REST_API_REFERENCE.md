@@ -298,6 +298,65 @@ stored secrets, so posting back the GET response unchanged changes nothing.
 A secret cannot be cleared by blanking it here. A `web_auth` key in the body
 is ignored; the stored login settings are kept.
 
+### Check a Scroll Speed
+
+**GET** `/api/v3/config/scroll-speed-advice?speed=<pixels per second>`
+
+What this display makes of a scroll speed, and which speeds near it look smooth.
+Optional: `min` (default 10) and `max` (default 200), the range for the suggestions.
+`400` if one of them is not a number.
+
+**Response** (numbers are examples):
+```json
+{
+  "status": "success",
+  "data": {
+    "requested": 50.0,
+    "refresh_hz": 100.0,
+    "refresh_source": "measured",
+    "applied": {
+      "pixels_per_second": 50.0,
+      "pixels_per_frame": 1,
+      "frame_hold": 2,
+      "frames_per_second": 50.0,
+      "steppiness": "smooth"
+    },
+    "exact": true,
+    "smooth": true,
+    "alternatives": []
+  }
+}
+```
+
+`alternatives` holds entries like `applied`, and is empty if the speed is already a
+smooth one.
+
+### Get the Refresh Rate
+
+**GET** `/api/v3/config/refresh-rate`
+
+The refresh rate that scroll speeds are calculated for, and the one the panel reaches.
+
+**Response**:
+```json
+{
+  "status": "success",
+  "data": {
+    "planned_hz": 100.0,
+    "measured_hz": 82.4,
+    "shortfall": {
+      "measured_hz": 82.4,
+      "planned_hz": 100.0,
+      "suggested_cap_hz": 70,
+      "slow_percent": 18
+    }
+  }
+}
+```
+
+`measured_hz` is `null` if nothing was measured yet. `shortfall` is `null` unless the
+panel is more than 3% too slow.
+
 ---
 
 ## Display Control
@@ -564,6 +623,51 @@ Stop the current on-demand display.
 ```
 
 `transport` and the errors are as for start; a stop is never retried.
+
+### Find Network Displays
+
+**POST** `/api/v3/display/find`
+
+Search the home network for Raspberry Pis that show a LEDMatrix picture and for WLED
+boards with panels. Takes a few seconds.
+
+**Request body** (optional):
+```json
+{
+  "address": "192.168.1.1",
+  "port": 4048
+}
+```
+
+`address` is any address of the network to search. Without it, the network this request
+came through is searched.
+
+**Response**:
+```json
+{
+  "status": "success",
+  "data": {
+    "searched": "192.168.1.1 to 192.168.1.254",
+    "displays": [
+      {
+        "address": "192.168.1.60",
+        "name": "WLED-Matrix",
+        "kind": "WLED",
+        "device": null,
+        "width": 128,
+        "height": 32
+      }
+    ]
+  }
+}
+```
+
+`kind` is `"WLED"` or `"LEDMatrix"`, and `device` is an id from
+`src/frame_stream/devices.py` or `null`. A `LEDMatrix` display also has `other_server`:
+`true` if it takes its picture from another server.
+
+Errors: `400` if it can't tell which network to search, `409` while another search runs,
+`503` if this device can't search the network.
 
 ---
 
