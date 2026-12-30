@@ -12,7 +12,7 @@ from typing import Any, Collection, Dict, Mapping, Optional, Tuple
 
 from src import __version__
 from src.display_geometry import physical_size
-from src.frame_stream.devices import raspberry_pi
+from src.frame_stream.devices import find, raspberry_pi
 from src.matrix_support import INT_SETTING_LIMITS
 
 logger = logging.getLogger(__name__)
@@ -76,12 +76,13 @@ def _panels(display: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def describe(role: str, status: Mapping[str, Any], now: Optional[float] = None,
-             wled: Collection[str] = ()) -> Dict[str, Any]:
+             wled: Collection[str] = (), chosen: Any = None) -> Dict[str, Any]:
     """``{state, message}``, a line per display, for a device sending ('network') or showing
     ('receiver') a picture. States: ok, waiting, problem. With ``panels``, the
     display's panel settings, when the ones here don't match. ``wled`` holds the
     addresses where WLED said it is receiving a picture. ``device`` is the one a
-    single display runs on, if it is in devices.py."""
+    single display runs on, if it is in devices.py; ``chosen`` is the one the
+    settings name."""
     now = time.time() if now is None else now
     if status.get('role') != role or not _recent(status.get('written_at'), now):
         return {'state': 'waiting',
@@ -97,6 +98,11 @@ def describe(role: str, status: Mapping[str, Any], now: Optional[float] = None,
         return {'state': 'waiting', 'message': 'Not sending yet.'}
     found = [_one_display(display, now, wled) for display in displays]
     if len(found) == 1:
+        device = find(chosen)
+        if found[0].pop('silent', False) and device and device.id.startswith('pi-'):
+            found[0]['message'] = (
+                f"The {device.name} at {displays[0].get('address')} has not answered. Is it on, "
+                "and set to show the picture of another LEDMatrix, with this server's address?")
         return found[0]
     # Without panels to copy: what suits one display would not suit the others.
     return {'state': max((one['state'] for one in found), key=_WORSE.index),
@@ -116,7 +122,7 @@ def _one_display(status: Mapping[str, Any], now: float,
     if address in wled:
         return {'state': 'ok', 'message': f'WLED at {address} is receiving the picture.'}
     if not isinstance(display, dict) or not _recent(status.get('answered_at'), now):
-        return {'state': 'waiting', 'message':
+        return {'state': 'waiting', 'silent': True, 'message':
                 f'Sending to {address}. It has not answered; displays that are not '
                 'LEDMatrix, such as WLED, never do.'}
     found = _answered(address, status, display)

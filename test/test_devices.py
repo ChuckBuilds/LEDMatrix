@@ -63,6 +63,17 @@ def test_the_display_says_what_it_is_and_which_version(monkeypatch):
         assert answer(version=odd)["message"].endswith("Hz.")
 
 
+def test_a_silent_pi_gets_advice_that_fits():
+    silent = {"role": "network", "written_at": 100, "displays": [{"address": "x"}]}
+
+    def said(chosen):
+        found = status.describe("network", silent, 100, chosen=chosen)
+        assert found.keys() == {"state", "message"}
+        return found["message"]
+    assert "Raspberry Pi 3 at x has not answered. Is it on" in said("pi-3")
+    assert "WLED" in said("") and "WLED" in said("esp32-s3-wled") and "WLED" in said(["odd"])
+
+
 def test_the_scroll_step_setting():
     assert network_scroll_step(config(type="network", scroll_step=1)) == 1
     assert network_scroll_step(config(type="panels", scroll_step=1)) is None

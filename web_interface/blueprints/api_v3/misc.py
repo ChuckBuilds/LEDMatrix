@@ -246,8 +246,10 @@ def get_network_display_status():
     now = _pkg.time.time()
     receiving = {address for address, seen in list(_wled_receiving.items())
                  if now - seen < _WLED_SEEN_SECONDS}
-    data = {'role': role, **describe(role, read_status(), wled=receiving)}
-    hardware = (config.get('display') or {}).get('hardware') or {}
+    display = config.get('display') or {}
+    data = {'role': role, **describe(role, read_status(), wled=receiving,
+                                     chosen=(display.get('output') or {}).get('device'))}
+    hardware = display.get('hardware') or {}
     if hardware.get('pixel_mapper_config'):
         data.pop('panels', None)  # with a mapper here, copying them would not be enough
     return jsonify({'status': 'success', 'data': data})

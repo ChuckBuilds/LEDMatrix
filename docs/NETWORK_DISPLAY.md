@@ -87,7 +87,7 @@ machine, says how it is going:
 | --- | --- |
 | The display at ... is showing the picture | It works |
 | The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
-| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
+| Sending to .... It has not answered, or The Raspberry Pi ... has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
 | Not running yet | The display service hasn't started with these settings |
