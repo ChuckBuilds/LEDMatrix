@@ -10,6 +10,19 @@ Pi that does everything on its own, use the normal installation instead.
 
 The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
 
+## Choose how to install it
+
+| The server is | Do this |
+| --- | --- |
+| A machine with Docker | [Set it up](#set-it-up) with Docker Compose |
+| Home Assistant OS | [Add it as an app](#home-assistant) (formerly add-on) |
+| Unraid | [Use the template](#unraid) |
+| Proxmox VE | [Run one command](#proxmox-ve) |
+
+All of them run the same image, and need a release that includes it. With the last
+three, prepare the display first (step 1 below) and go on with steps 3 and 4
+afterwards.
+
 ## Set it up
 
 You need Docker with Compose on the server, and a Pi with LEDMatrix installed and
@@ -44,6 +57,68 @@ After that the settings are in `config/config.json`, as on a Pi.
 The Overview tab shows the processor and memory use of the container, not of the
 whole computer. Settings that only matter for panels on a Pi are hidden.
 
+## Home Assistant
+
+This needs Home Assistant OS, on a 64-bit PC or Pi. It runs the LEDMatrix server; to
+control a display from Home Assistant, see
+[MQTT and Home Assistant](../integrations/mqtt_bridge/README.md).
+
+1. In Settings > Apps, open the app store, then Repositories in the menu at the top
+   right, and add this address, including the part after `#`:
+
+   ```text
+   https://github.com/ChuckBuilds/LEDMatrix#home-assistant
+   ```
+
+2. Install LEDMatrix from the store and start it. The first time, this downloads about
+   600 MB.
+3. Choose **Open Web UI**, and enter the display's address on the Display tab.
+
+Another port can be set on the app's Configuration tab. New versions appear in Home
+Assistant like those of any other app. Its backups include your settings, plugins and
+API keys.
+
+## Unraid
+
+Until LEDMatrix is listed in the Apps tab, add the template by hand. In Unraid's
+terminal:
+
+```bash
+curl -fsSL -o /boot/config/plugins/dockerMan/templates-user/my-LEDMatrix.xml \
+  https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/installers/unraid/ledmatrix.xml
+```
+
+Then on the Docker tab choose **Add Container**, pick LEDMatrix under Template, enter
+the display's address and device, and apply. If port 5000 is taken (Frigate uses it,
+too), change it there. Your data is in `/mnt/user/appdata/ledmatrix`. To update, use the
+Docker tab.
+
+## Proxmox VE
+
+In the shell of a Proxmox VE host (8.4 or newer), as root:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/installers/proxmox/ledmatrix.sh)"
+```
+
+This creates an unprivileged Debian container (LXC) with Docker and LEDMatrix in it.
+It asks for the display's address, and shows what it will create before it does.
+[Read the script](../installers/proxmox/ledmatrix.sh) first if you like. To choose
+something yourself, put it in front of the command, as in
+`STORAGE=local-zfs VLAN=20 bash -c ...`:
+
+| Setting | Default |
+| --- | --- |
+| `CTID`, `CT_HOSTNAME` | The next free number, `ledmatrix` |
+| `CORES`, `MEMORY` (MB), `DISK` (GB) | 2, 1024, 8 |
+| `STORAGE`, `TEMPLATE_STORAGE` | The first that takes containers, and the first that takes templates |
+| `BRIDGE`, `VLAN` | `vmbr0`, none |
+| `IP`, `GATEWAY` | `dhcp`; or as in `192.168.1.60/24` and `192.168.1.1` |
+| `DISPLAY_ADDRESS`, `DISPLAY_DEVICE` | Asked, none. The devices are listed in [`compose.yaml`](../docker/compose.yaml) |
+
+To update LEDMatrix, run `pct exec <number> -- update` on the host. Debian itself is
+updated separately, with `apt` in the container.
+
 ## Displays of different sizes
 
 Displays that show the same picture must be the same size: a picture made for one
@@ -65,6 +140,8 @@ as the first one; stop it before you start this file. Keep in mind that:
   `-f compose.two-displays.yaml`. Without it, Docker uses `compose.yaml`.
 
 ## Updates
+
+This is for Docker Compose; the sections above say how the others update.
 
 ```bash
 docker compose pull && docker compose up -d
@@ -163,3 +240,6 @@ On every start it copies the image's own fonts, plugins and config templates to
 `.github/workflows/docker.yml` builds and starts the image on pull requests that
 change it, and publishes it on a release. A pre-release doesn't move `latest`.
 Tests: `test/test_docker.py`.
+
+What Home Assistant, Unraid and Proxmox need is in
+[`installers/`](../installers/README.md).

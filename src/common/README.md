@@ -118,7 +118,8 @@ and the plugin test harness all use it. Most plugins get BDF text through
 
 `in_container()` is true in the project's own Docker image (`docs/DOCKER.md`).
 The web interface uses it to hide what only a Raspberry Pi has and to point
-updates at the image.
+updates at the image. `update_message()` says how to update, which depends on how it
+was installed (`installers/`).
 
 ### espn_dates
 

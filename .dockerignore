@@ -20,6 +20,8 @@ bin
 cache
 data/*
 test
+installers
+ca_profile.xml
 systemd
 patches
 rpi-rgb-led-matrix-master

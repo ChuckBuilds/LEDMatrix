@@ -14,7 +14,7 @@ from web_interface.blueprints.api_v3 import (
 )
 import threading
 
-from src.common.container import UPDATE_MESSAGE, in_container
+from src.common.container import in_container, update_message
 from src.plugin_system.plugin_dirs import is_ignored_dir_name
 from web_interface import git_index_lock
 from web_interface.cache import get_cached, set_cached
@@ -285,7 +285,7 @@ def perform_core_update(stash_local_changes=True):
     an error carrying ``local_changes`` (the edited paths) without pulling.
     """
     if in_container():
-        return {'status': 'error', 'restart_required': False, 'message': UPDATE_MESSAGE}
+        return {'status': 'error', 'restart_required': False, 'message': update_message()}
     # The button and the scheduler can fire together; two pulls racing
     # over one checkout (and one stash) is how local changes get lost.
     if not _core_update_lock.acquire(blocking=False):

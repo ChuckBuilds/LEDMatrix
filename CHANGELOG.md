@@ -45,6 +45,12 @@ accepts both, but the store flags the old spelling as deprecated
   frames per second it now moves at most 2 pixels at a time, also on panels with a
   refresh limit that low.
 
+### Added: the server on Home Assistant, Unraid and Proxmox
+- A Home Assistant app, an Unraid template and a script that creates a Proxmox
+  container, all with the same Docker image. See
+  [docs/DOCKER.md](docs/DOCKER.md#choose-how-to-install-it).
+- The web interface says how to update on the system it runs on.
+
 ### Added: ESP32 boards with WLED as displays
 - [docs/WLED.md](docs/WLED.md): setup guide. The Display tab shows a WLED
   display's state and corrects settings that don't suit LEDMatrix on request.

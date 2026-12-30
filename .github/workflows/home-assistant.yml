@@ -1,0 +1,42 @@
+name: Home Assistant app
+
+# Puts installers/home-assistant on the branch home-assistant, which is what Home
+# Assistant downloads (all of main would be over 400 MB). A release does this by itself.
+# By hand: to send out a fix to the app between releases, as 3.11.0-1.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "LEDMatrix release, and -1, -2... for a fix to the app itself (e.g. 3.11.0-1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: home-assistant
+
+jobs:
+  publish:
+    name: Publish the app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Update the branch
+        run: |
+          gh auth setup-git
+          installers/publish_home_assistant.sh "$VERSION" "https://github.com/$GITHUB_REPOSITORY.git"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
