@@ -55,23 +55,25 @@
         if (window._settingsIndex && !force) return Promise.resolve(window._settingsIndex);
         if (buildPromise && !force) return buildPromise;
 
-        buildPromise = fetch('/v3/settings/search-index', { headers: { 'X-Requested-With': 'settings-search' } })
+        var mine = fetch('/v3/settings/search-index', { headers: { 'X-Requested-With': 'settings-search' } })
             .then(function (r) { return r.ok ? r.json() : { fields: [] }; })
             .then(function (data) {
                 var fields = (data && data.fields) || [];
                 fields.forEach(function (f) {
                     f.hay = [f.label, f.help, f.key, f.tabLabel, f.section].join(' ').toLowerCase();
                 });
-                window._settingsIndex = fields;
+                // Not when a save meanwhile made this one out of date.
+                if (buildPromise === mine) window._settingsIndex = fields;
                 return fields;
             })
             .catch(function () {
                 // Don't cache the failure: clear the in-flight promise so a
                 // later call can retry after a transient fetch error.
-                buildPromise = null;
+                if (buildPromise === mine) buildPromise = null;
                 return [];
             });
-        return buildPromise;
+        buildPromise = mine;
+        return mine;
     }
 
     // --- Global search UI -----------------------------------------------------
@@ -293,6 +295,16 @@
             setTimeout(warm, 3000);
         }
 
+        // Which settings exist can depend on saved ones, such as whether this
+        // device has panels: ask again after a save.
+        document.addEventListener('htmx:afterRequest', function (e) {
+            var config = e.detail && e.detail.requestConfig;
+            if (e.detail && e.detail.successful && config && config.path === '/api/v3/config/main') {
+                window._settingsIndex = null;
+                buildPromise = null;
+            }
+        });
+
         input.addEventListener('focus', function () {
             buildIndex().then(function () {
                 if (input.value.trim()) renderResults(search(input.value));
@@ -396,7 +408,7 @@
         var inContainer = document.documentElement.hasAttribute('data-container');
 
         fields.forEach(function (fg) {
-            var show = !(inContainer && fg.hasAttribute('data-pi-only')) &&
+            var show = !((inContainer || fg.closest('[data-no-panels]')) && fg.hasAttribute('data-pi-only')) &&
                 (!terms.length || termsMatch(fieldHay(fg), terms));
             fg.style.display = show ? '' : 'none';
             if (show) {

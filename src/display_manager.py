@@ -55,7 +55,8 @@ from src.display_geometry import (
     compose_pixel_mapper_config, physical_size, resolve_double_sided,
 )
 from src.frame_stream.network_matrix import NetworkMatrix
-from src.frame_stream.settings import network_fps, network_output, wants_panels
+from src.frame_stream.settings import (
+    added_width, network_fps, network_output, wants_panels)
 from src.matrix_support import (
     DEFAULT_REFRESH_LIMIT_HZ, MatrixSettingsRefused, library_refusals, refusal_message,
 )
@@ -287,6 +288,8 @@ class DisplayManager:
     # Likewise: whether frames go to a network display (display.output).
     _network = False
     _network_matrix: Optional[NetworkMatrix] = None
+    #: Width of the panels here, when the picture goes on across network displays.
+    _panels_width: Optional[int] = None
 
     def __new__(cls, *args, **kwargs):
         if cls._instance is None:
@@ -489,6 +492,51 @@ class DisplayManager:
             width, height, output, hardware.get('brightness', 90))
         return self._network_matrix
 
+    def _add_network_displays(self) -> None:
+        """Network displays besides the panels here (display.output): copies of
+        the picture, or displays to their right that it goes on across.
+
+        Settings that can't be used leave the panels here working without them;
+        the Display tab says what is wrong."""
+        try:
+            output = network_output(self.config)
+        except (TypeError, ValueError) as e:
+            logger.error("Showing the picture on the panels here only: %s", e)
+            return
+        if output is None:
+            return
+        whole = self.matrix if self._double_sided is None else self._physical_image
+        panels, height = whole.width, whole.height
+        added = added_width(self.config)
+        width = added or panels
+        for display, (_, part) in zip(output.displays, output.parts(width)):
+            logger.info("Also sending the picture to the network display at %s:%d: %dx%d, "
+                        "up to %d frames per second", display.address, display.port,
+                        part, height, display.fps)
+        hardware = self.config['display'].get('hardware') or {}
+        try:
+            self._network_matrix = NetworkMatrix(
+                width, height, output, hardware.get('brightness', 90),
+                pace=max(1, round(self.refresh_hz)))
+        except (OSError, ValueError, OverflowError, MemoryError) as e:
+            logger.error("Showing the picture on the panels here only: %s", e, exc_info=True)
+            return
+        if added:
+            self._panels_width = panels
+            self.matrix = _LogicalMatrix(self.matrix, panels + added, height)
+
+    def _show_on_network(self) -> None:
+        """Send the frame the panels here just got to the displays besides them."""
+        if self._network or self._network_matrix is None:
+            return
+        if self._panels_width is not None:
+            shown = self.image.crop((self._panels_width, 0, *self.image.size))
+        elif self._double_sided is not None:
+            shown = self._physical_image
+        else:
+            shown = self.image
+        self._network_matrix.show(shown, self._frame_hold)
+
     def _close_network_matrix(self) -> None:
         if self._network_matrix is not None:
             self._network_matrix.close()
@@ -501,6 +549,7 @@ class DisplayManager:
         # Built again on the same instance (see the module docstring): the old
         # sender would go on resending its last picture.
         self._close_network_matrix()
+        self._panels_width = None
         # An unknown display.output.type goes this way too, and is refused there.
         self._network = (not wants_panels(self.config)
                          and os.getenv("EMULATOR", "false") != "true")
@@ -550,6 +599,9 @@ class DisplayManager:
                 self.matrix = _LogicalMatrix(
                     self.matrix, ds['logical_width'], ds['logical_height'])
 
+            if not self._network and os.getenv("EMULATOR", "false") != "true":
+                self._add_network_displays()
+
             # Create image with the (logical) display dimensions
             self._new_canvas(self.matrix.width, self.matrix.height)
             logger.info(f"Image canvas created with dimensions: {self.matrix.width}x{self.matrix.height}")
@@ -580,6 +632,7 @@ class DisplayManager:
             self.matrix = None
             try:
                 fallback_width, fallback_height = physical_size(self.config)
+                fallback_width += added_width(self.config)
                 # Mirror double-sided in fallback so the preview shows one screen.
                 ds_config = self.config.get('display', {}).get('double_sided', {}) if self.config else {}
                 ds = resolve_double_sided(fallback_width, fallback_height, ds_config)
@@ -679,6 +732,8 @@ class DisplayManager:
         try:
             # RGBMatrix accepts brightness as a property
             self.matrix.brightness = brightness
+            if self._network_matrix is not None:
+                self._network_matrix.brightness = brightness
             # Brightness applies on the next swap — force a re-push even if
             # the image itself is unchanged (belt-and-braces: brightness is
             # also part of the dirty-tracking digest when readable).
@@ -1080,7 +1135,9 @@ class DisplayManager:
                 if self._double_sided is not None:
                     segments = [(self._composite_double_sided(), self._frame_hold)]
                 else:
-                    segments = self._scan_segments(self.image, scrolling)
+                    here = (self.image if self._panels_width is None else
+                            self.image.crop((0, 0, self._panels_width, self.image.height)))
+                    segments = self._scan_segments(here, scrolling)
                 gate = self.render_gate
                 blit_time = swap_time = 0.0
                 # Usually one segment: the frame, held for _frame_hold
@@ -1100,6 +1157,7 @@ class DisplayManager:
                     swap_time += time.perf_counter() - blit_done
                     # Swap our canvas references
                     self.offscreen_canvas, self.current_canvas = self.current_canvas, self.offscreen_canvas
+                self._show_on_network()
                 if gate is not None:
                     gate.after_swap(self._frame_hold)
                 presented_at = time.perf_counter()
@@ -1471,6 +1529,8 @@ class DisplayManager:
                 self.matrix.Clear()
             except Exception as e:
                 logger.warning(f"Error clearing matrix during cleanup: {e}")
+        if self._network_matrix is not None:
+            self._network_matrix.Clear()
         self._close_network_matrix()
         # Ensure image/draw are reset to a blank state
         if hasattr(self, 'image') and hasattr(self, 'draw'):

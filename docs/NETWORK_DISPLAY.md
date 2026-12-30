@@ -10,14 +10,15 @@ the finished picture.
 | One Pi that does everything | The [normal installation](../README.md#installation-steps). Nothing on this page applies, and nothing changes unless you turn it on |
 | Plugins on a PC, NAS or home server, panels on a Pi | This page, with the [Docker image](DOCKER.md) on the server |
 | Plugins on one Pi, panels on another | This page; both have a normal installation |
+| Plugins on a server, panels on an ESP32 board | [WLED.md](WLED.md) |
 | Plugins on another computer, and a Pi that does nothing but show the picture | This page, with the [display-only installation](#a-pi-that-only-shows-the-picture) on the Pi |
+| A Pi with panels, and more displays that copy or extend them | [A Pi's own panels, and more](#a-pis-own-panels-and-more) |
 | One scrolling picture across two Pis | Multi-Display Sync on the Display tab, not this |
 
 One server sends to one display, or to [several](#several-displays). A display is a Pi with either a normal
 LEDMatrix installation whose panels already work (tested on a Pi 4) or the
-display-only one (tested on a Pi Zero W). Pictures have only been tested on
-LEDMatrix displays so far. Other DDP receivers, such as WLED, should understand
-them but have not been tried.
+display-only one (tested on a Pi Zero W), or an ESP32 board with
+[WLED](WLED.md). Other DDP receivers should work but have not been tried.
 
 ## Set it up
 
@@ -60,7 +61,7 @@ machine, says how it is going:
 | --- | --- |
 | The display at ... is showing the picture | It works |
 | The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
-| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix |
+| Sending to .... It has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
 | Not running yet | The display service hasn't started with these settings |
@@ -117,7 +118,8 @@ second.
 
 **With more than one** decides what they show:
 
-- **All show the same picture.** All of them must be the same size.
+- **All show the same picture.** All of them must be the same size. For a display of
+  another size, run a LEDMatrix of its own, so that everything is drawn to fit it.
 - **One wide picture, side by side.** Each shows its part, the first display on
   the left, then the others in the order listed. Under **Hardware
   Configuration**, enter the size of all of them together: for two displays of
@@ -134,6 +136,28 @@ display that is off doesn't hold up the others.
 
 All displays show the same plugins at the same time. For different plugins on
 each, run one LEDMatrix for each.
+
+## A Pi's own panels, and more
+
+A Pi that runs plugins on its own panels can send the picture to network displays
+as well, for example to an ESP32 with [WLED](WLED.md) or to another Pi. Under
+**Network Display**, choose "Runs plugins on its own panels and on network
+displays" and enter their addresses as above. **With more than one** decides what
+they show:
+
+- **All show the same picture:** copies. They must be the same size as the Pi's
+  panels.
+- **One wide picture, side by side:** the Pi's panels come first, on the left, and
+  the picture goes on across the network displays. Under **Hardware
+  Configuration**, enter only the Pi's panels. A network display counts as just as
+  wide as those, unless it has a `width` in [the settings](#settings); the height
+  must be the same. It can't be combined with the double-sided display.
+
+The Pi's panels set the pace. If the network settings can't be used, the Pi's
+panels go on without the others.
+
+This differs from **Multi-Display Sync**, where two Pis each run LEDMatrix and
+share only scrolling content. It can't use an ESP32.
 
 ## Troubleshooting
 
@@ -295,6 +319,7 @@ plugins > DisplayManager > NetworkMatrix  ==>  PanelReceiver > DisplayManager > 
 | `src/frame_stream/network_matrix.py` | Stands in for the panel library on the server: paces the render loop, sends frames, reads answers |
 | `src/frame_stream/ddp.py` | The packet format, both ways. Standard library only |
 | `src/frame_stream/receiver.py` | The display's side: timing, scan order, "No signal" |
+| `src/frame_stream/wled.py` | Reads and corrects a WLED display's settings, for the web interface |
 | `src/frame_stream/status.py` | What the web interface shows, by way of `/tmp/led_matrix_network_display.json` |
 | `run.py` | Starts the receiver instead of the plugins when `display.receiver` is on |
 | `scripts/panel_receiver.py`, `scripts/stream_test.py` | The stream test |

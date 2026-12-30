@@ -405,7 +405,7 @@
                 </div>
                 <div class="ml-3 w-0 flex-1">
                     <dl>
-                        <dt class="text-sm font-medium text-gray-500 truncate">CPU Usage</dt>
+                        <dt class="text-sm font-medium text-gray-500 truncate">CPU Usage{% if in_container %} (this container){% endif %}</dt>
                         <dd class="text-lg font-medium text-gray-900" id="cpu-usage">--%</dd>
                     </dl>
                 </div>
@@ -419,7 +419,7 @@
                 </div>
                 <div class="ml-3 w-0 flex-1">
                     <dl>
-                        <dt class="text-sm font-medium text-gray-500 truncate">Memory Usage</dt>
+                        <dt class="text-sm font-medium text-gray-500 truncate">Memory Usage{% if in_container %} (this container){% endif %}</dt>
                         <dd class="text-lg font-medium text-gray-900" id="memory-usage">--%</dd>
                     </dl>
                 </div>

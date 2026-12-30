@@ -267,10 +267,13 @@ def logical_size(config: Optional[Mapping[str, Any]],
     """The size plugins draw at and the web preview shows.
 
     The physical size, divided by ``double_sided.copies`` along its axis when
-    double-sided mode is enabled and valid — the same answer
+    double-sided mode is enabled and valid, and wider when the picture goes on
+    across network displays next to the panels here — the same answer
     ``DisplayManager.width``/``height`` give.
     """
+    from src.frame_stream.settings import added_width  # it imports this module
     width, height = physical_size(config)
+    width += added_width(config)
     ds = resolve_double_sided(width, height,
                               _display(config).get('double_sided') or {},
                               quiet=quiet)
