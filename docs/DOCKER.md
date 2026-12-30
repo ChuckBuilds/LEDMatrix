@@ -111,7 +111,7 @@ something yourself, put it in front of the command, as in
 | --- | --- |
 | `CTID`, `CT_HOSTNAME` | The next free number, `ledmatrix` |
 | `CORES`, `MEMORY` (MB), `DISK` (GB) | 2, 1024, 8 |
-| `STORAGE`, `TEMPLATE_STORAGE` | The first that takes containers, and the first that takes templates |
+| `STORAGE`, `TEMPLATE_STORAGE` | `local-lvm`, `local-zfs` or `local` if it takes containers or templates, else the first that does |
 | `BRIDGE`, `VLAN` | `vmbr0`, none |
 | `IP`, `GATEWAY` | `dhcp`; or as in `192.168.1.60/24` and `192.168.1.1` |
 | `DISPLAY_ADDRESS`, `DISPLAY_DEVICE` | Asked, none. The devices are listed in [`compose.yaml`](../docker/compose.yaml) |
@@ -158,8 +158,8 @@ put it in `compose.yaml` instead of `latest`, without the `v`:
 ## What is kept
 
 Everything of yours is in the volume mounted on `/data`: `config`, `plugins`,
-`fonts`, `uploads`, `starlark-apps`, `cache`, and `python` (packages your plugins
-need). Bundled fonts, plugins and config templates in there follow the image.
+`fonts`, `uploads`, `starlark-apps`, `data` (such as the history of plugin updates),
+`cache`, and `python` (packages your plugins need). Bundled fonts, plugins and config templates in there follow the image.
 `config` holds your API keys, so treat a copy of the volume as private.
 
 To use a folder instead of the named volume, create it first and make it

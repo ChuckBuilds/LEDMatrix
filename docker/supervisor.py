@@ -37,7 +37,8 @@ LOG_LINES = 5000
 
 #: What outlives the container: folder in the volume, and where the code looks.
 KEPT = {'config': 'config', 'plugins': 'plugin-repos', 'fonts': 'assets/fonts',
-        'uploads': 'assets/plugins', 'starlark-apps': 'starlark-apps', 'bin': 'bin'}
+        'uploads': 'assets/plugins', 'starlark-apps': 'starlark-apps', 'bin': 'bin',
+        'data': 'data'}
 
 
 def signal_group(process, number):
@@ -306,7 +307,7 @@ def prepare(app, data, environ):
         output.update(device=device.id, fps=device.fps)
         if device.scroll_step:
             output['scroll_step'] = device.scroll_step
-    elif chosen:
+    elif chosen not in ('', 'later'):  # Unraid's menu can't offer an empty choice
         print(f'LEDMATRIX_DISPLAY_DEVICE {chosen!r} is not one of: '
               + ', '.join(devices), flush=True)
     # The device with the panels dims the picture; not twice.

@@ -25,7 +25,9 @@ def unraid():
 def test_unraid_offers_every_device_and_the_settings_of_compose():
     configs = {c.get("Target"): c for c in unraid().iter("Config")}
     offered = configs["LEDMATRIX_DISPLAY_DEVICE"].get("Default").split("|")
-    assert offered[0] == "" and set(offered[1:]) == set(BY_ID)
+    # Unraid passes the whole list if the value is empty.
+    assert configs["LEDMATRIX_DISPLAY_DEVICE"].text == offered[0] == "later"
+    assert set(offered[1:]) == set(BY_ID)
     # Unraid passes TZ itself.
     assert set(COMPOSE["environment"]) - {"TZ"} <= set(configs)
     assert {"5000", "/data"} <= set(configs)
@@ -47,6 +49,39 @@ def test_the_proxmox_script_runs_what_compose_does():
     variables = re.search(r"cat > \.env <<EOF\n(.*?)\nEOF\n", PROXMOX, re.S)[1]
     names = {line.split("=")[0] for line in variables.splitlines()}
     assert names == set(COMPOSE["environment"]) | {"HOST_OS"}
+
+
+@pytest.mark.parametrize("processor", ["amd64", "arm64"])
+def test_the_proxmox_script_takes_the_newest_template_for_the_processor(processor, tmp_path):
+    names = [f"debian-{v}_{p}.tar.zst" for p in ("amd64", "arm64")
+             for v in ("12-standard_12.12-1", "13-standard_13.10-1", "13-standard_13.1-2")]
+    for name, output in (("pveam", "\n".join(f"system  {n}" for n in names)), ("dpkg", processor)):
+        (tmp_path / name).write_text(f"#!/bin/sh\ncat <<'E'\n{output}\nE\n")
+        (tmp_path / name).chmod(0o755)
+    command = re.search(r"^  template=\$\(.*?tail -n 1\)$", PROXMOX, re.S | re.M)[0]
+    found = subprocess.run(["bash", "-c", f"{command}\necho $template"], capture_output=True, text=True,
+                           check=True, env={"PATH": f"{tmp_path}:/usr/bin:/bin"}).stdout.strip()
+    assert found == f"debian-13-standard_13.10-1_{processor}.tar.zst"
+
+
+@pytest.mark.parametrize("storages, chosen", [
+    (["hdd active", "local active", "local-lvm active"], "local"),
+    (["hdd active", "local-lvm active"], "local-lvm"),
+    (["hdd active", "local-zfs inactive", "ssd active"], "hdd"),
+    ([], ""),
+])
+def test_the_proxmox_script_prefers_the_storage_proxmox_came_with(storages, chosen, tmp_path):
+    lines = ["Name Type Status"] + [s.replace(" ", " dir ") for s in storages]
+    (tmp_path / "pvesm").write_text("#!/bin/sh\ncat <<'E'\n" + "\n".join(lines) + "\nE\n")
+    (tmp_path / "pvesm").chmod(0o755)
+    function = re.search(r"^first_storage\(\) \{.*?^\}$", PROXMOX, re.S | re.M)[0]
+    found = subprocess.run(["bash", "-c", f"{function}\nfirst_storage rootdir"], capture_output=True,
+                           text=True, check=True, env={"PATH": f"{tmp_path}:/usr/bin:/bin"}).stdout.strip()
+    assert found == chosen
+
+
+def test_the_proxmox_update_command_is_where_pct_exec_looks():
+    assert "cat > /usr/bin/update <<" in PROXMOX and "chmod 755 /usr/bin/update" in PROXMOX
 
 
 def test_home_assistant_leaves_only_what_is_made_again_out_of_backups():

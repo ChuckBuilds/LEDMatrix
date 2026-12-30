@@ -42,7 +42,10 @@ main() {
 
   step "Getting the Debian 13 template"
   pveam update >/dev/null
-  template=$(pveam available --section system | awk '$2 ~ /^debian-13-standard_/ {print $2}' | sort -V | tail -n 1)
+  # The list has templates for other processors, too.
+  template=$(pveam available --section system |
+    awk -v end="_$(dpkg --print-architecture).tar" \
+      '$2 ~ /^debian-13-standard_/ && index($2, end) {print $2}' | sort -V | tail -n 1)
   [[ -n $template ]] || die "Proxmox offers no Debian 13 template."
   if [[ $(pveam list "$template_storage") != *"/$template "* ]]; then
     pveam download "$template_storage" "$template" >/dev/null
@@ -107,7 +110,8 @@ services:
 volumes:
   ledmatrix: {name: ledmatrix}
 EOF
-cat > /usr/local/bin/update <<'EOF'
+# In /usr/bin: "pct exec" does not look in /usr/local/bin.
+cat > /usr/bin/update <<'EOF'
 #!/bin/sh
 # Updates LEDMatrix. For Debian itself: apt update && apt upgrade
 set -e
@@ -116,8 +120,8 @@ docker compose pull
 docker compose up -d
 docker image prune -f
 EOF
-chmod 755 /usr/local/bin/update
-docker compose up -d --quiet-pull
+chmod 755 /usr/bin/update
+docker compose --progress quiet up -d
 for _ in $(seq 60); do
   state=$(docker inspect --format '{{.State.Health.Status}}' ledmatrix)
   [ "$state" = healthy ] && exit 0
@@ -131,7 +135,13 @@ install "$@" </dev/null
 INSIDE
 }
 
-first_storage() { pvesm status --content "$1" | awk 'NR > 1 && $3 == "active" {print $1; exit}'; }
+# The one Proxmox itself was installed with, if there is one: another may be a slow disk.
+first_storage() {
+  pvesm status --content "$1" | awk 'NR > 1 && $3 == "active" {
+    if (!first) first = $1
+    if ($1 ~ /^local(-lvm|-zfs)?$/ && !own) own = $1
+  } END {print own ? own : first}'
+}
 step() { echo "==> $*"; }
 die() { echo "$*" >&2; exit 1; }
 

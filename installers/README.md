@@ -32,7 +32,7 @@ To send out a fix to the app between releases, merge it to `main`, then run the 
 1. The first image on ghcr.io is private, so the job **Home Assistant app** fails and
    says so. Make the package `ledmatrix` public in its settings on GitHub, then run the
    failed job again.
-2. Try all three on real systems. So far they ran with Docker and Podman only, Proxmox
-   with stand-ins for its commands.
+2. Try all three with the published image. They were tried on Unraid 7.4, Proxmox VE 9.2
+   and Home Assistant 2026.12, all amd64, with an image copied there by hand.
 3. Submit the repository at [ca.unraid.net/submit](https://ca.unraid.net/submit), and
    when it is listed, shorten the Unraid section in `docs/DOCKER.md`.
