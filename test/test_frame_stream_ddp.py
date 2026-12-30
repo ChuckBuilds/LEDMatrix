@@ -381,8 +381,10 @@ def test_no_signal_after_five_seconds_then_recovery():
 
 
 @pytest.mark.parametrize("lag", [1, 2])
-@pytest.mark.parametrize("fps,hz", [(120, 120), (60, 120), (90, 120), (50, 120), (70, 100), (30, 100)])
-def test_moving_pictures_are_corrected_for_scan_order(fps, hz, lag):
+@pytest.mark.parametrize("fps,hz,drawing", [
+    (120, 120, 0), (60, 120, 0), (90, 120, 0), (50, 120, 0), (70, 100, 0), (30, 100, 0),
+    (50, 100, 0.0072), (25, 100, 0.0072)])
+def test_moving_pictures_are_corrected_for_scan_order(fps, hz, drawing, lag):
     """On every refresh the lower rows show what the upper did ``lag`` before,
     also when some frames stay up longer than others."""
     playout = panel_receiver.Playout(hz)
@@ -391,6 +393,8 @@ def test_moving_pictures_are_corrected_for_scan_order(fps, hz, lag):
 
     def show(image):
         nonlocal now
+        now += drawing
+        playout.drawn(now)
         number = int(now * hz + 1e-6) + 1
         on_panel[number] = (image.getpixel((0, 0))[0], image.getpixel((0, 3))[0])
         now = number / hz

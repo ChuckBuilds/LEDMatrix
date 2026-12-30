@@ -386,6 +386,21 @@ class TestNetworkDisplay:
         assert _post_json(api_v3_client, {**body, 'network_more_displays': ''}).status_code == 200
         assert saved['config']['display']['output']['more_displays'] == []
 
+    def test_a_new_size_has_to_fit_displays_side_by_side(self, api_v3_client, api_v3_module, saved):
+        output = {'type': 'network', 'address': 'a', 'width': 64, 'arrangement': 'side_by_side',
+                  'more_displays': [{'address': 'b', 'width': 64}]}
+        load = api_v3_module.api_v3.config_manager.load_config
+        for change, status in (({}, 400), ({'arrangement': 'same'}, 200), ({'type': 'panels'}, 200),
+                               ({'address': ''}, 200)):  # wrong before, and not by this
+            load.side_effect = lambda c=change: {'display': {
+                'hardware': {'rows': 32, 'cols': 64, 'chain_length': 2}, 'output': {**output, **c}}}
+            assert _post_json(api_v3_client, {'chain_length': 1}).status_code == status, change
+
+    def test_a_hidden_list_of_displays_blocks_nothing(self, api_v3_client, saved):
+        body = {'display_role': 'panels', 'network_more_displays': 'b fast'}
+        assert _post_json(api_v3_client, body).status_code == 200
+        assert not saved['config']['display']['output'].get('more_displays')
+
     def test_showing_a_picture_and_back(self, api_v3_client, saved):
         body = {'display_role': 'receiver', 'receiver_server': 'srv', 'receiver_port': 4048}
         assert _post_json(api_v3_client, body).status_code == 200

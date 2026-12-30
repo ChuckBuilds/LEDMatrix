@@ -63,6 +63,7 @@ class Playout:
         self.refresh = 1 / refresh_hz  # seconds; measured as frames are shown
         self.last_shown = None
         self.due = None  # when the next frame should be shown
+        self.target = None  # the refresh it is meant for, when frames are even
         self.ran_dry = False  # a frame was due and there was none
         self.since_correction = 0
         self.popped = None  # when the frame being drawn was handed out
@@ -77,6 +78,10 @@ class Playout:
         Asked right after a refresh. When frames don't divide evenly into
         refreshes, some stay up for one more than others.
         """
+        if self.target is not None:
+            # Time to draw twice: what goes up in between, and the next frame.
+            again = now + (int(self.drawing / self.refresh) + 1) * self.refresh
+            return again + self.drawing + self.DRAWING <= self.target
         return self.due is not None and self.due + self.DRAWING > now + self.refresh
 
     @property
@@ -157,6 +162,7 @@ class Playout:
         if abs(refreshes - whole) > self.EVEN * whole:
             due = self.due - self.interval * self.NUDGE * over
             self.due = max(due, now)
+            self.target = None
             return
         self.since_correction += 1
         slack = max(2, self.reserve // 2)
@@ -174,6 +180,7 @@ class Playout:
         # without the time for it every frame would stay up one too long.
         early = max(0.75, self.drawing / self.refresh + 0.4)
         self.due = now + max(0.0, whole - early) * self.refresh
+        self.target = now + whole * self.refresh
 
 
 class ScanOrder:

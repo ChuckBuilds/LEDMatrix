@@ -168,6 +168,7 @@ def test_the_forms_list_of_displays():
     assert parse_displays(" b 30\n\nc:4049, 50\r\nd", stored) == [
         {"address": "b", "port": 4048, "fps": 30, "width": 32},
         {"address": "c", "port": 4049, "fps": 50}, {"address": "d", "port": 4048, "fps": 100}]
+    assert parse_displays("b", [{"address": " b ", "port": "4048", "width": 32}])[0]["width"] == 32
     assert parse_displays("") == []
     for bad in ("b x", "b 0", "b 30 4", "b:x", ":4048", ","):
         with pytest.raises(ValueError, match="Can't read"):

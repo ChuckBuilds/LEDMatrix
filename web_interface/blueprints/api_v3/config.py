@@ -13,7 +13,7 @@ from web_interface.blueprints.api_v3 import (
 from src.common.path_safety import resolve_under
 from src.display_geometry import ORIENTATION_ROTATE_DEGREES
 from src.frame_stream.settings import (
-    is_network, network_output, parse_displays, receiver_settings, whole_number)
+    check_layout, is_network, network_output, parse_displays, receiver_settings, whole_number)
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -1044,10 +1044,19 @@ def save_main_config():
             # that is hidden would block every other display setting.
             try:
                 if data.get('network_more_displays') is not None:
-                    output['more_displays'] = parse_displays(
-                        str(data['network_more_displays']), output.get('more_displays'))
+                    try:
+                        output['more_displays'] = parse_displays(
+                            str(data['network_more_displays']), output.get('more_displays'))
+                    except ValueError:
+                        if is_network(current_config):
+                            raise
                 network_output(current_config)
                 receiver_settings(current_config)
+            except ValueError as e:
+                return jsonify({'status': 'error', 'message': str(e)}), 400
+        elif any(k in data for k in ('rows', 'cols', 'chain_length', 'parallel', 'orientation')):
+            try:
+                check_layout(current_config)
             except ValueError as e:
                 return jsonify({'status': 'error', 'message': str(e)}), 400
 

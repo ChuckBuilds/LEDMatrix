@@ -152,13 +152,31 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     return result
 
 
+def check_layout(config: Any) -> None:
+    """Raise ValueError when displays side by side don't fit the picture's size.
+
+    Anything else wrong with the settings is not this function's business.
+    """
+    output = _output(config)
+    if not is_network(config) or output.get('arrangement') != 'side_by_side':
+        return
+    display = {**config['display'], 'output': {**output, 'arrangement': 'same'}}
+    try:
+        displays = network_output({'display': display})
+        width, _ = physical_size(config)
+    except (TypeError, ValueError):
+        return
+    if displays is not None:
+        displays._replace(side_by_side=True).parts(width)
+
+
 def parse_displays(text: str, stored: Any = None) -> List[dict]:
     """The settings form's list of more displays: ``address[:port] [fps]`` a line.
 
     A width is not on the form; one ``stored`` for the same address is kept.
     Raises ValueError naming the line.
     """
-    widths = {(d.get('address'), d.get('port', DDP_PORT)): d['width']
+    widths = {(str(d.get('address')).strip(), whole_number(d.get('port', DDP_PORT))): d['width']
               for d in (stored if isinstance(stored, list) else ())
               if isinstance(d, Mapping) and d.get('width') is not None}
     displays = []
