@@ -13,8 +13,10 @@ Roles:
 Compatibility rule: rows and cols must match between leader and follower.
 chain_length may differ — each display can have a different number of panels.
 
-Port default: 5765 (UDP). Open this port on both Pis if ufw is active:
+Port default: 5765 (UDP), and the next one (TCP) for Vegas scrolling. Open both
+on both Pis if ufw is active:
   sudo ufw allow 5765/udp
+  sudo ufw allow 5766/tcp
 """
 
 import io

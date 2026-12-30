@@ -85,7 +85,7 @@ try:
     self.fetch_data()
 except requests.RequestException as e:
     self.logger.warning("Network error, using cached data: %s", e)
-    self.data = self.get_cached_data()
+    self.data = self.cache_manager.get(self.cache_key, max_age=86400)
 ```
 
 ### Graceful Degradation

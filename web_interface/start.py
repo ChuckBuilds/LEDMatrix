@@ -60,7 +60,8 @@ def get_local_ips():
         if result.returncode == 0:
             for ip in result.stdout.strip().split():
                 ip = ip.strip()
-                if ip and not ip.startswith("127.") and ip != "192.168.4.1":
+                # IPv4 only, as the server below listens on 0.0.0.0
+                if ip and ':' not in ip and not ip.startswith("127.") and ip != "192.168.4.1":
                     ips.append(ip)
     except Exception:  # nosec B110 - hostname -I output parsing; non-critical startup info
         pass

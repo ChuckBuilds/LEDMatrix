@@ -71,10 +71,10 @@ cache_manager.set("key", data)
 cache_manager.delete("key")       # alias for clear_cache(key)
 
 # Advanced caching
-data = cache_manager.get_cached_data_with_strategy("key", data_type="weather")
+data = cache_manager.get_cached_data_with_strategy("key", data_type="weather_current")
 
 # Strategy
-strategy = cache_manager.get_cache_strategy("weather")
+strategy = cache_manager.get_cache_strategy("weather_current")
 ```
 
 `get_background_cached_data()` (use `get()`) and `get_sport_live_interval()`
@@ -86,13 +86,13 @@ were removed in 3.8.0. See
 ```python
 # Get plugins
 plugin = plugin_manager.get_plugin("plugin-id")
-all_plugins = plugin_manager.get_all_plugins()
+all_plugins = plugin_manager.plugins  # {plugin_id: instance}
 # get_enabled_plugins() was removed in 3.8.0 — check `enabled` on the
 # entries in plugin_manager.plugins
 
 # Get info
-info = plugin_manager.get_plugin_info("plugin-id")
-modes = plugin_manager.get_plugin_display_modes("plugin-id")
+manifest = plugin_manager.plugin_manifests.get("plugin-id", {})
+modes = manifest.get("display_modes", [])
 ```
 
 ## BasePlugin Quick Reference
@@ -153,19 +153,11 @@ def display(self, force_clear=False):
 ```
 
 ### Scrolling Pattern
-```python
-def display(self, force_clear=False):
-    self.display_manager.set_scrolling_state(True)
-    try:
-        # Scroll content...
-        for x in range(width, -text_width, -2):
-            self.display_manager.clear()
-            self.display_manager.draw_text(text, x=x, y=16)
-            self.display_manager.update_display()
-            time.sleep(0.05)
-    finally:
-        self.display_manager.set_scrolling_state(False)
-```
+
+Set `self.enable_scrolling = True`, draw the text once onto a wide image, and move
+it one step per call of `display()`. Never loop or sleep inside `display()`: that
+holds up the whole display. A complete example is in the
+[API reference](PLUGIN_API_REFERENCE.md), under `set_scrolling_state()`.
 
 ## Plugin Development Checklist
 
