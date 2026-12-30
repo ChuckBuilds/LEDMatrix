@@ -87,7 +87,7 @@ export function powerNeeded({ cols, panels, brightness, board }) {
 function showPower(root) {
     const out = root.querySelector('#power_hint');
     if (!out) return;
-    const read = id => parseInt((root.querySelector('#' + id) || {}).value, 10);
+    const read = function(id) { return parseInt((root.querySelector('#' + id) || {}).value, 10); };
     const cols = read('cols'), panels = read('chain_length') * read('parallel');
     const brightness = read('brightness');
     if (![cols, panels, brightness].every(n => n > 0)) {
