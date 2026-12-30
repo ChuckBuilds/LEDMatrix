@@ -102,12 +102,19 @@ def update(self):
     self.cache_manager.set(cache_key, self.data)
 ```
 
-#### `display(force_clear: bool = False) -> None`
+#### `display(force_clear: bool = False) -> Optional[bool]`
 
 Render this plugin's display. Called during display rotation or when explicitly requested.
 
 **Parameters**:
 - `force_clear` (bool): If True, clear display before rendering
+- `display_mode` (str, optional): add this parameter to your method if the plugin
+  has several display modes, and core passes the name of the one to draw:
+  `def display(self, force_clear=False, display_mode=None)`
+
+**Returns**: `False` when there is nothing to show. The plugin's turn is then
+skipped instead of leaving an empty panel. Anything else, `None` included, counts
+as shown.
 
 **Example**:
 ```python
@@ -738,14 +745,16 @@ because it must not outlive the scroll: plugins share one display manager.
 
 **Example**:
 ```python
+from PIL import Image, ImageDraw
+
 from src.common import scroll_config
 from src.common.scroll_helper import ScrollHelper
 
 def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
+    self.enable_scrolling = True  # without this, display() is called once a second
     self.scroll_helper = ScrollHelper(
         self.display_manager.width, self.display_manager.height, self.logger)
-    # ...later, hand it content with self.scroll_helper.set_scrolling_image(img)
     self.scroll_settings = scroll_config.configure(
         self.scroll_helper,
         plugin_config=self.config,
@@ -754,7 +763,18 @@ def __init__(self, *args, **kwargs):
         plugin_logger=self.logger,
     )
 
+def _build_image(self, text):
+    font = self.display_manager.regular_font
+    width = self.display_manager.get_text_width(text, font)
+    img = Image.new("RGB", (width, self.display_manager.height))
+    ImageDraw.Draw(img).text((0, 0), text, font=font, fill=(255, 255, 255))
+    self.scroll_helper.set_scrolling_image(img)
+
 def display(self, force_clear=False):
+    if self.scroll_helper.cached_image is None:
+        self._build_image("Text that is wider than the panel")
+    if force_clear:
+        self.scroll_helper.reset_scroll()
     self.display_manager.set_scrolling_state(
         True, frame_hold=self.scroll_settings.frame_hold)
     self.scroll_helper.update_scroll_position()
@@ -845,7 +865,9 @@ Store data in cache with current timestamp.
 **Parameters**:
 - `key` (str): Cache key
 - `data` (Dict): Data to cache
-- `ttl` (int, optional): Time-to-live in seconds (for compatibility)
+- `ttl` (int, optional): the entry expires after this many seconds, even for a
+  `get()` with a longer `max_age`. Leave it out if you want to fall back to old data
+  when a download fails
 
 **Example**:
 ```python
@@ -877,23 +899,26 @@ self.cache_manager.clear_cache()
 
 #### `get_cached_data(key: str, max_age: int = 300, memory_ttl: Optional[int] = None) -> Optional[Dict[str, Any]]`
 
-Get data from cache with separate memory and disk TTLs.
+Get the stored entry with separate memory and disk TTLs. It returns the whole
+entry, `{"timestamp": ..., "data": <what you stored>}`; `get()` returns only the
+data and also accepts `memory_ttl`, so prefer that.
 
 **Parameters**:
 - `key` (str): Cache key
 - `max_age` (int): TTL for persisted (on-disk) entry
 - `memory_ttl` (int, optional): TTL for in-memory entry (defaults to max_age)
 
-**Returns**: Cached data, or `None` if not found or stale
+**Returns**: The entry, or `None` if not found or stale
 
 **Example**:
 ```python
 # Use memory cache for 60 seconds, disk cache for 1 hour
-data = self.cache_manager.get_cached_data(
+entry = self.cache_manager.get_cached_data(
     "api_response",
     max_age=3600,
     memory_ttl=60
 )
+data = entry["data"] if entry else None
 ```
 
 #### `get_cached_data_with_strategy(key: str, data_type: str = 'default') -> Optional[Dict[str, Any]]`
@@ -902,7 +927,10 @@ Get data using data-type-specific cache strategy. Automatically selects appropri
 
 **Parameters**:
 - `key` (str): Cache key
-- `data_type` (str): Data type for strategy selection (e.g., 'weather', 'sports_live', 'stocks')
+- `data_type` (str): one of `live_scores`, `sports_live`, `sports_recent`,
+  `sports_upcoming`, `sports_schedules`, `weather_current`, `stocks`, `crypto`,
+  `leaderboard`, `news`, `odds`, `odds_live`, `team_info`, `logos`. Any other name
+  silently means `default`
 
 **Returns**: Cached data, or `None` if not found or stale
 
@@ -911,7 +939,7 @@ Get data using data-type-specific cache strategy. Automatically selects appropri
 # Automatically uses appropriate cache duration for weather data
 weather = self.cache_manager.get_cached_data_with_strategy(
     "weather_current",
-    data_type="weather"
+    data_type="weather_current"
 )
 ```
 
@@ -1013,39 +1041,10 @@ Get a plugin instance by ID.
 
 **Example**:
 ```python
-weather_plugin = self.plugin_manager.get_plugin("weather")
+weather_plugin = self.plugin_manager.get_plugin("ledmatrix-weather")
 if weather_plugin:
     # Access weather plugin data
     pass
-```
-
-#### `get_all_plugins() -> Dict[str, Any]`
-
-Get all loaded plugin instances.
-
-**Returns**: Dictionary mapping plugin_id to plugin instance
-
-**Example**:
-```python
-all_plugins = self.plugin_manager.get_all_plugins()
-for plugin_id, plugin in all_plugins.items():
-    self.logger.info(f"Plugin {plugin_id} is loaded")
-```
-
-#### `get_plugin_info(plugin_id: str) -> Optional[Dict[str, Any]]`
-
-Get plugin information including manifest and runtime info.
-
-**Parameters**:
-- `plugin_id` (str): Plugin identifier
-
-**Returns**: Dictionary with plugin information, or `None` if not found
-
-**Example**:
-```python
-info = self.plugin_manager.get_plugin_info("weather")
-if info:
-    self.logger.info(f"Plugin: {info['name']}, Version: {info.get('version')}")
 ```
 
 #### `request_on_demand(plugin_id, mode=None, duration=None, pinned=False)` / `end_on_demand(plugin_id)`
@@ -1056,12 +1055,6 @@ plugin's own id. Call those instead; see
 to itself with `set_on_demand_handler()`; a plugin manager without a
 display behind it answers `None`.
 
-#### `get_all_plugin_info() -> List[Dict[str, Any]]`
-
-Get information for all plugins.
-
-**Returns**: List of plugin information dictionaries
-
 #### `get_plugin_directory(plugin_id: str) -> Optional[str]`
 
 Get the directory path for a plugin.
@@ -1070,21 +1063,6 @@ Get the directory path for a plugin.
 - `plugin_id` (str): Plugin identifier
 
 **Returns**: Directory path string, or `None` if not found
-
-#### `get_plugin_display_modes(plugin_id: str) -> List[str]`
-
-Get list of display modes for a plugin.
-
-**Parameters**:
-- `plugin_id` (str): Plugin identifier
-
-**Returns**: List of display mode names
-
-**Example**:
-```python
-modes = self.plugin_manager.get_plugin_display_modes("football-scoreboard")
-# Returns: ['nfl_live', 'nfl_recent', 'nfl_upcoming', ...]
-```
 
 ### Plugin Manifests
 
@@ -1106,15 +1084,16 @@ Plugins can communicate with each other through the Plugin Manager:
 **Example - Getting data from another plugin**:
 ```python
 def update(self):
-    # Get weather plugin
-    weather_plugin = self.plugin_manager.get_plugin("weather")
-    if weather_plugin and hasattr(weather_plugin, 'current_temp'):
-        self.temp = weather_plugin.current_temp
+    # Use the plugin's id, as in its manifest
+    other = self.plugin_manager.get_plugin("other-plugin")
+    # Attributes are the other plugin's own business and can change: check first.
+    if other and hasattr(other, 'shared_data'):
+        self.temp = other.shared_data.get('temperature')
 ```
 
 **Example - Checking if another plugin is enabled**:
 ```python
-weather = self.plugin_manager.plugins.get("weather")
+weather = self.plugin_manager.plugins.get("ledmatrix-weather")
 if weather is not None and weather.enabled:
     pass
 ```
@@ -1231,7 +1210,7 @@ cache; its `default_max_age` (30) is the limit for callers that pass no
    ```python
    data = self.cache_manager.get_cached_data_with_strategy(
        f"{self.plugin_id}_data",
-       data_type="weather"
+       data_type="weather_current"
    )
    ```
 
@@ -1328,6 +1307,19 @@ now raises `AttributeError`.
 | `plugin_manager` | `get_enabled_plugins` | check `enabled` on the entries in `plugin_manager.plugins` |
 
 ### Removed in 3.11.0
+
+| Object | Methods | Instead |
+|---|---|---|
+| `plugin_manager` | `get_all_plugins` | `get_plugin(plugin_id)`, or the `plugins` dict |
+| `plugin_manager` | `get_plugin_info`, `get_all_plugin_info`, `get_plugin_display_modes`, `find_plugin_for_mode` | read `plugin_manager.plugin_manifests` |
+| `font_manager` | `get_native_bdf_size` | `src.common.bdf_font.read_bdf_native_size()` |
+| `font_manager` | `measure_text` | `src.adaptive_layout.measure_ink()` |
+| `cache_manager` | `load_cache` | `get(key, max_age=3600)` |
+| `cache_manager` | `generate_sport_cache_key` | no replacement |
+| `APIHelper` | `fetch_espn_scoreboard` | `src.common.espn_dates.fetch_espn_scoreboard()` |
+| `APIHelper` | `fetch_espn_standings`, `fetch_espn_rankings` | `get()` with the ESPN address |
+| `APIHelper` | `set_cache`, `get_cache` | the plugin's `cache_manager` |
+| `APIHelper` | `set_rate_limit`, `get_request_stats` | no replacement |
 
 The Vegas APIs that described a fixed-width segment, which Vegas never
 implemented. Vegas participation (`'scroll'`, `'pause'`, `'exclude'`, see
