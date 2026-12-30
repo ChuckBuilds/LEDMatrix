@@ -81,7 +81,7 @@ def describe(role: str, status: Mapping[str, Any], now: Optional[float] = None,
     ('receiver') a picture. States: ok, waiting, problem. With ``panels``, the
     display's panel settings, when the ones here don't match. ``wled`` holds the
     addresses where WLED said it is receiving a picture. ``device`` is the one a
-    single display runs on, if it is in devices.py; ``chosen`` is the one the
+    single display runs on, if it is in devices.py, and ``address`` its address; ``chosen`` is the one the
     settings name."""
     now = time.time() if now is None else now
     if status.get('role') != role or not _recent(status.get('written_at'), now):
@@ -128,7 +128,7 @@ def _one_display(status: Mapping[str, Any], now: float,
     found = _answered(address, status, display)
     device = raspberry_pi(display.get('model'))
     if device:
-        found['device'] = device
+        found['device'], found['address'] = device, address
     found['message'] += _older(display.get('version'))
     return found
 

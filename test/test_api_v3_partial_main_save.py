@@ -454,12 +454,15 @@ class TestNetworkDisplay:
         body = {**body, 'parallel': 3, 'hardware_mapping': 'adafruit-hat'}
         assert _post_json(api_v3_client, body).status_code == 400
 
-    def test_the_device_and_how_text_scrolls(self, api_v3_client, saved):
+    def test_the_device_and_how_text_scrolls(self, api_v3_client, api_v3_module, saved):
         body = {'display_role': 'network', 'network_address': 'a', 'network_device': 'pi-zero',
                 'network_scroll_step': '1'}
         assert _post_json(api_v3_client, body).status_code == 200
         output = saved['config']['display']['output']
         assert (output['device'], output['scroll_step']) == ('pi-zero', 1)
+        before = copy.deepcopy(saved['config'])
+        api_v3_module.api_v3.config_manager.load_config.side_effect = \
+            lambda *a, **k: copy.deepcopy(before)
         assert _post_json(api_v3_client, {**body, 'network_device': 'toaster',
                                           'network_scroll_step': ''}).status_code == 200
         output = saved['config']['display']['output']
@@ -546,6 +549,13 @@ class TestNetworkDisplay:
                 'output': {'type': 'network', 'address': 'a'}, 'hardware': {'pixel_mapper_config': m}}}
             data = api_v3_client.get('/api/v3/display/network').get_json()['data']
             assert ('panels' in data) == offered
+
+    def test_a_receiver_with_an_unreadable_output_still_has_a_status(self, api_v3_client,
+                                                                     api_v3_module):
+        api_v3_module.api_v3.config_manager.load_config.side_effect = lambda: {'display': {
+            'output': 'network', 'receiver': {'enabled': True, 'server': 's'}}}
+        answer = api_v3_client.get('/api/v3/display/network')
+        assert (answer.status_code, answer.get_json()['data']['role']) == (200, 'receiver')
 
     def test_a_sender_can_have_any_layout(self, api_v3_client, saved):
         """A display's layout, whatever this device's own hardware mapping has."""

@@ -97,7 +97,7 @@
                     <input type="number" id="network_fps" name="network_fps"
                            value="{{ output.get('fps', 100) }}" min="1" max="120" class="form-control">
                 </div>
-                <div class="form-group" id="setting-display-network_scroll_step" data-setting-key="display.output.scroll_step">
+                <div data-network-pace class="form-group" id="setting-display-network_scroll_step" data-setting-key="display.output.scroll_step">
                     <label for="network_scroll_step" class="block text-sm font-medium text-gray-700">Scrolling text{{ ui.help_tip('How far text may move with each frame. 1 pixel at a time is easiest to read, but slowest: 21 frames per second then scroll 21 pixels per second.\nAutomatic (default): up to 2 pixels below 40 frames per second, more above.', 'Scrolling text') }}</label>
                     <select id="network_scroll_step" name="network_scroll_step" class="form-control">
                         {% set step = output.get('scroll_step') %}

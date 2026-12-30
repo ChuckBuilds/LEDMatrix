@@ -121,9 +121,10 @@ def network_fps(config: Any) -> Optional[int]:
 
 
 def network_scroll_step(config: Any) -> Optional[int]:
-    """Most pixels a scroll moves per frame sent (display.output.scroll_step).
+    """Most pixels a scroll moves per frame (display.output.scroll_step), at the
+    rate of the fastest display: a slower one skips frames.
 
-    None leaves it to scroll_config, also without a network display. Never
+    None leaves it to scroll_config, also when panels here set the pace. Never
     raises, like network_fps().
     """
     if not is_network(config):

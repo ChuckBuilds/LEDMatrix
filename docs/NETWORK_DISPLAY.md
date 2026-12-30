@@ -99,7 +99,7 @@ usually work together, and the server's status line says when they differ:
 
 | Where | How |
 | --- | --- |
-| Server in Docker | `docker compose pull && docker compose up -d`; plugins and settings are kept |
+| Server in Docker | `docker compose pull && docker compose up -d`; plugins and settings are kept. [With two displays](DOCKER.md#updates) it is a little longer |
 | Pi with the normal installation | In its web interface, or by itself: see the [README](../README.md) |
 | Pi that is display-only | Run its [installation command](#a-pi-that-only-shows-the-picture) again; its settings are kept |
 | ESP32 with WLED | WLED updates itself separately, in its own web page. LEDMatrix doesn't need it to |
@@ -271,7 +271,10 @@ moves 1 pixel at a time. At 60 it moves 3 at a time every second frame. Below 40
 text moves at most 2 pixels at a time and is therefore slower: it has to stay
 legible. `scroll_step`, **Scrolling text** on the Display tab, sets that limit
 yourself: with 1, text is easiest to read and never moves faster than `fps` pixels
-per second. A picture that isn't changing is sent once a second.
+per second. With displays at different rates, both limits count for the fastest
+one; the others skip frames, so text moves further each time there. Give displays
+that should show tickers the same rate. A Pi that also uses its own panels keeps
+to their refresh rate, and has no such setting. A picture that isn't changing is sent once a second.
 
 **Brightness.** The dim schedule on the server also dims the display. The Pi's
 own schedules are not used while it shows the server's picture.

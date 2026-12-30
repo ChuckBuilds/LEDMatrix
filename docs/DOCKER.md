@@ -60,7 +60,9 @@ as the first one; stop it before you start this file. Keep in mind that:
 - plugins and settings are set up twice. A backup from the first (Backup & Restore)
   can be restored in the second; then enter the second display's address and size
   again;
-- each took 110 to 140 MB of memory in our tests.
+- each took 110 to 140 MB of memory in our tests;
+- every `docker compose` command, such as an update, needs the same
+  `-f compose.two-displays.yaml`. Without it, Docker uses `compose.yaml`.
 
 ## Updates
 
@@ -69,7 +71,10 @@ docker compose pull && docker compose up -d
 ```
 
 The web interface has no button for this in Docker, and there are no weekly
-automatic updates. Update plugins in the Plugin Manager. To stay on one version,
+automatic updates. With two displays:
+`docker compose -f compose.two-displays.yaml pull`, then the same with `up -d`.
+
+Update plugins in the Plugin Manager. To stay on one version,
 put it in `compose.yaml` instead of `latest`, without the `v`:
 `ghcr.io/chuckbuilds/ledmatrix:3.11.0`.
 
@@ -96,6 +101,18 @@ docker compose start
 ```
 
 If you mounted a folder instead, copy that folder.
+
+With two displays, stop and start both with `-f compose.two-displays.yaml`, and
+between that copy the second volume too:
+
+```bash
+docker compose -f compose.two-displays.yaml stop
+for volume in ledmatrix ledmatrix-2; do
+  docker run --rm -v $volume:/data -v "$PWD":/backup debian \
+    tar czf /backup/$volume.tar.gz -C /data .
+done
+docker compose -f compose.two-displays.yaml start
+```
 
 ## Build it yourself
 
