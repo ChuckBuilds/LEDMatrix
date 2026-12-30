@@ -269,6 +269,13 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   note.querySelector('button').click();
   ok('...and can be put back', $('network_fps').value === '30' && !note.querySelector('button'));
   device.value = ''; fire(device, 'change');
+  networkAnswer.data.device = 'pi-4'; fireIntervals(); await tick(20);
+  const offered = note.querySelector('button');
+  ok('a display that says what it is offers its settings', offered && /Raspberry Pi 4/.test(offered.textContent), note.textContent);
+  offered.click();
+  ok('...which are filled in', device.value === 'pi-4' && $('network_fps').value === '100');
+  delete networkAnswer.data.device; delete device.dataset.found;
+  $('network_fps').value = '30'; device.value = ''; fire(device, 'change');
   ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
 
   // ── displays that run WLED ──────────────────────────────────────────────
@@ -280,11 +287,6 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('a card for each WLED display', cards.length === 2 && /98%.*176 KB.*2 h/.test(cards[0].textContent)
      && /b is off/.test(cards[1].textContent), $('wled_displays').textContent);
   ok('...drawn as text', !$('wled_displays').querySelector('img'));
-  const offer = cards[0].querySelector('button');
-  ok('...a known board offers its settings', /Waveshare/.test(offer.textContent), offer.textContent);
-  offer.click();
-  ok('...which are filled in', device.value === 'esp32-s3-waveshare' && $('network_fps').value === '21'
-     && /Save, then restart/.test(cards[0].textContent));
   cards[0].querySelector('button').click();
   const slider = cards[0].querySelector('input[type="range"]');
   ok('...its slider is not part of the form', !slider.name && slider.value === '60');
@@ -300,6 +302,10 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      && /55%/.test(cards[1].textContent) && !cards[1].querySelector('ul') && /b is back/.test(cards[2].textContent),
      $('wled_displays').textContent);
   slider.blur();
+  $('network_address').value = 'a';
+  wledDisplays = [{ address: 'a', device: 'esp32-s3-waveshare', problems: [] }];
+  for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
+  ok('...and so does WLED', /Waveshare/.test(note.textContent), note.textContent);
   wledDisplays = [];
   for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
   ok('...and no card without one', !$('wled_displays').children.length);

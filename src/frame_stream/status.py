@@ -5,11 +5,14 @@ The display service writes the file, on both ends; the web interface reads it.
 import json
 import logging
 import os
+import re
 import tempfile
 import time
-from typing import Any, Collection, Dict, Mapping, Optional
+from typing import Any, Collection, Dict, Mapping, Optional, Tuple
 
+from src import __version__
 from src.display_geometry import physical_size
+from src.frame_stream.devices import raspberry_pi
 from src.matrix_support import INT_SETTING_LIMITS
 
 logger = logging.getLogger(__name__)
@@ -77,7 +80,8 @@ def describe(role: str, status: Mapping[str, Any], now: Optional[float] = None,
     """``{state, message}``, a line per display, for a device sending ('network') or showing
     ('receiver') a picture. States: ok, waiting, problem. With ``panels``, the
     display's panel settings, when the ones here don't match. ``wled`` holds the
-    addresses where WLED said it is receiving a picture."""
+    addresses where WLED said it is receiving a picture. ``device`` is the one a
+    single display runs on, if it is in devices.py."""
     now = time.time() if now is None else now
     if status.get('role') != role or not _recent(status.get('written_at'), now):
         return {'state': 'waiting',
@@ -115,6 +119,31 @@ def _one_display(status: Mapping[str, Any], now: float,
         return {'state': 'waiting', 'message':
                 f'Sending to {address}. It has not answered; displays that are not '
                 'LEDMatrix, such as WLED, never do.'}
+    found = _answered(address, status, display)
+    device = raspberry_pi(display.get('model'))
+    if device:
+        found['device'] = device
+    found['message'] += _older(display.get('version'))
+    return found
+
+
+def _version(text: Any) -> Optional[Tuple[int, ...]]:
+    match = re.match(r'(\d{1,4})\.(\d{1,4})\.(\d{1,4})', text) if isinstance(text, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def _older(version: Any) -> str:
+    """A hint when the display and this device run different versions."""
+    there, here = _version(version), _version(__version__)
+    if there is None or here is None or there == here:
+        return ''
+    return (f" It has LEDMatrix {'.'.join(map(str, there))} and this one {__version__}: "
+            f"update {'the display' if there < here else 'this one'} when you can.")
+
+
+def _answered(address: Any, status: Mapping[str, Any],
+              display: Mapping[str, Any]) -> Dict[str, Any]:
+    """What a display that is a LEDMatrix said."""
     if _size(display) != _size(status):
         panels = _panels(display)
         if not status.get('whole', True):

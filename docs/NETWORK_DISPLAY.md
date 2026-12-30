@@ -94,6 +94,16 @@ machine, says how it is going:
 
 **More than one display.** See [Several displays](#several-displays).
 
+**Updates.** Everything is one project with one version number. Different versions
+usually work together, and the server's status line says when they differ:
+
+| Where | How |
+| --- | --- |
+| Server in Docker | `docker compose pull && docker compose up -d`; plugins and settings are kept |
+| Pi with the normal installation | In its web interface, or by itself: see the [README](../README.md) |
+| Pi that is display-only | Run its [installation command](#a-pi-that-only-shows-the-picture) again; its settings are kept |
+| ESP32 with WLED | WLED updates itself separately, in its own web page. LEDMatrix doesn't need it to |
+
 **Going back.** Choose "Runs plugins on its own panels" on the Pi, save and
 restart the display. Its plugins, schedules and settings were kept.
 

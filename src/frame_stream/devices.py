@@ -4,7 +4,10 @@ To add one, add a line to DEVICES. Values someone has seen working on the real
 device are TESTED; anything else is EXPECTED to work, and the web interface says
 so. They are starting points: every setting can still be changed.
 """
+import re
 from typing import Any, Dict, NamedTuple, Optional
+
+from src.pi5_matrix_support import MODEL_PATH
 
 TESTED = 'tested'
 EXPECTED = 'expected'
@@ -48,6 +51,22 @@ def running_wled(board: Any) -> str:
     if 's3' not in name or 'hub75' not in name:
         return ''
     return 'esp32-s3-waveshare' if 'waveshare' in name else 'esp32-s3-wled'
+
+
+def board_model() -> str:
+    """What this board calls itself, or ''."""
+    try:
+        with open(MODEL_PATH, 'rb') as file:
+            return file.read(100).decode('utf-8', 'replace').strip('\0 \n')
+    except OSError:
+        return ''
+
+
+def raspberry_pi(model: Any) -> str:
+    """The id of the device a board_model() is, or ''."""
+    match = re.match(r'Raspberry Pi (?:Compute Module )?(Zero 2|Zero|[2-5])(?:00)?\b',
+                     model if isinstance(model, str) else '')
+    return 'pi-' + match[1].lower().replace(' ', '-') if match else ''
 
 
 def find(value: Any) -> Optional[Device]:

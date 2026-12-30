@@ -326,7 +326,10 @@ function showDevice(root) {
     const step = root.querySelector('#network_scroll_step');
     if (!select || !out || !fps || !step) return;
     out.textContent = '';
-    if (!select.value) return;
+    if (!select.value) {
+        offerDevice(root, select, out);
+        return;
+    }
     const d = select.selectedOptions[0].dataset;
     const doc = root.ownerDocument;
     const line = doc.createElement('p');
@@ -349,6 +352,26 @@ function showDevice(root) {
     button.addEventListener('click', function() { useDevice(root); });
     offer.appendChild(button);
     out.appendChild(offer);
+}
+
+/** A device that said what it is, before anyone has chosen one. */
+function offerDevice(root, select, out) {
+    const option = Array.from(select.options || []).find(function(one) {
+        return one.value && one.value === select.dataset.found; });
+    if (!option) return;
+    const button = root.ownerDocument.createElement('button');
+    button.type = 'button';
+    button.className = 'underline font-medium';
+    button.textContent = 'Use the settings for ' + option.textContent;
+    button.addEventListener('click', function() { setField(select, option.value); });
+    out.appendChild(button);
+}
+
+function deviceFound(root, id) {
+    const select = root.querySelector('#network_device');
+    if (!select || !id || select.dataset.found === id) return;
+    select.dataset.found = id;
+    showDevice(root);
 }
 
 function useDevice(root) {
@@ -403,6 +426,7 @@ function pollNetworkDisplay(root, ctx) {
             out.textContent = d.message || '';
             out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
             offerPanels(root, d.panels);
+            deviceFound(root, d.device);
         })
         .catch(function(error) {
             if (poll === networkPolls && !quiet(error)) out.textContent = '';
@@ -451,19 +475,6 @@ function wledCard(root, ctx, d) {
     });
     label.appendChild(slider);
     card.appendChild(label);
-
-    const devices = root.querySelector('#network_device');
-    const option = devices && !devices.value && d.device
-        ? Array.from(devices.options).find(function(one) { return one.value === d.device; }) : null;
-    if (option) {
-        const choose = make('button', 'underline font-medium mt-2', 'Use the settings for ' + option.textContent);
-        choose.type = 'button';
-        choose.addEventListener('click', function() {
-            setField(devices, d.device);
-            choose.replaceWith(make('p', 'mt-2 text-gray-600', 'Filled in above. Save, then restart the display.'));
-        });
-        card.appendChild(choose);
-    }
 
     if (d.problems.length) {
         const list = make('ul', 'list-disc ml-5 mt-2 text-red-600');
@@ -520,6 +531,9 @@ function pollWled(root, ctx) {
         .then(function(body) {
             if (poll !== wledPolls) return;
             const displays = (body.data || {}).displays || [];
+            const address = root.querySelector('#network_address');
+            const first = displays.find(function(d) { return address && d.address === address.value; });
+            if (first) deviceFound(root, first.device);
             showWledCards(out, displays.map(function(d) { return wledCard(root, ctx, d); }));
         })
         .catch(function() {});  // the status line above says when the service is down

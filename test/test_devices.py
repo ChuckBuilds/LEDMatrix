@@ -2,7 +2,7 @@
 import pytest
 
 from src.common.scroll_config import configure, solve_crisp, speed_advice
-from src.frame_stream import devices
+from src.frame_stream import devices, status
 from src.frame_stream.settings import MAX_FPS, network_output, network_scroll_step
 from test.test_network_output import config
 
@@ -33,6 +33,34 @@ def test_ids_are_unique():
     assert len(devices.BY_ID) == len(devices.DEVICES)
     assert devices.find("pi-4").name == "Raspberry Pi 4"
     assert devices.find("toaster") is None and devices.find(["pi-4"]) is None
+
+
+@pytest.mark.parametrize("model,device", [
+    ("Raspberry Pi Zero W Rev 1.1", "pi-zero"), ("Raspberry Pi Zero 2 W Rev 1.0", "pi-zero-2"),
+    ("Raspberry Pi 2 Model B Rev 1.1", "pi-2"), ("Raspberry Pi 3 Model B Plus Rev 1.3", "pi-3"),
+    ("Raspberry Pi 4 Model B Rev 1.5", "pi-4"), ("Raspberry Pi 400 Rev 1.0", "pi-4"),
+    ("Raspberry Pi 500 Rev 1.0", "pi-5"), ("Raspberry Pi Compute Module 4 Rev 1.0", "pi-4"),
+    ("Raspberry Pi Model B Plus Rev 1.2", ""), ("Raspberry Pi 4000", ""), ("toaster", ""), (None, "")])
+def test_a_board_is_recognised(model, device):
+    assert devices.raspberry_pi(model) == device
+    assert not device or devices.find(device)
+
+
+def answer(**display):
+    shown = {"width": 128, "height": 32, "shown": 9, "refresh_hz": 100, **display}
+    return status.describe("network", {"role": "network", "written_at": 100, "displays": [
+        {"address": "pi", "width": 128, "height": 32, "answered_at": 100, "display": shown}]}, 100)
+
+
+def test_the_display_says_what_it_is_and_which_version(monkeypatch):
+    monkeypatch.setattr(status, "__version__", "3.11.0")
+    assert answer(model="Raspberry Pi 3 Model B")["device"] == "pi-3"
+    assert "device" not in answer()
+    assert "update" not in answer(version="3.11.0")["message"]
+    assert "3.10.0 and this one 3.11.0: update the display" in answer(version="3.10.0")["message"]
+    assert "update this one" in answer(version="3.12.1")["message"]
+    for odd in ("<b>9</b>", None, ["3.0.0"], "9" * 50):
+        assert answer(version=odd)["message"].endswith("Hz.")
 
 
 def test_the_scroll_step_setting():
