@@ -268,9 +268,9 @@ class WebUIInfoPlugin(BasePlugin):
                 self.display_manager.update_display()
                 return
 
-            # Get display dimensions
-            width = self.display_manager.matrix.width
-            height = self.display_manager.matrix.height
+            # Not from the matrix: there is none until a display is set up
+            width = self.display_manager.width
+            height = self.display_manager.height
 
             # Create a new image for the display
             img = Image.new('RGB', (width, height), (0, 0, 0))

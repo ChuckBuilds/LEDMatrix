@@ -34,6 +34,7 @@ for the power supply (#845) and new guides (#833 to #839, #843).
   an [Unraid template](https://github.com/ChuckBuilds/unraid-templates) and a Proxmox
   script. The web interface says how to update on the system it runs on, and hides what
   only matters on a Pi.
+- The Overview page shows the release number there, where there is no git to ask.
 - `docker/compose.two-displays.yaml`: displays of different sizes, or with different
   plugins, from one server.
 - New module: `src.common.container` (whether we run from that image).
@@ -99,6 +100,7 @@ and still warn. The warnings, docs and `VEGAS_LEGACY_REMOVAL` now say 3.12.0.
 - One plugin folder that can't be read no longer stops all the other plugins (#828).
 - The web address shown on the panels and at the end of the installation is always an
   IPv4 one (#836).
+- Web UI Info no longer logs an error every second while there is no display.
 - The one-shot installer renames an existing `~/LEDMatrix` that has no git data, such
   as one made from a ZIP file, instead of deleting it with its settings (#835).
 - Multi-display sync: **Follower Position** is now shown on the leader too. Each

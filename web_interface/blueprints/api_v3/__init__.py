@@ -35,6 +35,7 @@ from typing import Dict, Any, Optional, Tuple, Type
 from urllib.parse import urlparse, urlunparse
 logger = logging.getLogger(__name__)
 # Import new infrastructure
+from src import __version__ as core_version
 from web_interface import git_index_lock
 from src.common.container import in_container
 from src.web_interface.api_helpers import (success_response, error_response,
@@ -549,7 +550,10 @@ def checkout_branch(project_dir, target, stash=False):
         logger.error("checkout_branch failed: %s", exc, exc_info=True)
         return {'status': 'error', 'message': 'Could not switch branch'}, 500
 def get_git_version(project_dir=None):
-    """Get git version information from the repository"""
+    """The version from git, or the release number where git has no answer.
+
+    The Docker image is one such place: it holds no repository.
+    """
     if project_dir is None:
         project_dir = PROJECT_ROOT
 
@@ -583,9 +587,9 @@ def get_git_version(project_dir=None):
             if re.match(r'^[a-zA-Z0-9._\-]+$', version_str):
                 return version_str
 
-        return 'Unknown'
     except Exception:
-        return 'Unknown'
+        logger.debug("get_git_version: git could not be asked", exc_info=True)
+    return f'v{core_version}'
 _update_check_cache: Dict[str, Any] = {'result': None, 'ts': 0.0}
 _UPDATE_CHECK_TTL = 300  # 5 minutes — avoids a git fetch on every page load
 def _update_check_failed(detail: str) -> Dict[str, Any]:

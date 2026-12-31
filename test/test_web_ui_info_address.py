@@ -66,3 +66,13 @@ def test_only_ipv6_yet_shows_the_name_and_looks_again_soon(module, addresses):
     plugin.update()
     assert plugin.device_ip == "192.168.1.20"
     assert plugin.get_update_interval() == 300
+
+
+def test_it_draws_before_a_display_is_set_up(module, addresses, caplog):
+    """Without panels or a network display there is an image, but no matrix."""
+    plugin = make(module)
+    plugin.display_manager = SimpleNamespace(
+        matrix=None, width=128, height=32, image=None, clear=lambda: None, update_display=lambda: None)
+    plugin.display()
+    assert plugin.display_manager.image.getbbox()
+    assert "Error" not in caplog.text

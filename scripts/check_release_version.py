@@ -32,13 +32,15 @@ sys.path.insert(0, str(REPO_ROOT))
 # would otherwise read as a version heading. Keep these in step with
 # test/test_version_consistency.py.
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+# A test release, v3.11.0-rc1, carries the version it is a candidate for.
+CANDIDATE = re.compile(r"-rc[0-9]+$")
 HEADING = re.compile(
     r"^##[ \t]+(?P<version>[0-9]+\.[0-9]+\.[0-9]+)[ \t]*$", re.MULTILINE)
 
 
 def normalize(tag: str) -> str:
-    """`v3.2.0` and `3.2.0` are the same release; tags here carry the `v`."""
-    return tag[1:] if tag.startswith("v") else tag
+    """The X.Y.Z of a tag: `v3.2.0`, `3.2.0` and the test release `v3.2.0-rc1`."""
+    return CANDIDATE.sub("", tag[1:] if tag.startswith("v") else tag)
 
 
 def newest_changelog_version(changelog: Path) -> str | None:
@@ -81,7 +83,7 @@ def main() -> int:
 
     if not SEMVER.match(tag_version):
         problems.append(
-            f"tag {args.tag!r} is not vX.Y.Z. Older tags (v2.5) predate this "
+            f"tag {args.tag!r} is not vX.Y.Z or vX.Y.Z-rcN. Older tags (v2.5) predate this "
             "check; new releases must be full semver so floors can parse them."
         )
 
