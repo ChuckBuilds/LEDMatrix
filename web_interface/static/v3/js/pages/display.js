@@ -84,29 +84,35 @@ export function powerNeeded({ cols, panels, brightness, board }) {
     };
 }
 
+function powerText(cols, panels, brightness, board) {
+    if (![cols, panels, brightness].every(n => n > 0)) return '';
+    const need = powerNeeded({ cols, panels, brightness, board });
+    const supply = SUPPLY_AMPS.find(amps => amps >= need.always);
+    return 'Power supply: ' + (supply ? '5 V, ' + supply + ' A' : 'several of 5 V, together ' + need.always + ' A,')
+        + ' is always enough, even for an all white picture at full brightness. Ordinary screens at '
+        + (board === 'esp32' ? 'full brightness' : 'this brightness') + ' use at most about '
+        + need.ordinary.toFixed(1) + ' A, so a smaller one can do.';
+}
+
+/** For the panels here, and in the list for those of each network display. */
 function showPower(root) {
     const out = root.querySelector('#power_hint');
     if (!out) return;
     const read = function(id) { return parseInt((root.querySelector('#' + id) || {}).value, 10); };
-    const cols = read('cols'), panels = read('chain_length') * read('parallel');
-    const brightness = read('brightness');
-    if (![cols, panels, brightness].every(n => n > 0)) {
-        out.textContent = '';
-        return;
-    }
-    const role = root.querySelector('#display_role'), device = root.querySelector('#network_device');
     const slowdown = root.querySelector('#slowdown_hint');  // only on a Pi
-    const sends = role && role.value === 'network';
-    // Not said which device has the panels? Count the one that needs most.
-    const target = (device && device.value) || 'pi-5';
-    const board = sends ? (target.startsWith('esp32') ? 'esp32' : target)
-        : slowdown && slowdown.dataset.board;
-    const need = powerNeeded({ cols, panels, brightness, board });
-    const supply = SUPPLY_AMPS.find(amps => amps >= need.always);
-    out.textContent = 'Power supply: ' + (supply ? '5 V, ' + supply + ' A' : 'several of 5 V, together ' + need.always + ' A,')
-        + ' is always enough, even for an all white picture at full brightness. Ordinary screens at '
-        + (board === 'esp32' ? 'full brightness' : 'this brightness') + ' use at most about '
-        + need.ordinary.toFixed(1) + ' A, so a smaller one can do.';
+    out.textContent = powerText(read('cols'), read('chain_length') * read('parallel'), read('brightness'),
+        slowdown && slowdown.dataset.board);
+    rowsOf(root).forEach(function(row) {
+        const d = displayOf(row);
+        // Panels of another size may need less; 64x32 ones need the most.
+        const [cols, rows] = d.panel || [64, d.height % 32 ? d.height : 32];
+        // Not said which device it is? Count the one that needs most.
+        const target = d.device || 'pi-5';
+        const text = powerText(cols, Math.ceil(d.width / cols) * Math.ceil(d.height / rows), read('brightness'),
+            target.startsWith('esp32') ? 'esp32' : target);
+        row.querySelector('[data-out="power"]').textContent = text && !d.panel
+            ? text + ' Counted for panels of ' + cols + 'x' + rows + ': enter the size of yours under More.' : text;
+    });
 }
 
 // ── the scroll-speed hint ────────────────────────────────────────────────────
@@ -343,7 +349,7 @@ function showDisplayRole(root) {
     const select = root.querySelector('#display_role');
     if (!select) return;
     const both = 'panels_and_network';
-    const shown = { network_output_settings: ['network', both], network_device_note: ['network', both], network_output_note: ['network'],
+    const shown = { network_output_settings: ['network', both], network_output_note: ['network'],
                     network_both_note: [both], network_receiver_settings: ['receiver'],
                     pi_zero_note: ['panels', 'network', both] };
     Object.entries(shown).forEach(function([id, roles]) {
@@ -367,62 +373,284 @@ function setField(el, value) {
     el.dispatchEvent(new win.Event('change', { bubbles: true }));
 }
 
-/** What is known about the chosen device, and an offer when a setting doesn't suit it. */
-function showDevice(root) {
-    const select = root.querySelector('#network_device');
-    const out = root.querySelector('#network_device_note');
-    const fps = root.querySelector('#network_fps');
+// ── the list of network displays ─────────────────────────────────────────────
+// The rows are the state. collectDisplays() writes them to the one hidden field
+// the form posts; the server gives a new display its id.
+function make(doc, tag, className, text) {
+    const el = doc.createElement(tag);
+    el.className = className || '';
+    if (text) el.textContent = text;
+    return el;
+}
+
+function linkButton(doc, text, act) {
+    const button = make(doc, 'button', 'underline font-medium', text);
+    button.type = 'button';
+    button.addEventListener('click', act);
+    return button;
+}
+
+function rowsOf(root) {
+    return Array.from(root.querySelectorAll('#display_list > li'));
+}
+
+function fieldOf(row, name) {
+    return row.querySelector('[data-field="' + name + '"]');
+}
+
+const WHOLE = ['port', 'fps', 'width', 'height'];
+
+function displayOf(row) {
+    const found = row.dataset.id ? [['id', row.dataset.id]] : [];
+    row.querySelectorAll('[data-field]').forEach(function(el) {
+        const name = el.dataset.field, value = el.value.trim();
+        if (!value) return;
+        if (name === 'panel') {
+            const sides = value.split(/\D+/).map(Number);
+            if (sides.length === 2 && sides[0] && sides[1]) found.push([name, sides]);
+        } else {
+            found.push([name, WHOLE.includes(name) ? Number(value) : value]);
+        }
+    });
+    return Object.fromEntries(found);
+}
+
+function collectDisplays(root) {
+    const field = root.querySelector('#network_displays');
+    const rows = rowsOf(root);
+    if (field) field.value = JSON.stringify(rows.map(displayOf));
+    showPower(root);
+    rows.forEach(function(row, index) {
+        row.querySelector('[data-title]').textContent = (index + 1) + '. ' +
+            (fieldOf(row, 'name').value.trim() || fieldOf(row, 'address').value.trim() || 'New display');
+        row.querySelector('[data-move="up"]').disabled = index === 0;
+        row.querySelector('[data-move="down"]').disabled = index === rows.length - 1;
+    });
+}
+
+/** What is known about a row's device, and an offer when a setting doesn't suit it. */
+function showDevice(root, row) {
+    const select = fieldOf(row, 'device');
+    const out = row.querySelector('[data-out="note"]');
+    const fps = fieldOf(row, 'fps');
     const step = root.querySelector('#network_scroll_step');
-    if (!select || !out || !fps || !step) return;
+    const doc = root.ownerDocument;
     out.textContent = '';
     if (!select.value) {
-        offerDevice(root, select, out);
+        offerDevice(row, select, out);
         return;
     }
     const d = select.selectedOptions[0].dataset;
-    const doc = root.ownerDocument;
-    const line = doc.createElement('p');
-    line.textContent = [SUPPORT[d.support] || '', d.note].filter(Boolean).join(' ') + ' ';
-    const guide = doc.createElement('a');
-    Object.assign(guide, { target: '_blank', rel: 'noopener', className: 'underline', textContent: 'Setup guide',
+    const line = make(doc, 'p', '', [SUPPORT[d.support] || '', d.note].filter(Boolean).join(' ') + ' ');
+    const guide = make(doc, 'a', 'underline', 'Setup guide');
+    Object.assign(guide, { target: '_blank', rel: 'noopener',
                            href: 'https://github.com/ChuckBuilds/LEDMatrix/blob/main/docs/' + encodeURIComponent(d.guide) });
     line.appendChild(guide);
     out.appendChild(line);
+    // How far text moves is one setting for all: only a single display decides it.
+    const alone = rowsOf(root).length === 1;
     const tooFast = Number(fps.value) > Number(d.maxFps);
-    if (fps.value === d.fps && step.value === d.step) return;
-    const offer = doc.createElement('p');
-    offer.className = 'mt-1 ' + (tooFast ? 'text-yellow-700' : '');
-    offer.textContent = (tooFast ? 'More than ' + d.maxFps + ' frames per second is too fast for this device. '
-        : 'You have changed the suggested settings. ');
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'underline font-medium';
-    button.textContent = 'Use the suggested ones (' + d.fps + ' frames per second)';
-    button.addEventListener('click', function() { useDevice(root); });
-    offer.appendChild(button);
+    if (fps.value === d.fps && (!alone || !step || step.value === d.step)) return;
+    const offer = make(doc, 'p', 'mt-1 ' + (tooFast ? 'text-yellow-700' : ''),
+        tooFast ? 'More than ' + d.maxFps + ' frames per second is too fast for this device. '
+            : 'You have changed the suggested settings. ');
+    offer.appendChild(linkButton(doc, 'Use the suggested ones (' + d.fps + ' frames per second)',
+        function() { useDevice(root, row); }));
     out.appendChild(offer);
 }
 
-/** A device that said what it is, before anyone has chosen one. */
-function offerDevice(root, select, out) {
-    const option = Array.from(select.options || []).find(function(one) {
-        return one.value && one.value === select.dataset.found; });
-    if (!option) return;
-    const button = root.ownerDocument.createElement('button');
-    button.type = 'button';
-    button.className = 'underline font-medium';
-    button.textContent = 'Use the settings for ' + option.textContent;
-    button.addEventListener('click', function() { setField(select, option.value); });
-    out.appendChild(button);
+function showDevices(root) {
+    rowsOf(root).forEach(function(row) { showDevice(root, row); });
 }
 
-/** What the display at an address runs on; only of use while it is the one chosen. */
+/** A device that said what it is, before anyone has chosen one. */
+function offerDevice(row, select, out) {
+    const option = Array.from(select.options).find(function(one) {
+        return one.value && one.value === row.dataset.found; });
+    if (option) {
+        out.appendChild(linkButton(row.ownerDocument, 'Use the settings for ' + option.textContent,
+            function() { setField(select, option.value); }));
+    }
+}
+
+function rowAt(root, address) {
+    return rowsOf(root).find(function(row) { return fieldOf(row, 'address').value.trim() === address; });
+}
+
+/** What the display at an address runs on. */
 function deviceFound(root, id, address) {
-    const select = root.querySelector('#network_device');
-    const field = root.querySelector('#network_address');
-    if (!select || !id || !field || field.value.trim() !== address || select.dataset.found === id) return;
-    select.dataset.found = id;
-    showDevice(root);
+    const row = id && address ? rowAt(root, address) : null;
+    if (!row || row.dataset.found === id) return;
+    row.dataset.found = id;
+    showDevice(root, row);
+}
+
+function useDevice(root, row) {
+    const chosen = fieldOf(row, 'device').selectedOptions[0];
+    if (chosen && chosen.value) {
+        setField(fieldOf(row, 'fps'), chosen.dataset.fps);
+        const step = root.querySelector('#network_scroll_step');
+        if (step && rowsOf(root).length === 1) setField(step, chosen.dataset.step);
+    }
+    showDevice(root, row);
+}
+
+function portOf(row) {
+    return Number(fieldOf(row, 'port').value) || 4048;
+}
+
+function clearOffer(row) {
+    const out = row.querySelector('[data-out="match"]');
+    delete out.dataset.offer;
+    out.textContent = '';
+}
+
+/** Offer the size a display says it has when another one is entered. */
+function offerSizes(root, sizes) {
+    rowsOf(root).forEach(function(row) {
+        const out = row.querySelector('[data-out="match"]');
+        const size = (sizes || []).find(function(one) {
+            return one.address === fieldOf(row, 'address').value.trim() && one.port === portOf(row); });
+        // Drawn once per offer: the poll must not take the button, or what it said
+        // when it was used, away every few seconds.
+        const offer = size ? size.width + 'x' + size.height : '';
+        if ((out.dataset.offer || '') === offer) return;
+        out.dataset.offer = offer;
+        out.textContent = '';
+        if (!size) return;
+        out.appendChild(linkButton(root.ownerDocument, 'Use the size it says it has (' + offer + ')', function() {
+            setField(fieldOf(row, 'width'), size.width);
+            setField(fieldOf(row, 'height'), size.height);
+            out.textContent = 'Filled in. Save, then restart the display.';
+        }));
+    });
+}
+
+function moveDisplay(root, row, up) {
+    const other = up ? row.previousElementSibling : row.nextElementSibling;
+    if (!other) return;
+    if (up) other.before(row); else other.after(row);
+    changedDisplays(root);
+    // The button may be off now, at the end of the list; the keyboard stays with the row.
+    const button = row.querySelector('[data-move="' + (up ? 'up' : 'down') + '"]');
+    (button.disabled ? row.querySelector('[data-move]:not([disabled])') : button).focus();
+}
+
+function changedDisplays(root) {
+    collectDisplays(root);
+    showDevices(root);
+}
+
+function displayRow(root, d) {
+    const doc = root.ownerDocument;
+    const row = make(doc, 'li', 'border border-gray-300 rounded-lg p-3');
+    if (d.id) row.dataset.id = d.id;
+    const head = make(doc, 'div', 'flex items-center gap-3 mb-2 text-sm');
+    const title = make(doc, 'span', 'font-medium text-gray-900 flex-1');
+    title.dataset.title = '';
+    head.appendChild(title);
+    [['up', '↑', 'Move left in the picture'], ['down', '↓', 'Move right in the picture']].forEach(function([way, sign, label]) {
+        const button = make(doc, 'button', 'px-2 py-1 border border-gray-300 rounded disabled:opacity-50', sign);
+        button.type = 'button';
+        button.dataset.move = way;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.addEventListener('click', function() { moveDisplay(root, row, way === 'up'); });
+        head.appendChild(button);
+    });
+    head.appendChild(linkButton(doc, 'Remove', function() {
+        row.remove();
+        changedDisplays(root);
+        root.querySelector('#add_display').focus();
+    }));
+    row.appendChild(head);
+
+    const given = new Map(Object.entries(d));
+    const field = function(parent, name, label, attributes) {
+        const wrap = make(doc, 'label', 'block text-sm font-medium text-gray-700', label);
+        const input = make(doc, attributes.options ? 'select' : 'input', 'form-control mt-1');
+        input.dataset.field = name;
+        if (attributes.options) input.appendChild(attributes.options.cloneNode(true));
+        else Object.assign(input, { type: 'text', autocomplete: 'off' }, attributes);
+        const value = name === 'panel' ? (Array.isArray(d.panel) ? d.panel.join('x') : '') : given.get(name);
+        if (value != null) input.value = value;
+        wrap.appendChild(input);
+        parent.appendChild(wrap);
+        return input;
+    };
+    const grid = make(doc, 'div', 'grid grid-cols-2 md:grid-cols-3 gap-3');
+    field(grid, 'name', 'Name', { placeholder: 'Living room', maxLength: 60 });
+    const device = field(grid, 'device', 'Device with the panels',
+        { options: root.querySelector('#network_device_options').content });
+    const address = field(grid, 'address', 'Address', { placeholder: '192.168.1.50' });
+    field(grid, 'width', 'Width in pixels', { type: 'number', min: 1, max: 4096, placeholder: '128' });
+    field(grid, 'height', 'Height in pixels', { type: 'number', min: 1, max: 1024, placeholder: '32' });
+    field(grid, 'fps', 'Frames per second', { type: 'number', min: 1, max: 120, placeholder: '100' });
+    row.appendChild(grid);
+
+    const more = make(doc, 'details', 'mt-2 text-sm');
+    more.appendChild(make(doc, 'summary', 'cursor-pointer text-gray-600', 'More'));
+    const extra = make(doc, 'div', 'grid grid-cols-2 md:grid-cols-3 gap-3 mt-2');
+    field(extra, 'panel', 'Size of one panel', { placeholder: '64x32' });
+    field(extra, 'port', 'Port', { type: 'number', min: 1, max: 65535, placeholder: '4048' });
+    more.appendChild(extra);
+    row.appendChild(more);
+    ['note', 'match', 'power'].forEach(function(name) {
+        const out = make(doc, 'div', 'text-sm text-gray-600 mt-2');
+        out.dataset.out = name;
+        if (name !== 'power') out.setAttribute('aria-live', 'polite');
+        row.appendChild(out);
+    });
+
+    fieldOf(row, 'port').addEventListener('input', function() { clearOffer(row); });
+    address.addEventListener('input', function() {
+        delete row.dataset.found;
+        clearOffer(row);
+        showDevice(root, row);
+    });
+    device.addEventListener('change', function() { useDevice(root, row); });
+    fieldOf(row, 'fps').addEventListener('change', function() { showDevice(root, row); });
+    return row;
+}
+
+function addDisplay(root, d) {
+    const row = displayRow(root, d);
+    root.querySelector('#display_list').appendChild(row);
+    changedDisplays(root);
+    return row;
+}
+
+function startDisplayList(root, on) {
+    const list = root.querySelector('#display_list');
+    const field = root.querySelector('#network_displays');
+    if (!list || !field) return;
+    let displays = [];
+    try { displays = JSON.parse(field.value || '[]'); } catch { /* an empty list, then */ }
+    displays.forEach(function(d) { list.appendChild(displayRow(root, d)); });
+    changedDisplays(root);
+    ['input', 'change'].forEach(function(name) {
+        list.addEventListener(name, function() { collectDisplays(root); }, on);
+    });
+    root.querySelector('#add_display').addEventListener('click', function() {
+        fieldOf(addDisplay(root, {}), 'name').focus();
+    }, on);
+    const form = field.form;
+    let sent = [];
+    // Saving first corrects numbers out of range, without an event for each.
+    form.addEventListener('htmx:configRequest', function(event) {
+        if (event.target !== form) return;
+        collectDisplays(root);
+        event.detail.parameters.network_displays = field.value;
+        sent = rowsOf(root);
+    }, on);
+    form.addEventListener('htmx:afterRequest', function(event) {
+        if (event.target !== form || !event.detail.successful) return;
+        let ids;
+        try { ids = JSON.parse(event.detail.xhr.responseText).display_ids; } catch { return; }
+        if (!Array.isArray(ids) || ids.length !== sent.length) return;
+        sent.forEach(function(row, index) { row.dataset.id = ids.at(index); });
+        collectDisplays(root);
+    }, on);
 }
 
 /** What GPIO slowdown is usual on this board. RIO mode (Pi 5) turns it around. */
@@ -445,52 +673,6 @@ function showSlowdownHint(root) {
         : value > high ? ' Higher is fine if your panels need it, but refreshes them less often.' : '');
 }
 
-function forgetDevice(root) {
-    const select = root.querySelector('#network_device');
-    if (!select || !select.dataset.found) return;
-    delete select.dataset.found;
-    showDevice(root);
-}
-
-function useDevice(root) {
-    const chosen = root.querySelector('#network_device').selectedOptions[0];
-    if (chosen && chosen.value) {
-        setField(root.querySelector('#network_fps'), chosen.dataset.fps);
-        setField(root.querySelector('#network_scroll_step'), chosen.dataset.step);
-    }
-    showDevice(root);
-}
-
-/** Offer the display's own panel settings when the ones here don't match. */
-function offerPanels(root, panels) {
-    const out = root.querySelector('#network_display_match');
-    if (!out) return;
-    // Drawn once per offer: the poll must not take the button, or what it said
-    // when it was used, away every few seconds.
-    const offer = panels ? JSON.stringify(panels) : '';
-    if (out.dataset.offer === offer) return;
-    out.dataset.offer = offer;
-    out.textContent = '';
-    if (!panels) return;
-    const doc = root.ownerDocument;
-    const win = doc.defaultView;
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'underline font-medium';
-    button.textContent = 'Use the display\'s panel settings';
-    button.addEventListener('click', function() {
-        Object.entries(panels).forEach(function([id, value]) {
-            const el = root.querySelector('#' + id);
-            if (!el) return;
-            el.value = value;
-            el.dispatchEvent(new win.Event('input', { bubbles: true }));
-            el.dispatchEvent(new win.Event('change', { bubbles: true }));
-        });
-        out.textContent = 'Copied below. Save, then restart the display.';
-    });
-    out.appendChild(button);
-}
-
 let networkPolls = 0;  // a slow answer must not replace a newer one
 
 function pollNetworkDisplay(root, ctx) {
@@ -503,7 +685,7 @@ function pollNetworkDisplay(root, ctx) {
             const d = body.data || {};
             out.textContent = d.message || '';
             out.className = 'text-sm mt-3 ' + (NETWORK_COLORS[d.state] || 'text-gray-600');
-            offerPanels(root, d.panels);
+            offerSizes(root, d.sizes);
             deviceFound(root, d.device, d.address);
         })
         .catch(function(error) {
@@ -616,40 +798,44 @@ function pollWled(root, ctx) {
 }
 
 // ── finding displays ─────────────────────────────────────────────────────────
+function useFound(root, d) {
+    const known = rowAt(root, d.address);
+    const empty = rowsOf(root).find(function(row) { return !fieldOf(row, 'address').value.trim(); });
+    const row = known || empty || addDisplay(root, {});
+    const fill = function(name, value) { if (value) setField(fieldOf(row, name), value); };
+    fill('address', d.address);
+    if (!fieldOf(row, 'name').value.trim()) fill('name', d.name);
+    fill('width', d.width);
+    fill('height', d.height);
+    // WLED always listens there; a LEDMatrix answered on the usual port searched.
+    if (d.kind === 'WLED') fill('port', 4048);
+    if (!fieldOf(row, 'device').value) fill('device', d.device);
+}
+
 function foundLine(root, out, d) {
     const doc = root.ownerDocument;
-    const line = doc.createElement('p');
-    line.className = 'mt-1 text-gray-700';
     const size = d.width && d.height ? ', ' + d.width + 'x' + d.height : '';
-    line.textContent = d.name + ' (' + d.address + size + ') ';
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'underline font-medium';
-    button.textContent = 'Use this one';
-    button.addEventListener('click', function() {
-        setField(root.querySelector('#network_address'), d.address);
-        // WLED always listens there; a LEDMatrix answered on the port searched.
-        if (d.kind === 'WLED') setField(root.querySelector('#network_port'), 4048);
-        const device = root.querySelector('#network_device');
-        if (device && d.device) setField(device, d.device);
-        out.textContent = 'Filled in. Save, then restart the display.'
-            + (d.other_server ? ' This display shows the picture of another LEDMatrix: also set it to this one.' : '');
-    });
-    line.appendChild(button);
+    const line = make(doc, 'p', 'mt-1 text-gray-700', d.name + ' (' + d.address + size + ') ');
+    const known = rowAt(root, d.address);
+    line.appendChild(linkButton(doc, known ? 'Update it in the list' : 'Add it', function() {
+        useFound(root, d);
+        line.textContent = d.name + ' is in the list. Save, then restart the display.'
+            + (d.other_server ? ' It shows the picture of another LEDMatrix: also set it to this one.' : '');
+    }));
     return line;
 }
 
 function findDisplays(root, ctx, button) {
     const out = root.querySelector('#found_displays');
+    // The last one: a display added by hand to say which network to search is there.
+    const near = rowsOf(root).map(function(row) { return fieldOf(row, 'address').value.trim(); })
+        .filter(Boolean).pop();
     button.disabled = true;
     out.textContent = 'Searching, a few seconds...';
-    ctx.api.post('/api/v3/display/find', {
-        address: root.querySelector('#network_address').value.trim(),
-        port: Number(root.querySelector('#network_port').value),
-    }, { signal: ctx.signal }).then(function(body) {
+    ctx.api.post('/api/v3/display/find', { address: near || '', port: 4048 }, { signal: ctx.signal }).then(function(body) {
         const found = body.data.displays;
         out.textContent = found.length ? '' : 'None found in ' + body.data.searched
-            + '. Is it on? If it is on another network, type any address of that network above and search again.';
+            + '. Is it on? If it is on another network, add a display by hand with any address of that network, then search again.';
         found.forEach(function(d) { out.appendChild(foundLine(root, out, d)); });
     }).catch(function(error) {
         if (!quiet(error)) out.textContent = error.message;
@@ -675,7 +861,7 @@ export function init(root, ctx) {
     const orientation = $('orientation');
     if (orientation) orientation.addEventListener('change', function() { showResolution(root); }, on);
     showResolution(root);
-    ['cols', 'chain_length', 'parallel', 'brightness', 'display_role', 'network_device'].forEach(function(id) {
+    ['cols', 'chain_length', 'parallel', 'brightness'].forEach(function(id) {
         const el = $(id);
         if (!el) return;
         ['input', 'change'].forEach(function(kind) {
@@ -720,15 +906,9 @@ export function init(root, ctx) {
     showDisplayRole(root);
     const find = $('find_displays');
     if (find) find.addEventListener('click', function() { findDisplays(root, ctx, find); }, on);
-    const device = $('network_device');
-    if (device) device.addEventListener('change', function() { useDevice(root); }, on);
-    const target = $('network_address');
-    if (target) target.addEventListener('input', function() { forgetDevice(root); }, on);
-    ['network_fps', 'network_scroll_step'].forEach(function(id) {
-        const el = $(id);
-        if (el) el.addEventListener('change', function() { showDevice(root); }, on);
-    });
-    showDevice(root);
+    startDisplayList(root, on);
+    const step = $('network_scroll_step');
+    if (step) step.addEventListener('change', function() { showDevices(root); }, on);
     ['gpio_slowdown', 'rp1_rio'].forEach(function(id) {
         const el = $(id);
         if (el) el.addEventListener('input', function() { showSlowdownHint(root); }, on);

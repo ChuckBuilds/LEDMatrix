@@ -15,8 +15,10 @@ tickers matter most to you, use a Pi ([NETWORK_DISPLAY.md](NETWORK_DISPLAY.md)).
 - A board with a HUB75 connector that WLED 16.1 or newer supports. Tested:
   **Waveshare ESP32-S3-RGB-Matrix** with two 64x32 panels. WLED also lists the
   Adafruit MatrixPortal S3 and others; we have not tried those.
-- Up to four HUB75 panels, the most WLED drives, with a 5 V power supply that is strong enough for them. Don't run
-  panels from the computer's USB port.
+- Up to four HUB75 panels, the most WLED drives.
+- 5 V power. The board can pass on what its USB-C socket gets, which can do for one or two
+  panels with a strong USB power supply; or power the panels separately. Don't run them from
+  a computer's USB port. [How many amps?](HARDWARE.md#power)
 - A computer with Chrome or Edge, and a USB data cable.
 - LEDMatrix on a server: see [DOCKER.md](DOCKER.md). Skip its first step, which is
   for a Pi, and use the board's address where it asks for the Pi's. A Pi with
@@ -47,12 +49,12 @@ plugins and sends the picture to a network display"; Docker has only this):
 
 | Setting | Value |
 | --- | --- |
+| Address | The board's address. **Find displays on my network** adds the board with its address and size |
 | Device with the panels | Your board. It fills in the frames per second and how text scrolls |
-| Display address | The board's address. **Find displays on my network** fills it in |
-| Port | 4048 |
+| Width, Height | All panels together: 128 and 32 for two side by side, 64 and 64 for two one above the other |
 | Frames per second | 21 |
-| Rows, Columns | One panel: 32 and 64 |
-| Chain length, Parallel | For two panels: 2 and 1 side by side (128x32), 1 and 2 one above the other (64x64) |
+| Under **More**: Size of one panel | 64x32. With it, LEDMatrix can correct WLED's panel settings and say which power supply is needed |
+| Under **More**: Port | 4048 |
 | Brightness | 100. WLED's own brightness then decides |
 
 Save, then choose **Restart Display Service** on the Overview tab.

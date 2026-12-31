@@ -118,19 +118,19 @@ whenever the server returns.
 LEDMatrix installed. In its web interface, on the **Display** tab:
 
 - under **Network Display**, choose "Runs plugins and sends the picture to a
-  network display" (Docker has only this), choose the **Device with the panels**
-  and enter its address;
+  network display" (Docker has only this);
+- choose **Find displays on my network**, then **Add it** beside your display. That
+  fills in its address, size and device. Enter the size if it stays empty: a new WLED
+  board may not know it yet. Or choose **Add a display by hand**; the
+  size is that of all its panels together: 128 and 32 for two panels of 64x32 side
+  by side;
 - set **Brightness** to 100, so that the display's own setting decides.
 
 Save and restart the display here too. If the picture arrives, you are done.
 
-If the status line says that the sizes differ, choose **Use the display's panel
-settings** below it, save, and restart once more. No button? Then enter the same
-rows, columns, chain length, parallel and orientation as on the Pi under
-**Hardware Configuration**, save, and restart. The button is missing with an
-older version on the Pi, and when either device has a `pixel_mapper_config`
-under `display.hardware` in `config/config.json`. The web interface has no field
-for that one: make it the same in both files.
+If the status line says that the sizes differ, choose **Use the size it says it
+has** in the display's entry, save, and restart once more. An older version on the
+Pi doesn't say its size: enter it yourself.
 
 **3. Check it.** The line at the bottom of **Network Display**, on either
 machine, says how it is going:
@@ -138,7 +138,7 @@ machine, says how it is going:
 | Message | Meaning |
 | --- | --- |
 | The display at ... is showing the picture | It works |
-| The display at ... is 128x64 but the picture is 192x48 | The panel settings differ. Use the button below the message, or [make them the same yourself](#set-it-up) |
+| The display at ... is 128x64 but gets a picture of 192x48 | The size entered for it is wrong. Choose **Use the size it says it has** in its entry, or [enter it yourself](#set-it-up) |
 | Sending to .... It has not answered, or The Raspberry Pi ... has not answered | See [Troubleshooting](#troubleshooting). Normal for displays that aren't LEDMatrix, such as [WLED](WLED.md) |
 | Can't send to ... | The reason follows: usually a wrong address or no network |
 | No picture from ... at the moment | The server is off, not sending, or sends to another address |
@@ -201,15 +201,13 @@ Larger panels need more, and scrolling has not been tested on it.
 
 ## Several displays
 
-One server can send to up to 16 displays. Set each of them up as above, then on
-the server, under **Network Display**, list all but the first under **More
-displays**: one on each line, its address and, if it isn't 100, its frames per
-second.
+One server can send to up to 16 displays. Set each of them up as above, then add
+them to the list under **Network Display**. Each has a name of your choice, an
+address, a size and its own frames per second.
 
-```text
-192.168.1.51
-192.168.1.52 30
-```
+**Their order in the list is their order from left to right.** When you move a
+display, change its place with the arrows, save, and restart. The rest of its
+settings stay.
 
 **With more than one** decides what they show:
 
@@ -217,10 +215,10 @@ second.
   another size needs a [LEDMatrix of its own](DOCKER.md#displays-of-different-sizes),
   so that everything is drawn to fit it.
 - **One wide picture, side by side.** Each shows its part, the first display on
-  the left, then the others in the order listed. Under **Hardware
-  Configuration**, enter the size of all of them together: for two displays of
-  128x32, a chain length of 4 with panels of 64x32. They share the width
-  equally; for displays of different widths, see [Settings](#settings).
+  the left. They can have different widths, but must be the same height. The
+  plugins draw one picture as wide as all of them together.
+
+Displays of any size together are [planned](DISPLAY_LAYOUTS.md).
 
 The displays don't refresh at exactly the same moment, so something scrolling
 across the gap between two of them can look a little out of step there.
@@ -239,16 +237,15 @@ each](DOCKER.md#displays-of-different-sizes).
 A Pi that runs plugins on its own panels can send the picture to network displays
 as well, for example to an ESP32 with [WLED](WLED.md) or to another Pi. Under
 **Network Display**, choose "Runs plugins on its own panels and on network
-displays" and enter their addresses as above. **With more than one** decides what
+displays" and add them as above. **With more than one** decides what
 they show:
 
 - **All show the same picture:** copies. They must be the same size as the Pi's
   panels.
 - **One wide picture, side by side:** the Pi's panels come first, on the left, and
   the picture goes on across the network displays. Under **Hardware
-  Configuration**, enter only the Pi's panels. A network display counts as just as
-  wide as those, unless it has a `width` in [the settings](#settings); the height
-  must be the same. It can't be combined with the double-sided display.
+  Configuration**, enter only the Pi's panels. The height must be the same
+  everywhere. It can't be combined with the double-sided display.
 
 The Pi's panels set the pace. If the network settings can't be used, the Pi's
 panels go on without the others.
@@ -266,12 +263,12 @@ share only scrolling content. It can't use an ESP32.
 2. Is the Pi's address on the server right, and the port the same on both (4048)?
 3. Can they reach each other? Guest networks and separate VLANs often block it.
    UDP port 4048 has to be open from the server to the Pi.
-4. Are the panel settings the same on both? A picture of another size is not
+4. Is the display's size on the server right? A picture of another size is not
    shown.
 
 **The picture is scrambled.** Both sizes have the same number of pixels but a
-different shape, for example 256x32 and 128x64. Make rows, columns, chain length
-and orientation the same.
+different shape, for example 256x32 and 128x64. Correct the size in the display's
+entry on the server.
 
 **Scrolling is jumpy.** Choose the **Device with the panels** first, for values that
 suit it. For a Pi other than a Zero, set frames per second to 100, or to the refresh rate
@@ -293,12 +290,15 @@ logs -f`, or the Logs tab.
 ## Settings
 
 The web interface writes these to `config/config.json`; every key is in
-[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displayoutput). On the server:
+[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displays-and-screens). On the server:
 
 ```json
-"display": {
-  "output": {"type": "network", "address": "192.168.1.50", "port": 4048, "fps": 100}
-}
+"display": {"output": {"type": "network"}},
+"displays": {
+  "shelf": {"name": "Shelf", "address": "192.168.1.50", "port": 4048,
+            "width": 128, "height": 32, "fps": 100}
+},
+"screens": [{"id": "main", "arrangement": "mirror", "displays": ["shelf"]}]
 ```
 
 On the display:
@@ -311,17 +311,8 @@ On the display:
 
 They take effect when the display service restarts.
 
-For [several displays](#several-displays), `more_displays` lists the others and
-`arrangement` is `same` or `side_by_side`. Side by side, a display can have a
-`width` in pixels; those without one share the rest equally:
-
-```json
-"output": {
-  "type": "network", "address": "192.168.1.50", "width": 192,
-  "arrangement": "side_by_side",
-  "more_displays": [{"address": "192.168.1.51", "fps": 30, "width": 64}]
-}
-```
+For [several displays](#several-displays), `displays` in the screen lists their ids
+from left to right, and `arrangement` is `mirror` or `chain`.
 
 **Frame rate.** `fps` is how often frames are sent while something moves. Scroll
 speeds are worked out from it as they are from a panel's refresh rate: whole
@@ -419,6 +410,7 @@ plugins > DisplayManager > NetworkMatrix  ==>  PanelReceiver > DisplayManager > 
 
 | File | Part |
 | --- | --- |
+| `src/display_layout.py` | Reads, checks and saves `displays` and `screens` |
 | `src/frame_stream/settings.py` | Reads and checks `display.output` and `display.receiver` |
 | `src/frame_stream/network_matrix.py` | Stands in for the panel library on the server: paces the render loop, sends frames, reads answers |
 | `src/frame_stream/ddp.py` | The packet format, both ways. Standard library only |
@@ -469,7 +461,7 @@ green, blue), split into packets of up to 480 pixels. Numbers are big-endian.
 reply (flags `0x45`, destination 251) holding JSON:
 `{"ledmatrix": {"width": 192, "height": 48, "refresh_hz": 100.0, ...}}`. Its
 `panels` holds the display's rows, columns, chain length, parallel and
-orientation, for the server to copy; it is `null` with a custom pixel mapper.
+orientation; it is `null` with a custom pixel mapper. The server only uses the size.
 
 DDP doesn't carry the panel's size, so it is set on both ends. The receiver
 ignores a picture with a different number of pixels, but the format can't tell two

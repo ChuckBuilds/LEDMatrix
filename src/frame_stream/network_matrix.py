@@ -60,7 +60,7 @@ class _Display:
 
     def __init__(self, output: NetworkOutput, pace: int,
                  box: Tuple[int, int, int, int], whole: bool) -> None:
-        self.address, self.port = output.address, output.port
+        self.address, self.port, self.name = output.address, output.port, output.name
         self.box = box
         self.whole = whole  # shows the whole picture, not a part of it
         self.size = (box[2] - box[0], box[3] - box[1])
@@ -105,13 +105,13 @@ class _Display:
                             self.address, *size, status.get('refresh_hz'))
             else:
                 logger.warning(
-                    "Network display %s is %sx%s but the picture is %dx%d: make "
-                    "rows, cols, chain length and orientation the same on both",
+                    "Network display %s is %sx%s but gets a picture of %dx%d: correct "
+                    "its size on the Display tab",
                     self.address, *size, *self.size)
         self.answer, self.answered_at = status, time.time()
 
     def status(self) -> Dict[str, Any]:
-        return {'address': self.address, 'port': self.port, 'fps': self.fps,
+        return {'address': self.address, 'port': self.port, 'name': self.name, 'fps': self.fps,
                 'width': self.size[0], 'height': self.size[1], 'whole': self.whole,
                 'problem': self.problem, 'answered_at': self.answered_at,
                 'display': self.answer}

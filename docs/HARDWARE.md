@@ -79,10 +79,10 @@ chain can have only one set. Try each panel alone first.
 
 They connect a Pi to the panels. An ESP32 board from the list above doesn't need one.
 
-| Board | Chains | **Hardware Mapping** | E line | Powers the Pi and panels |
+| Board | Chains | **Hardware Mapping** | E line | Power |
 |---|---|---|---|---|
-| [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211): start here | 1 | `adafruit-hat` | Solder a jumper | Yes |
-| [Adafruit Triple LED Matrix Bonnet](https://www.adafruit.com/product/6358) | 3 | `regular` | Switch | **No**: the Pi needs its USB supply, and the panels a cable straight from theirs |
+| [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211): start here | 1 | `adafruit-hat` | Solder a jumper | One 5 V supply in its round socket runs the panels and the Pi. Separate supplies work too |
+| [Adafruit Triple LED Matrix Bonnet](https://www.adafruit.com/product/6358) | 3 | `regular` | Switch | **Two supplies:** USB for the Pi, and a 5 V supply for the panels |
 | [Seengreat adapter board](https://amzn.to/3KsnT3j) | 1 | `regular` | See its guide | See its guide |
 | [Electrodragon board](https://www.electrodragon.com/product/rgb-matrix-panel-drive-board-raspberry-pi/) | 3 | `regular` | See the picture [below](#the-e-address-line) | See its guide |
 
@@ -97,10 +97,25 @@ chain for each row gives the steadiest picture. How to set that up:
 | [5 V, 10 A supply](https://amzn.to/3IKlYqe), or [Adafruit's](https://www.adafruit.com/product/658) | One or two panels whatever they show; up to six with ordinary screens |
 | [5 V, 4 A supply](https://www.adafruit.com/product/1466) | One or two panels with ordinary screens, but not with a Pi 5 |
 | 5 V, 15 A, with screw terminals | Three panels, whatever they show. For more panels, see the table below |
-| A USB power supply for the Pi | Only when your adapter board doesn't power the Pi. The Adafruit Bonnet does |
+| A USB power supply for the Pi | When your [adapter board](#adapter-boards) doesn't power the Pi, as with the Triple Bonnet |
 
 It must be **5 V**: 12 V destroys the panels. More amps than you need do no harm; the
 panels take only what they use.
+
+**One supply or two?**
+
+| Setup | Power |
+|---|---|
+| Pi with the Adafruit RGB Matrix Bonnet or HAT | One 5 V supply in the round socket runs everything. Or power the Pi over USB and the panels separately |
+| Pi with the Adafruit Triple Bonnet | Two: USB for the Pi, and a 5 V supply for the panels |
+| ESP32 board with a HUB75 socket | Its USB-C socket can run the board and the panels, from a USB power supply, not from a computer. Or power the panels separately |
+
+USB-C gives 3 A at most at 5 V. That can do for one or two panels with ordinary screens; for
+more, or for bright pictures, power the panels separately. When the Pi or the board has a
+supply of its own, leave out its 2 A below.
+
+**With two supplies**, does the picture flicker at random? Connect the minus (GND) of both
+with a short wire. One of our users cured it that way.
 
 **How many amps?**
 
@@ -131,13 +146,9 @@ A panel 128 dots wide counts as two, one 256 wide as four. If a panel's maker st
 of 4 A. For a Pi 5, count 5 A instead of 2 A (and 1.5 A more
 in the last two columns), or give it its own supply.
 
-With three panels or more, run the power cables from the supply straight to the panels, not
+With three panels or more on a Bonnet, run the power cables from the supply straight to the panels, not
 through the Bonnet's round socket: its maker states no limit for it, and suggests a 4 A
 supply.
-
-**Two supplies, one for the Pi and one for the panels?** That works well, and helps against
-`under-voltage` warnings. If the picture then flickers at random, connect the minus (GND) of
-both supplies with a short wire. One of our users cured it that way.
 
 <details>
 <summary>The calculation, and what you really use</summary>

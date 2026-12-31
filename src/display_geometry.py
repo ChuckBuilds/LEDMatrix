@@ -19,6 +19,7 @@ Kept free of hardware imports on purpose: the web interface imports it, and
 """
 
 import logging
+import os
 import re
 from typing import Any, Dict, Mapping, Optional, Tuple
 
@@ -165,7 +166,24 @@ def apply_pixel_mappers(width: int, height: int, mapper_config: str,
 
 
 def physical_size(config: Optional[Mapping[str, Any]]) -> Tuple[int, int]:
-    """Width and height of the whole panel chain, in pixels.
+    """Width and height of the picture before anything divides or widens it.
+
+    That of the panels here (hardware_size), or, when the picture only goes to
+    network displays, what those displays add up to. While they aren't set up,
+    ``display.hardware`` stands in for them. Raises as hardware_size() does.
+    """
+    from src.display_layout import picture_size, read_screen  # they import this module
+    from src.frame_stream.settings import is_network
+    if is_network(config) and os.getenv('EMULATOR', 'false') != 'true':
+        try:
+            return picture_size(read_screen(config))
+        except ValueError:
+            pass
+    return hardware_size(config)
+
+
+def hardware_size(config: Optional[Mapping[str, Any]]) -> Tuple[int, int]:
+    """Width and height of the panel chain ``display.hardware`` describes, in pixels.
 
     ``cols * chain_length`` by ``rows * parallel``, then through the pixel
     mappers ``orientation`` and ``pixel_mapper_config`` set up -- what

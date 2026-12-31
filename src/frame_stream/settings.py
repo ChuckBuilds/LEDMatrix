@@ -5,19 +5,15 @@ Standard library only, so anything that needs the display's frame rate can ask
 without loading the display stack.
 """
 
-import math
 import os
-from typing import Any, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, List, Mapping, NamedTuple, Optional, Tuple, Sequence
 
-from src.display_geometry import physical_size
+from src.display_geometry import hardware_size
+from src.display_layout import (
+    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, picture_size, read_screen, whole_number)
 from src.frame_stream.ddp import DDP_PORT
 
-#: The same as a panel's default refresh limit, so scrolling looks the same.
-DEFAULT_FPS = 100
-MAX_FPS = 120
-MAX_DISPLAYS = 16
 MAX_SCROLL_STEP = 6
-MAX_WIDTH = 4096  # added next to the panels here; far more than anyone has
 #: display.output.type for panels here and network displays at the same time.
 BOTH = 'panels_and_network'
 
@@ -29,6 +25,7 @@ class NetworkOutput(NamedTuple):
     port: int
     fps: int
     width: Optional[int] = None  # its part of a picture shown side by side
+    name: str = ''
     more: Tuple['NetworkOutput', ...] = ()
     side_by_side: bool = False
 
@@ -43,27 +40,13 @@ class NetworkOutput(NamedTuple):
         return max(display.fps for display in self.displays)
 
     def parts(self, width: int) -> List[Tuple[int, int]]:
-        """Left edge and width of each display's part of a picture.
-
-        Raises ValueError when the displays don't add up to ``width``.
-        """
+        """Left edge and width of each display's part of a picture."""
         if not self.side_by_side:
             return [(0, width)] * len(self.displays)
-        given = [display.width for display in self.displays]
-        left = width - sum(part or 0 for part in given)
-        without = given.count(None)
-        if without and (left < without or left % without):
-            raise ValueError(f"A picture {width} pixels wide can't be shared equally by "
-                             f"{len(given)} displays side by side. Change the chain length, "
-                             "or give each display a width in config.json.")
-        if not without and left:
-            raise ValueError(f"The displays side by side are {width - left} pixels wide "
-                             f"together, but the picture is {width}.")
         parts, start = [], 0
-        for part in given:
-            part = left // without if part is None else part
-            parts.append((start, part))
-            start += part
+        for display in self.displays:
+            parts.append((start, display.width or 0))
+            start += display.width or 0
         return parts
 
 
@@ -76,19 +59,6 @@ def _output(config: Any) -> Mapping[str, Any]:
     display = config.get('display') if isinstance(config, Mapping) else None
     output = display.get('output') if isinstance(display, Mapping) else None
     return output if isinstance(output, Mapping) else {}
-
-
-def whole_number(value: Any, low: float = -math.inf, high: float = math.inf) -> Optional[int]:
-    """``value`` as an int, also from ``'60'`` and ``60.0``; None if it isn't one."""
-    if isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(number) or number != int(number):
-        return None
-    return int(number) if low <= number <= high else None
 
 
 def is_network(config: Any) -> bool:
@@ -113,11 +83,10 @@ def network_fps(config: Any) -> Optional[int]:
     """
     if not is_network(config):
         return None
-    output = _output(config)
-    more = output.get('more_displays')
-    return max(whole_number(display.get('fps', DEFAULT_FPS), 1, MAX_FPS) or DEFAULT_FPS
-               for display in (output, *(more if isinstance(more, list) else ()))
-               if isinstance(display, Mapping))
+    try:
+        return max(display.fps for display in read_screen(config).displays)
+    except ValueError:
+        return DEFAULT_FPS
 
 
 def network_scroll_step(config: Any) -> Optional[int]:
@@ -133,9 +102,9 @@ def network_scroll_step(config: Any) -> Optional[int]:
 
 
 def network_output(config: Any) -> Optional[NetworkOutput]:
-    """The network display to send to, or None for panels on this device.
+    """The network displays to send to, or None for panels on this device only.
 
-    Raises ValueError, naming the setting, when one is missing or unusable.
+    Raises ValueError, saying what to change, when the settings can't be used.
     """
     output = _output(config)
     kind = output.get('type', 'panels')
@@ -144,47 +113,56 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     if kind not in ('network', BOTH):
         raise ValueError(f"display.output.type {kind!r} is not 'panels', 'network' or "
                          f"'{BOTH}'.")
-    first = _one_display(output, 'display.output')
-    more = output.get('more_displays') or []
-    if (not isinstance(more, list) or len(more) >= MAX_DISPLAYS
-            or not all(isinstance(display, Mapping) for display in more)):
-        raise ValueError("display.output.more_displays is not a list of up to "
-                         f"{MAX_DISPLAYS - 1} displays.")
     step = output.get('scroll_step')
     if step is not None and whole_number(step, 1, MAX_SCROLL_STEP) is None:
         raise ValueError(f"display.output.scroll_step {step!r} is not a whole number "
                          f"from 1 to {MAX_SCROLL_STEP}.")
-    arrangement = output.get('arrangement', 'same')
-    if arrangement not in ('same', 'side_by_side'):
-        raise ValueError(f"display.output.arrangement {arrangement!r} is not 'same' or "
-                         "'side_by_side'.")
-    others = tuple(_one_display(display, f'display.output.more_displays[{number}]')
-                   for number, display in enumerate(more))
-    places = [(display.address, display.port) for display in (first, *others)]
-    for place in places:
-        if places.count(place) > 1:
-            raise ValueError(f"The display at {place[0]} is listed twice.")
-    result = first._replace(more=others, side_by_side=arrangement == 'side_by_side')
-    if result.side_by_side:
-        try:
-            width, _ = physical_size(config)
-        except TypeError as e:
-            raise ValueError(f"display.hardware can't be used: {e}") from e
-        if kind == BOTH:
-            if (config['display'].get('double_sided') or {}).get('enabled'):
-                raise ValueError("One wide picture across these panels and network displays "
-                                 "doesn't work with the double-sided display. Turn one of "
-                                 "them off.")
-            # One without a width is as wide as the panels here.
-            displays = [display if display.width else display._replace(width=width)
-                        for display in result.displays]
-            if sum(display.width or 0 for display in displays) > MAX_WIDTH:
-                raise ValueError(f"The network displays are more than {MAX_WIDTH} pixels wide "
-                                 "together.")
-            result = displays[0]._replace(more=tuple(displays[1:]), side_by_side=True)
-        else:
-            result.parts(width)  # refuses displays that don't add up
-    return result
+    screen = read_screen(config)
+    chained = screen.arrangement == CHAIN
+    displays: Sequence[Display] = screen.displays
+    if kind != BOTH:
+        picture_size(screen)  # refuses displays that don't fit together
+    elif chained:
+        displays = _beside_panels(config, displays)
+    else:
+        _like_panels(config, displays)
+    first, *more = [NetworkOutput(d.address, d.port, d.fps, d.width if chained else None, d.name)
+                    for d in displays]
+    return first._replace(more=tuple(more), side_by_side=chained)
+
+
+def _panels_size(config: Any) -> Tuple[int, int]:
+    try:
+        return hardware_size(config)
+    except TypeError as e:
+        raise ValueError(f"display.hardware can't be used: {e}") from e
+
+
+def _like_panels(config: Any, displays: Sequence[Display]) -> None:
+    """Refuse displays that can't show a copy of the picture on the panels here."""
+    width, height = _panels_size(config)
+    for display in displays:
+        if display.width not in (None, width) or display.height not in (None, height):
+            raise LayoutError(f"{display.label} is {display.size} and the panels here "
+                              f"{width}x{height}. To show the same they have to be the same size "
+                              "for now.")
+
+
+def _beside_panels(config: Any, displays: Sequence[Display]) -> List[Display]:
+    """The displays that the picture on the panels here goes on across."""
+    if (config['display'].get('double_sided') or {}).get('enabled'):
+        raise ValueError("One wide picture across these panels and network displays "
+                         "doesn't work with the double-sided display. Turn one of "
+                         "them off.")
+    width, height = _panels_size(config)
+    for display in displays:
+        if display.height not in (None, height):
+            raise LayoutError(f"{display.label} is {display.height} pixels high and the panels here "
+                              f"{height}. One wide picture needs the same height for now.")
+    found = [display._replace(width=display.width or width) for display in displays]
+    if sum(display.width or 0 for display in found) > MAX_WIDTH:
+        raise LayoutError(f"The network displays are more than {MAX_WIDTH} pixels wide together.")
+    return found
 
 
 def added_width(config: Any) -> int:
@@ -205,73 +183,21 @@ def added_width(config: Any) -> int:
 
 
 def check_layout(config: Any) -> None:
-    """Raise ValueError when displays side by side don't fit the picture's size.
+    """Raise LayoutError when the displays don't fit together, or to the panels here.
 
     Anything else wrong with the settings is not this function's business.
     """
-    output = _output(config)
-    if not is_network(config) or output.get('arrangement') != 'side_by_side':
-        return
     try:
         if receiver_settings(config) is not None:
             return  # it comes first in run.py, and nothing is sent
     except ValueError:
         pass  # can't be used, so run.py goes on to send
-    display = {**config['display'], 'output': {**output, 'arrangement': 'same'}}
     try:
-        displays = network_output({'display': display})
-        width, _ = physical_size(config)
-    except (TypeError, ValueError):
-        return
-    if displays is not None:
-        displays._replace(side_by_side=True).parts(width)
-
-
-def parse_displays(text: str, stored: Any = None) -> List[dict]:
-    """The settings form's list of more displays: ``address[:port] [fps]`` a line.
-
-    A width is not on the form; one ``stored`` for the same address is kept.
-    Raises ValueError naming the line.
-    """
-    widths = {(str(d.get('address')).strip(), whole_number(d.get('port', DDP_PORT))): d['width']
-              for d in (stored if isinstance(stored, list) else ())
-              if isinstance(d, Mapping) and d.get('width') is not None}
-    displays = []
-    for line in filter(None, map(str.strip, text.splitlines())):
-        words = line.replace(',', ' ').split()
-        address, colon, port_text = (words or [''])[0].partition(':')
-        port = whole_number(port_text, 1, 65535) if colon else DDP_PORT
-        fps = whole_number(words[1], 1, MAX_FPS) if len(words) == 2 else DEFAULT_FPS
-        if not address or port is None or fps is None or len(words) > 2:
-            raise ValueError(f"Can't read the display {line!r}. Write its address and, if "
-                             f"needed, frames per second (1 to {MAX_FPS}): 192.168.1.51 30")
-        display = {'address': address, 'port': port, 'fps': fps}
-        if (address, port) in widths:
-            display['width'] = widths[address, port]
-        displays.append(display)
-    return displays
-
-
-def _one_display(output: Mapping[str, Any], name: str) -> NetworkOutput:
-    """The display that ``output``, called ``name`` in messages, describes."""
-    address = output.get('address')
-    if not isinstance(address, str) or not address.strip():
-        raise ValueError(f"{name}.address is empty: set it to the network "
-                         "display's address.")
-    if '\0' in address:
-        raise ValueError(f"{name}.address {address!r} is not an address.")
-    port = whole_number(output.get('port', DDP_PORT), 1, 65535)
-    if port is None:
-        raise ValueError(f"{name}.port {output.get('port')!r} is not a "
-                         "whole number from 1 to 65535.")
-    fps = whole_number(output.get('fps', DEFAULT_FPS), 1, MAX_FPS)
-    if fps is None:
-        raise ValueError(f"{name}.fps {output.get('fps')!r} is not a "
-                         f"whole number from 1 to {MAX_FPS}.")
-    width = output.get('width')
-    if width is not None and whole_number(width, 1) is None:
-        raise ValueError(f"{name}.width {width!r} is not a whole number of pixels.")
-    return NetworkOutput(address.strip(), port, fps, whole_number(width))
+        network_output(config)
+    except LayoutError:
+        raise
+    except ValueError:
+        pass
 
 
 def receiver_settings(config: Any) -> Optional[ReceiverSettings]:
