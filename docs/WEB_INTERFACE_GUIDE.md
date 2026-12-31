@@ -480,6 +480,8 @@ Scripts running on the Pi itself need no token.
 3. Check that port 5000 is not blocked by firewall
 4. Verify the Pi's IP address is correct
 
+Still nothing? [I can't reach my Pi](TROUBLESHOOTING.md#i-cant-reach-my-pi) goes through it step by step.
+
 ### Changes Not Applying
 
 **Problem:** Configuration changes don't take effect

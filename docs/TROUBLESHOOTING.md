@@ -1,6 +1,7 @@
 # Troubleshooting Guide
 
 - [The panel is blank, garbled or flickers](#the-panel-is-blank-garbled-or-flickers)
+- [I can't reach my Pi](#i-cant-reach-my-pi)
 - [Quick checks](#quick-diagnosis-steps)
 - [Problems by category](#common-issues-by-category): web interface, WiFi, plugins, weather
 - [Can't reach the Pi over SSH after installing](#cant-reach-the-pi-over-ssh-after-installing)
@@ -25,14 +26,126 @@ Service** on the **Overview** tab.
 | Only one of several panels works | **Chain Length** is the number of panels in a row. The default is 2: set it to 1 for a single panel |
 | Garbage, sparkles, jumping rows | Raise **GPIO Slowdown** one step at a time. Usual: Pi Zero and 1: 0-1, Pi 2 and 3: 1-3, Pi 4: 2-4, Pi 5: 1-3 |
 | The top and bottom halves show the same, or every other part is missing, on a 64 row panel | The panel needs the **E line**: solder the E jumper on the HAT (see the panel's or HAT's guide) |
+| The bottom half of a 64x32 panel stays black | [Only the top half lights up](#only-the-top-half-of-a-64x32-panel-lights-up) |
 | Scrambled in a repeating pattern | **Multiplexing**, then **Row Address Type**. Most indoor panels use 0 for both |
 | Wrong colours | **LED RGB Sequence**, for example `RBG` or `BGR` |
-| Flicker | GPIO Slowdown one step up; a stronger 5 V supply; lower brightness. Set **Disable Hardware Pulsing** off if you soldered the PWM jumper |
+| Flicker, or scrolling that stutters | [Step by step](#flicker-and-stutter-step-by-step) |
 | Dim, or it restarts on bright pictures | The power supply is too weak. Count [4 A for each panel and 2 A for the Pi](HARDWARE.md#power) |
 
+### Only the top half of a 64x32 panel lights up
+
+The top 16 rows are fine and the bottom 16 stay black, on every panel and with every cable.
+Check the ribbon cable first. If that isn't it, the panel may be a **1/32 scan** type (look
+for "1/32 scan" in the shop's description). Most 64x32 panels are 1/16 scan. A 1/32 scan
+panel needs the [E line](HARDWARE.md#the-e-address-line), and is driven as if it had 64 rows.
+
+> [!NOTE]
+> This comes from a LEDMatrix user who got two such panels working on a Pi 4 with an
+> Adafruit Bonnet. We have no such panel to test, and it did not help everyone.
+
+1. Connect the E line on your adapter board.
+2. On the **Display** tab, set **Rows** to 64, although the panel has 32. Leave **Row
+   Address Type** and **Multiplexing** at 0. Save.
+3. The picture is now made for 64 rows, so its lower half is missing. To correct that, open
+   the **Config Editor** tab, find `pixel_mapper_config` under `display` → `hardware`, and
+   enter the line for your panels:
+
+   | Panels in a row | `pixel_mapper_config` |
+   |---|---|
+   | 1 | `"Remap:64,32\|0,0n"` |
+   | 2 | `"Remap:128,32\|64,0n\|0,0n"` |
+   | 2, if the halves are swapped | `"Remap:128,32\|0,0n\|64,0n"` |
+
+   The first two numbers are the width and height of the whole display. After them comes one
+   part for each panel, so their number must match **Chain Length**.
+4. Save, then restart the display service.
+
+### Flicker and stutter, step by step
+
+Change one thing at a time, and restart the display service after each. Stop when it looks
+right.
+
+1. **Power.** Does the web interface say `under-voltage detected right now`? Then the Pi gets
+   too little voltage. A supply with plenty of amps can still cause this through long or thin
+   cables: use short, thick ones. The **Tools** tab shows whether it happened since the last
+   start.
+2. **PWM jumper.** On an Adafruit HAT or Bonnet, the
+   [soldered jumper](HARDWARE.md#optional-but-recommended-mod-for-adafruit-rgb-matrix-bonnet)
+   makes a big difference against sudden brighter flashes. Set **Hardware Mapping** to
+   `adafruit-hat-pwm` only if you soldered it: without the jumper, the panel can stay dark.
+   With the jumper, or a Triple Bonnet, leave **Disable Hardware Pulsing** off.
+3. **GPIO Slowdown.** Sparkles or jumping rows: one step up. A clean picture that flickers:
+   try one step down, which makes the panel refresh faster.
+4. **Limit Refresh Rate (Hz).** Flicker that comes and goes while the Pi is busy often means
+   that it can't hold the rate you ask for. Measure what it manages, and set the limit a
+   little below that:
+
+   ```bash
+   cd ~/LEDMatrix
+   sudo systemctl stop ledmatrix
+   sudo python3 scripts/scroll_speeds.py --measure
+   sudo systemctl start ledmatrix
+   ```
+
+   Don't go too low: at 30 Hz, everyone sees flicker.
+5. **PWM Bits.** Lower it to 8, then 7. The panel refreshes faster and loses only the
+   subtlest shades.
+6. **Scrolling that stutters.** Use fewer plugins, above all on a Pi 3 or a Zero 2 W. Short
+   stutters just after a start, while plugins load their data, are normal. In Vegas mode, the
+   **Logs** tab shows the speed reached, as `Vegas FPS`.
+
+A Pi 3B can drive large displays, such as three 128x64 panels, but has little to spare. A
+Pi 4 loads data faster; the settings above still matter there.
+
 What each setting does is in
-[CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displayhardware--matrix-panel-hardware). For a display fed over
+[Display settings](DISPLAY_SETTINGS.md). For a display fed over
 the network, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md).
+
+## I can't reach my Pi
+
+In this order. The first step that works tells you what was wrong.
+
+1. **Wait.** After the installation, the web page can take 15 minutes to appear the first
+   time, with a slow SD card or Wi-Fi. After a normal restart, allow a few minutes.
+2. **Use the number, not the name.** `http://ledpi:5000` doesn't work in every home network.
+   Look up the Pi's IP address in your router's list of devices, and open
+   `http://<that address>:5000`. It starts with `http`, not `https`, and needs the `:5000`.
+   The address can change; most routers can reserve one for the Pi.
+3. **Is it on your network?** If the router doesn't list the Pi, look at the Wi-Fi networks
+   around you. **LEDMatrix-Setup** means that the Pi lost your Wi-Fi:
+   [bring it back](#cant-reach-the-pi-over-ssh-after-installing). This is also what happens
+   when you change your Wi-Fi's name or password. Without that network, connect a network
+   cable, or a keyboard and a screen.
+4. **SSH works, but not the web page?** Then only the web interface has a problem. Restart
+   it, and read why it stopped:
+
+   ```bash
+   sudo systemctl restart ledmatrix-web
+   sudo journalctl -u ledmatrix-web -n 50
+   ```
+
+   If that doesn't help, see
+   [Web interface & service issues](#web-interface--service-issues). Running the
+   [installer](GETTING_STARTED.md#5-install-ledmatrix) again is safe and often repairs it.
+5. **The web page opens, but reacts badly?** Try another browser.
+6. **Nothing works, or it forgets everything after a restart?** Unplug the power for ten
+   seconds. If the trouble comes back, suspect the SD card: they wear out. Write a new one
+   and [start again](PREPARE_SD_CARD.md).
+
+### "Remote host identification has changed"
+
+SSH shows this warning after you write the SD card again. The Pi has a new key, and your
+computer remembers the old one. If you did **not** write the card again, find out first which
+device has that address.
+
+Make your computer forget the old key, with the name or address you connect to. This is the
+same in PowerShell, on a Mac and on Linux:
+
+```bash
+ssh-keygen -R ledpi
+```
+
+Connect again and answer `yes`.
 
 ## Quick Diagnosis Steps
 
@@ -714,6 +827,27 @@ Only the value `true` works; `1` is ignored. Press Ctrl+C to stop, then
 ---
 
 ### Plugin Issues
+
+#### The Plugin Is On, but Nothing Shows
+
+A plugin with nothing to show is skipped, without an error. That is what usually happens with
+sports. On the plugin's own tab, check all of these:
+
+| Check | Why |
+|---|---|
+| The league is enabled | One plugin can have several, each with its own switch: football has the NFL and college football |
+| Live, recent or upcoming games are on | Each league has its own switch for each |
+| Your favorite teams | With "favorite teams only" on, all other games are left out |
+| The league is playing | Out of season, there can be nothing to show |
+
+Then find out whether it is the plugin or the rotation:
+
+1. Click **Run On-Demand** on the plugin's tab, which shows it right away. If the panel stays
+   on something else, look in the **Logs** tab for `No content for on-demand mode`: the
+   plugin works, but has nothing to show.
+2. Try a plugin that always has something, such as a clock.
+3. Did you install many plugins at once? They load their data one after the other. Give a
+   small Pi a few minutes.
 
 #### Plugin Not Enabled
 
