@@ -108,15 +108,26 @@ class TestLiveGame:
         for t in (20, 25, 30, 35):
             _step(h, t, "next")
         modes = [m for _, m in _shown(h.run())]
-        assert modes[:6] == ["a", "nfl_live", "a", "b", "nfl_live", "nfl_recent"]
+        # Never back onto the game they are leaving.
+        assert modes[:6] == ["a", "nfl_live", "a", "b", "nfl_recent", "a"]
 
     def test_the_games_own_plugin_does_not_hold_the_rotation(self, tmp_path):
         h = self._live(tmp_path, horizon=140)
-        for t in (20, 21, 22, 23):    # a, b, nfl_live, nfl_recent
+        for t in (20, 21, 22):        # a, b, nfl_recent
             _step(h, t, "next")
         _step(h, 70, "next")          # the game has the panel again by now
-        assert _shown(h.run())[5:9] == [
-            (23, "nfl_recent"), (53, "nfl_live"), (70, "a"), (100, "nfl_live")]
+        assert _shown(h.run())[4:8] == [
+            (22, "nfl_recent"), (52, "nfl_live"), (70, "a"), (100, "nfl_live")]
+
+    @pytest.mark.parametrize("direction, order, lands", [
+        ("previous", ["a", "b", "x_live", "empty"], "b"),
+        ("next", ["empty", "x_live", "a", "b"], "a")])
+    def test_empty_screens_do_not_lead_back_to_the_game(self, tmp_path, direction, order, lands):
+        kinds = {"empty": {"content": lambda t, mode: False},
+                 "x_live": {"live": (0, 500), "live_priority": True}}
+        h = _harness(tmp_path, *[FakePlugin(m, [m], **kinds.get(m, {})) for m in order])
+        _step(h, 20, direction)
+        assert _shown(h.run())[1] == (20, lands)
 
     def test_a_game_that_starts_later_still_takes_over(self, tmp_path):
         h = _harness(tmp_path, *_abcd()[:2],
@@ -142,6 +153,13 @@ class TestOnDemand:
         _step(h, 15, "previous")
         _step(h, 20, "previous")
         assert [m for _, m in _shown(h.run())[:5]] == ["a", "w1", "w2", "w1", "w3"]
+
+    def test_an_earlier_previous_does_not_turn_a_new_session_round(self, tmp_path):
+        h = _harness(tmp_path, *_abcd()[:2], FakePlugin(
+            "w", ["w1", "w2", "w3"], content=lambda t, mode: mode != "w1"))
+        _step(h, 10, "previous")
+        _post(h, 15, Command.ON_DEMAND_START, {"plugin_id": "w"})
+        assert _shown(h.run())[2] == (15, "w2")
 
     def test_a_single_screen_ends_the_session(self, tmp_path):
         h = _harness(tmp_path, *_abcd())

@@ -79,6 +79,10 @@ DEFAULTS = {
 }
 
 
+#: Commands that do something again each time they arrive.
+ONE_TIME_ACTIONS = frozenset({"next", "previous", "restart"})
+
+
 class ConfigError(Exception):
     """The bridge cannot start with the configuration it was given."""
 
@@ -467,6 +471,13 @@ class Bridge:
         if not isinstance(payload, dict):
             self._publish(self.status_topic,
                           {"status": "error", "message": "payload must be a JSON object"})
+            return
+
+        if message.retain and payload.get("action") in ONE_TIME_ACTIONS:
+            # A broker hands a retained message over again at every
+            # reconnect: the display would restart each time.
+            logger.warning("Ignoring a retained %s command: publish it without retain",
+                           payload["action"])
             return
 
         logger.info("Command: %s", payload)

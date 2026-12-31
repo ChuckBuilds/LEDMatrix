@@ -511,7 +511,7 @@ def _step_display(direction):
 
     ``409`` when there is nothing to step through (the display is off, say):
     the message is the display's own, for people. ``202`` when the display
-    has the command but is busy; it still moves.
+    has the command queued but is busy; how it turns out isn't known yet.
     """
     try:
         return jsonify({'status': 'success', 'data': control_client.display_step(direction)})

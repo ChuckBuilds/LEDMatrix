@@ -2218,13 +2218,15 @@ class DisplayController:
 
     def _step_rotation(self, by: int) -> None:
         """Move the rotation one screen, past a live game that holds the panel."""
-        held = (self._live_resume_index is not None
-                or self.current_display_mode in self._last_live_modes)
-        self._live_snoozed = self._live_snoozed or held
+        self._live_snoozed = (self._live_snoozed or self._live_resume_index is not None
+                              or self.current_display_mode in self._last_live_modes)
         self._stepping_back = by < 0
-        self._adopt_state(self._arbiter_state().stepped(
-            by, self._last_live_modes if held else ()))
+        self._adopt_state(self._arbiter_state().stepped(by, self._snoozed_modes()))
         self.force_change = True
+
+    def _snoozed_modes(self) -> Tuple[str, ...]:
+        """The live modes a step passes over: those of the game it left."""
+        return self._last_live_modes if self._live_snoozed else ()
 
     def _step_over(self) -> None:
         """The screen that was asked for is done, or nothing has anything to show."""
@@ -2835,6 +2837,7 @@ class DisplayController:
 
         ordered_modes = self._apply_on_demand_pin(ordered_modes, resolved_mode, pinned)
 
+        self._step_over()
         self.on_demand_active = True
         self.on_demand_mode = resolved_mode
         self.on_demand_modes = ordered_modes
@@ -2900,6 +2903,7 @@ class DisplayController:
             return
 
         self._reset_on_demand_fields()
+        self._step_over()
         self.on_demand_status = 'idle'
         self.on_demand_last_error = None
         self.on_demand_last_event = reason or 'cleared'
@@ -4005,11 +4009,13 @@ class DisplayController:
         still_live = not on_demand and not self._live_snoozed and self._still_live(plan.mode)
         state = self._arbiter_state()
         empty = outcome.exit_reason in (ExitReason.EMPTY, ExitReason.ERROR)
-        back = empty and self._stepping_back and not on_demand
+        by = -1 if self._stepping_back else 1
+        stepping = empty and not on_demand and (self._stepping_back or self._live_snoozed)
+        snoozed = self._snoozed_modes()
         if not empty or self._empty_pass_streak >= len(self.available_modes):
             self._step_over()
-        if back:
-            nxt = state.stepped(-1)
+        if stepping:
+            nxt = state.stepped(by, snoozed)
         else:
             nxt = state.after(replace(outcome, on_demand_active=on_demand, still_live=still_live))
         if on_demand:

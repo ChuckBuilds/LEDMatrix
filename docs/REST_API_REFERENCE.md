@@ -620,8 +620,8 @@ Change the screen now. No request body.
 Errors have a `message` for people and `data.socket_error`: `409` (`failed`)
 when there is nothing to step through (the display is off, follows another
 one, runs Vegas mode, or has one screen), `503` when the display is not
-running or did not answer. `202` with `data.pending` means the display was
-busy and will still change the screen.
+running or did not answer. `202` with `data.pending` means the display is busy
+and has the request queued: it acts on it later, and may still refuse it.
 
 ### Stop On-Demand Display
 
