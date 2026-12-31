@@ -11,8 +11,10 @@ import time
 from typing import Any, Collection, Dict, Mapping, Optional, Tuple
 
 from src import __version__
-from src.display_layout import MAX_HEIGHT, MAX_WIDTH
+from src.copies.identity import own_path
+from src.display_layout import MAX_HEIGHT, MAX_WIDTH, read_screen
 from src.frame_stream.devices import find, raspberry_pi
+from src.frame_stream.settings import other_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +23,9 @@ STATUS_PATH = '/tmp/led_matrix_network_display.json'  # nosec B108
 STALE_SECONDS = 15.0
 
 
-def write_status(status: Dict[str, Any], path: str = STATUS_PATH) -> None:
+def write_status(status: Dict[str, Any], path: str = '') -> None:
     """Replace the status file; a planted symlink is replaced, not followed."""
+    path = path or own_path(STATUS_PATH)
     try:
         fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.led_net_')
         try:
@@ -45,6 +48,25 @@ def read_status(path: str = STATUS_PATH) -> Dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return status if isinstance(status, dict) else {}
+
+
+def with_copies(status: Dict[str, Any], config: Any,
+                now: Optional[float] = None) -> Dict[str, Any]:
+    """``status`` with the displays of other sizes, which copies of LEDMatrix send to
+    and write about (src/copies)."""
+    sizes = other_sizes(config)
+    if status.get('role') != 'network' or not sizes:
+        return status
+    now = time.time() if now is None else now
+    displays = list(status.get('displays') or [])
+    for size in sizes:
+        copy = read_status(own_path(STATUS_PATH, size))
+        if _recent(copy.get('written_at'), now):
+            displays += copy.get('displays') or []
+        else:
+            displays += [{'address': d.address, 'port': d.port, 'name': d.name, 'starting': size}
+                         for d in read_screen(config).displays if d.size == size]
+    return {**status, 'displays': displays}
 
 
 def _size(status: Mapping[str, Any]) -> str:
@@ -98,6 +120,9 @@ def _one_display(status: Mapping[str, Any], now: float,
     """The same for one of the displays being sent to."""
     address = status.get('address')
     named = f"{status['name']} ({address})" if status.get('name') else address
+    if status.get('starting'):
+        return {'state': 'waiting', 'message':
+                f"Starting for {named} ({status['starting']}). If this stays, look in the log."}
     if status.get('problem'):
         return {'state': 'problem', 'message': f"Can't send to {named}: {status['problem']}"}
     display = status.get('display')

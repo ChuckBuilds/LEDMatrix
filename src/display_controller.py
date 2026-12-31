@@ -27,6 +27,7 @@ import inspect
 import signal
 import json
 import threading
+import sys
 import types
 from collections import deque
 from contextlib import contextmanager
@@ -49,6 +50,9 @@ from src.screen_runner import (
 )
 from src.display_manager import DisplayManager
 from src.config_manager import ConfigManager
+from src.copies.identity import copy_size
+from src.copies.leader import Copies
+from src.frame_stream.settings import other_sizes
 from src.config_service import ConfigService
 from src.cache_manager import CacheManager
 from src.font_manager import FontManager
@@ -234,7 +238,7 @@ class _ScreenHost:
         self._c._sleep_with_plugin_updates(seconds)
 
     def cycle_complete(self, screen: Screen) -> bool:
-        return self._c._plugin_cycle_complete(screen.plugin)
+        return self._c._screen_complete(screen.plugin)
 
 
 class DisplayController:
@@ -312,7 +316,8 @@ class DisplayController:
         # automatic updates are on. See src/auto_update_setup.py.
         try:
             from src.auto_update_setup import ensure_update_helper
-            ensure_update_helper(self.config)
+            if not copy_size():
+                ensure_update_helper(self.config)
         except Exception as e:
             logger.warning("Automatic update setup could not be completed: %s", e)
         
@@ -321,7 +326,7 @@ class DisplayController:
         logger.info("DisplayManager initialized in %.3f seconds", time.time() - config_time)
 
         # Initialize multi-display sync (standalone by default — no-op unless configured)
-        sync_cfg = self.config.get("sync", {})
+        sync_cfg = {} if copy_size() else self.config.get("sync", {})
         hw_cfg = self.config.get("display", {}).get("hardware", {})
         self.sync_manager = DisplaySyncManager(
             role_str=sync_cfg.get("role", "standalone"),
@@ -1842,6 +1847,7 @@ class DisplayController:
             # A Vegas iteration or a long screen keeps the main loop away for
             # minutes; keep the web UI's "Now showing" from going stale.
             self._publish_current_mode_state_if_changed()
+            self._tell_copies()
         except Exception:  # pylint: disable=broad-except
             # Called from inside Vegas and the render loops; a failure here
             # must not take the display loop down with it.
@@ -2224,6 +2230,8 @@ class DisplayController:
         previous_mode = self.current_display_mode
         previous_order = {mode: i for i, mode in enumerate(self.available_modes)}
         logger.info("Reloading plugin %s over the control socket", plugin_id)
+        if self._copies is not None:
+            self._copies.reload(plugin_id)
         self._unregister_plugin(plugin_id, action='Reloading', unload=False)
         old_instance = self.plugin_manager.detach_plugin(plugin_id)
         job = _PluginReloadJob(command, plugin_id, previous_order, old_instance)
@@ -3159,6 +3167,7 @@ class DisplayController:
         except Exception as e:
             logger.debug(f"Error clearing display when inactive: {e}")
 
+        self._tell_copies()
         logger.info(f"Display not active (is_display_active={self.is_display_active}), sleeping...")
         self._publish_current_mode_state()
         self._sleep_with_plugin_updates(dwell)
@@ -3372,6 +3381,7 @@ class DisplayController:
         never looked at a follower, so the gate and Follower answers are
         carried over from the top of the pass.
         """
+        self._tell_copies(vegas=True, on_demand=False)
         try:
             # Run Vegas mode iteration
             if self.vegas_coordinator.run_iteration():
@@ -3754,6 +3764,48 @@ class DisplayController:
         logger.warning("All remaining modes are from plugin %s, advancing normally", current_plugin_id)
         return False
 
+    # -- displays of other sizes (src/copies) ----------------------------------
+
+    #: The processes that draw for them; None without any, and in those themselves.
+    _copies: Optional[Copies] = None
+    _own_cycle_ends = float('inf')
+    _own_cycle_done = False
+
+    def _start_copies(self) -> None:
+        if copy_size() or not getattr(self.display_manager, '_network', False):
+            return
+        sizes = other_sizes(self.config)
+        if sizes:
+            self._copies = Copies(sizes, sys.argv[1:])
+            self._tell_copies()
+            self._copies.start()
+
+    def _tell_copies(self, **screen: Any) -> None:
+        """Pass on what is shown. Cheap when nothing changed."""
+        if self._copies is not None:
+            self._copies.show(on=bool(self.is_display_active),
+                              brightness=self.current_brightness, **screen)
+
+    def _wait_for_copies(self, plugin, max_duration: float) -> float:
+        """The longest a dynamic screen runs when displays of other sizes show it too.
+
+        The same content takes longer to scroll across a wider display, so the
+        plugin's own answer for this size becomes the end of our cycle
+        (_screen_complete), and only the cap ends the screen for all.
+        """
+        self._own_cycle_done = False
+        self._own_cycle_ends = time.monotonic() + max_duration
+        return max(max_duration, self._dynamic_cap(plugin))
+
+    def _screen_complete(self, plugin) -> bool:
+        """The plugin has finished its cycle, on displays of every size."""
+        if self._copies is None:
+            return self._plugin_cycle_complete(plugin)
+        # Remembered: a plugin may begin again while the others finish.
+        self._own_cycle_done = (self._own_cycle_done or time.monotonic() >= self._own_cycle_ends
+                                or self._plugin_cycle_complete(plugin))
+        return self._own_cycle_done and not self._copies.waiting()
+
     def _track_dynamic_cycle(self, plugin, active_mode: str, dynamic_enabled: bool) -> None:
         """Reset the plugin's cycle when a different dynamic-duration mode
         comes on screen; forget the active one when dynamic duration is off.
@@ -3783,6 +3835,12 @@ class DisplayController:
             )
             self._active_dynamic_mode = None
 
+    def _dynamic_cap(self, plugin) -> float:
+        """The smaller of the plugin's cap and the global one."""
+        caps = [cap for cap in (self._plugin_dynamic_cap(plugin), self._get_global_dynamic_cap())
+                if cap is not None and cap > 0]
+        return min(caps) if caps else DEFAULT_DYNAMIC_DURATION_CAP
+
     def _resolve_durations(self, plugin, active_mode: str, base_duration: float,
                            dynamic_enabled: bool) -> Tuple[float, float]:
         """The (min, max) seconds a screen of ``active_mode`` runs for.
@@ -3802,18 +3860,7 @@ class DisplayController:
             plugin_cycle_duration = self._plugin_cycle_duration(plugin, active_mode)
             logger.debug("Got cycle duration: %s", plugin_cycle_duration)
 
-            # Get caps for validation
-            plugin_cap = self._plugin_dynamic_cap(plugin)
-            global_cap = self._get_global_dynamic_cap()
-            cap_candidates = [
-                cap
-                for cap in (plugin_cap, global_cap)
-                if cap is not None and cap > 0
-            ]
-            if cap_candidates:
-                chosen_cap = min(cap_candidates)
-            else:
-                chosen_cap = DEFAULT_DYNAMIC_DURATION_CAP
+            chosen_cap = self._dynamic_cap(plugin)
 
             # Validate and sanitize durations
             if min_duration <= 0:
@@ -3976,6 +4023,12 @@ class DisplayController:
         self._track_dynamic_cycle(plugin, active_mode, dynamic_enabled)
         min_duration, max_duration = self._resolve_durations(
             plugin, active_mode, base_duration, dynamic_enabled)
+        if self._copies is not None:
+            self._tell_copies(new_screen=True, mode=active_mode, vegas=False,
+                              plugin=getattr(plugin, 'plugin_id', None),
+                              on_demand=bool(self.on_demand_active))
+            if dynamic_enabled:
+                max_duration = self._wait_for_copies(plugin, max_duration)
 
         # The OnDemand Source's bound: what is left of a timed session.
         bounds = on_demand_bound(min_duration, max_duration, plan.deadline, time.time())
@@ -4062,6 +4115,7 @@ class DisplayController:
         # thread stuck inside a plugin stops them.
         display_watchdog.watchdog.bind_render_thread()
         self._start_control_server()
+        self._start_copies()
 
         try:
             # Initialize with cached data for fast startup - let background updates refresh naturally
@@ -4843,6 +4897,8 @@ class DisplayController:
         # First: a clean stop is not a hang, and a heartbeat left behind
         # would read as a frozen panel to the web interface.
         display_watchdog.watchdog.stopping()
+        if self._copies is not None:
+            self._copies.stop()
         # Stop taking commands; the socket file goes with it.
         if self._control_server is not None:
             try:

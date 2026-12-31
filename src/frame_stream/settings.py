@@ -10,7 +10,8 @@ from typing import Any, List, Mapping, NamedTuple, Optional, Tuple, Sequence
 
 from src.display_geometry import hardware_size
 from src.display_layout import (
-    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, picture_size, read_screen, whole_number)
+    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, by_size, drawn_here, picture_size,
+    read_screen, whole_number)
 from src.frame_stream.ddp import DDP_PORT
 
 MAX_SCROLL_STEP = 6
@@ -84,7 +85,7 @@ def network_fps(config: Any) -> Optional[int]:
     if not is_network(config):
         return None
     try:
-        return max(display.fps for display in read_screen(config).displays)
+        return max(display.fps for display in drawn_here(read_screen(config)).displays)
     except ValueError:
         return DEFAULT_FPS
 
@@ -102,7 +103,7 @@ def network_scroll_step(config: Any) -> Optional[int]:
 
 
 def network_output(config: Any) -> Optional[NetworkOutput]:
-    """The network displays to send to, or None for panels on this device only.
+    """The network displays this process sends to, or None for panels on this device only.
 
     Raises ValueError, saying what to change, when the settings can't be used.
     """
@@ -122,6 +123,7 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     displays: Sequence[Display] = screen.displays
     if kind != BOTH:
         picture_size(screen)  # refuses displays that don't fit together
+        displays = drawn_here(screen).displays
     elif chained:
         displays = _beside_panels(config, displays)
     else:
@@ -129,6 +131,19 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     first, *more = [NetworkOutput(d.address, d.port, d.fps, d.width if chained else None, d.name)
                     for d in displays]
     return first._replace(more=tuple(more), side_by_side=chained)
+
+
+def other_sizes(config: Any) -> List[str]:
+    """The sizes of network displays that need a copy of their own (src/copies).
+    Never raises."""
+    if not is_network(config):
+        return []
+    try:
+        screen = read_screen(config)
+        picture_size(screen)
+    except ValueError:
+        return []
+    return [group.displays[0].size for group in by_size(screen)[1:]]
 
 
 def _panels_size(config: Any) -> Tuple[int, int]:

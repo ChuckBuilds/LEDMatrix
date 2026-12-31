@@ -121,13 +121,12 @@ updated separately, with `apt` in the container.
 
 ## Displays of different sizes
 
-Displays that show the same picture must be the same size: a picture made for one
-size can't be read when it is shrunk to another. Displays side by side need only the
-same height. **Matching sizes are the simplest
-choice**: one LEDMatrix, and the displays stay in step.
+One LEDMatrix draws for displays of any size: add them all to the list on the Display
+tab, with "All show the same". Everything is drawn to fit each of them. See
+[Different sizes](NETWORK_DISPLAY.md#different-sizes) for how that works and what it needs.
 
-For displays of different sizes, or with different plugins, run one LEDMatrix for
-each. [`docker/compose.two-displays.yaml`](../docker/compose.two-displays.yaml) does
+For different plugins on each display, run one LEDMatrix for each.
+[`docker/compose.two-displays.yaml`](../docker/compose.two-displays.yaml) does
 that for two. Each draws for its own display, so text and logos fit, and has its own
 web page, on ports 5000 and 5001. An existing setup made with `compose.yaml` goes on
 as the first one; stop it before you start this file. Keep in mind that:

@@ -192,7 +192,9 @@ class RenderWatchdog:
         if heartbeat_dir is _DEFAULT_DIR:
             # /run exists only on Linux; elsewhere (Windows dev) there is no
             # heartbeat rather than a C:\run folder.
-            heartbeat_dir = HEARTBEAT_DIR if os.name == 'posix' else None
+            # A copy for another display size (src/copies) tells its leader instead.
+            here = os.name == 'posix' and not env.get('LEDMATRIX_COPY')
+            heartbeat_dir = HEARTBEAT_DIR if here else None
         self._heartbeat_dir: Optional[str] = heartbeat_dir
         # None until the first write; False for good if that one failed
         # (nowhere to write: not root, no /run); True once one landed.

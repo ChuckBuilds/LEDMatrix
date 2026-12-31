@@ -1,7 +1,7 @@
 # Several displays of different sizes (design)
 
-**Status, 2026-12-30: step 1 [of 4](#in-what-order) is built**, the settings and the list
-of displays. What works today is in [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#several-displays).
+**Status, 2026-12-31: steps 1 and 2 [of 4](#in-what-order) are built**: the list of
+displays, and `mirror` across different sizes. What works today is in [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#several-displays).
 
 The goal: one LEDMatrix server drives any mix of displays. They can continue one
 another's scroll, show the same thing, or each have plugins of their own, whatever
@@ -101,9 +101,30 @@ it at its own size. Displays of the same height can still share one wide picture
 
 ## Where it runs
 
-- **Within a screen:** one process, because its displays share a timeline.
-- **Each screen:** a process of its own. A plugin that hangs or crashes stops only its
-  screen, and several processor cores are used.
+**Each size is a process of its own** (`src/copies`). The first display's is the display
+service itself, the *leader*. It starts one more, a *copy*, for each other size.
+
+- **A copy is the whole program**, with `LEDMATRIX_COPY=192x48` in its environment.
+  `display_layout.drawn_here` then gives it only the displays of that size, and all
+  that asks for the size of the picture follows from that.
+- **It decides nothing.** The leader tells it over a socket pair what is on: the mode,
+  on or off, the brightness, on-demand, the ticker, a plugin to load again. It
+  answers when its plugin has finished its cycle, and the leader waits for that.
+- **What a process says of itself exists once for each**: status files and some cache
+  keys have the size in their name (`src/copies/identity.py`). Downloaded data is shared.
+- **Copies start one after another**, so that each finds what the one before downloaded.
+  One that ends, or whose render loop stops for 90 seconds, is started again.
+
+This was first meant to be one process for all sizes of a screen. But the display
+manager exists once per process, and enabling, reloading and showing a plugin
+on demand all count on one instance of each. With processes none of that changes, a crash
+stops one size only, and several processor cores are used.
+
+For `chain`, processes can share a timeline too: the clock is the same for all, so
+the start time and the speed are enough to know where the strip is. The width of each item
+has to be agreed on first.
+
+Later, each screen will have a leader of its own.
 
 On a Pi with its own panels, one screen stays the limit until measured.
 
@@ -113,7 +134,7 @@ Each step is useful without the next, and is documented and tested when it is me
 
 1. **Settings and the list of displays (built).** The module that reads them, moving from
    `display.output`, and a list on the Display tab: add, find, name, move up and down.
-2. **A copy for each size, and `mirror`** across different sizes.
+2. **A copy for each size, and `mirror`** across different sizes (built).
 3. **`chain`** in Vegas mode.
 4. **Several screens**, each with its own plugins.
 
@@ -124,5 +145,6 @@ takes over for a live game, other settings for the same plugin on two screens.
 
 - Does each screen have its own plugin settings, or only its own choice of plugins?
   Step 4 begins with the choice only.
-- What does the web interface preview when there are several screens?
+- What does the web interface preview when there are several screens? With several
+  sizes it shows the first one; the others already write their preview files.
 - Live updates of items already on the strip have to reach every size together.

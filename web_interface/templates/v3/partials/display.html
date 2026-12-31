@@ -104,9 +104,9 @@
                     </select>
                 </div>
                 <div class="form-group" id="setting-display-network_arrangement" data-setting-key="screens">
-                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same picture (default): all of them must be the same size.\nOne wide picture: it goes on from each display to the next, in the order above. They must be the same height. With panels on this device too, those come first, on the left.\nA display of another size needs a LEDMatrix of its own, see the Docker guide.', 'With more than one') }}</label>
+                    <label for="network_arrangement" class="block text-sm font-medium text-gray-700">With more than one{{ ui.help_tip('What each display shows.\nThe same (default): the same plugins at the same time, drawn to fit each display. They can have different sizes, unless there are panels on this device too.\nOne wide picture: it goes on from each display to the next, in the order above. They must be the same height. With panels on this device too, those come first, on the left.', 'With more than one') }}</label>
                     <select id="network_arrangement" name="network_arrangement" class="form-control">
-                        <option value="mirror" {% if network_layout.arrangement != 'chain' %}selected{% endif %}>All show the same picture</option>
+                        <option value="mirror" {% if network_layout.arrangement != 'chain' %}selected{% endif %}>All show the same</option>
                         <option value="chain" {% if network_layout.arrangement == 'chain' %}selected{% endif %}>One wide picture, side by side</option>
                     </select>
                 </div>

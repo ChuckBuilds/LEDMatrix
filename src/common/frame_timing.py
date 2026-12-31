@@ -136,6 +136,7 @@ import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict
 
 from src.common import scroll_config
+from src.copies.identity import own_path
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +209,7 @@ def default_stats_path() -> str:
     # temp file with mkstemp and os.replace()s it over this path, which swaps
     # out whatever is there -- a planted symlink included -- without following it.
     base = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()  # nosec B108
-    return os.path.join(base, STATS_FILENAME)
+    return own_path(os.path.join(base, STATS_FILENAME))
 
 
 class GcMonitor:

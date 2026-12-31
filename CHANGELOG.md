@@ -19,6 +19,14 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Added
+- **Displays of different sizes from one LEDMatrix.** Network displays set to show the
+  same no longer have to be the same size. Everything is drawn separately for each size
+  and they change plugins together. See
+  [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#different-sizes).
+- New package: `src.copies` (the processes that draw the other sizes). Plugins
+  don't need it.
+
 ## 3.11.0
 
 LEDMatrix on a server. The plugins and the web interface can run on a PC, NAS or

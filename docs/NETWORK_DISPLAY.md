@@ -210,14 +210,13 @@ settings stay.
 
 **With more than one** decides what they show:
 
-- **All show the same picture.** All of them must be the same size. A display of
-  another size needs a [LEDMatrix of its own](DOCKER.md#displays-of-different-sizes),
-  so that everything is drawn to fit it.
+- **All show the same.** The same plugins at the same time, on displays of any
+  size: see [Different sizes](#different-sizes).
 - **One wide picture, side by side.** Each shows its part, the first display on
   the left. They can have different widths, but must be the same height. The
   plugins draw one picture as wide as all of them together.
 
-Displays of any size together are [planned](DISPLAY_LAYOUTS.md).
+One wide picture across different heights is [planned](DISPLAY_LAYOUTS.md).
 
 The displays don't refresh at exactly the same moment, so something scrolling
 across the gap between two of them can look a little out of step there.
@@ -231,6 +230,28 @@ All displays show the same plugins at the same time. For different plugins on
 each, [run one LEDMatrix for
 each](DOCKER.md#displays-of-different-sizes).
 
+### Different sizes
+
+With "All show the same", nothing is stretched: LEDMatrix draws everything once for
+each size, so text and logos fit every display. Displays of the same size share one
+picture.
+
+- **They change plugins together.** A scroll takes longer on a wider display, so the
+  next plugin waits until it has finished on all of them. A display that is done
+  sooner shows the end of it, or starts it again, depending on the plugin.
+- **The first display in the list leads.** The preview on the Overview page is
+  its picture.
+- **In Vegas mode** each display runs its own ticker: the same plugins, but not at the
+  same place at the same moment.
+- **Each size takes memory and processor time** like another LEDMatrix, since it is a
+  process of its own; about 75 MB in our tests with a few plugins. That suits a
+  PC, a NAS or a home server better than a small Pi.
+- **Plugins run once for each size.** Downloaded data is shared. A plugin that something
+  else connects to, or that signs in somewhere under a fixed name, may work at the first
+  size only.
+- **A size with a problem doesn't stop the others.** It is started again after 10
+  seconds. In the log, its lines have the size in front, such as `[192x48]`.
+
 ## A Pi's own panels, and more
 
 A Pi that runs plugins on its own panels can send the picture to network displays
@@ -239,8 +260,8 @@ as well, for example to an ESP32 with [WLED](WLED.md) or to another Pi. Under
 displays" and add them as above. **With more than one** decides what
 they show:
 
-- **All show the same picture:** copies. They must be the same size as the Pi's
-  panels.
+- **All show the same:** copies of the Pi's picture, so they must be the same size as
+  its panels.
 - **One wide picture, side by side:** the Pi's panels come first, on the left, and
   the picture goes on across the network displays. Under **Hardware
   Configuration**, enter only the Pi's panels. The height must be the same

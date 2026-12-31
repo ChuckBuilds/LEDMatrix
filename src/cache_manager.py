@@ -35,6 +35,7 @@ import tempfile
 from src.cache.memory_cache import MemoryCache, default_max_size
 from src.cache.disk_cache import DiskCache
 from src.cache.cache_strategy import CacheStrategy
+from src.copies.identity import own_key
 from src.logging_config import get_logger
 
 # Canonical implementation lives in src.cache.disk_cache; re-exported here
@@ -355,6 +356,7 @@ class CacheManager:
         - memory_ttl: TTL for in-memory entry; defaults to max_age if not provided
         - max_age: TTL for persisted (on-disk) entry based on the stored timestamp
         """
+        key = own_key(key)
         # Periodic cleanup of memory cache
         self._cleanup_memory_cache()
         
@@ -389,6 +391,7 @@ class CacheManager:
         if key in RETIRED_MAILBOX_KEYS:
             _refuse_retired_mailbox_write(self.logger, key, data)
             return
+        key = own_key(key)
 
         # Periodic cleanup before adding new entries
         self._cleanup_memory_cache()
@@ -442,6 +445,7 @@ class CacheManager:
             )
 
         # Clear specific key
+        key = own_key(key)
         self._memory_cache_component.clear(key)
         self._disk_cache_component.clear(key)
         self.logger.info("Cleared cache for key: %s", key)

@@ -54,6 +54,7 @@ from src.display_geometry import (
     DEFAULT_CHAIN_LENGTH, DEFAULT_COLS, DEFAULT_PARALLEL, DEFAULT_ROWS,
     compose_pixel_mapper_config, physical_size, resolve_double_sided,
 )
+from src.copies.identity import own_path
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream.settings import (
     added_width, network_fps, network_output, network_scroll_step, wants_panels)
@@ -335,8 +336,8 @@ class DisplayManager:
         # reads). Cadence/skip decisions live in src/common/snapshot_policy.py:
         # the viewer rate only while the web SSE broadcaster keeps the viewer
         # marker fresh; unchanged frames are never re-encoded, only mtime-touched.
-        self._snapshot_path = "/tmp/led_matrix_preview.png"  # nosec B108 - fixed path intentional; web UI reads same path
-        self._viewer_marker_path = "/tmp/led_matrix_preview_viewer"  # nosec B108 - touched by web SSE broadcaster
+        self._snapshot_path = own_path("/tmp/led_matrix_preview.png")  # nosec B108 - fixed path intentional; web UI reads same path
+        self._viewer_marker_path = own_path("/tmp/led_matrix_preview_viewer")  # nosec B108 - touched by web SSE broadcaster
         self._last_snapshot_ts = 0.0
         self._last_snapshot_touch_ts = 0.0
         self._last_snapshot_digest: Optional[int] = None
@@ -665,7 +666,7 @@ class DisplayManager:
         # advice on it.
         _hw_status = {"ok": self.matrix is not None, "error": _init_error_str,
                       "cause": None if self.matrix is not None else _init_cause}
-        _status_path = "/tmp/led_matrix_hw_status.json"  # nosec B108
+        _status_path = own_path("/tmp/led_matrix_hw_status.json")  # nosec B108
         try:
             if os.path.islink(_status_path):
                 logger.warning("Skipping hardware status write: %s is a symlink", _status_path)
