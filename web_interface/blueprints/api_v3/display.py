@@ -12,6 +12,7 @@ from web_interface.blueprints.api_v3 import (
 from web_interface import display_preview, display_state, on_demand_dispatch
 import web_interface.blueprints.api_v3 as _pkg
 from src.ipc import client as control_client
+from src.ipc.contract import STEP_REFUSALS
 # Read through the module rather than bound by value: tests patch these
 # as module attributes, and a value binding would not see the patch.
 # Several are also called from helpers that live in __init__, so the
@@ -491,6 +492,51 @@ def stop_on_demand_display():
     if socket_error:
         response_data['socket_error'] = socket_error
     return jsonify({'status': 'success', 'data': response_data})
+
+
+@api_v3.route('/display/next', methods=['POST'])
+def show_next_display():
+    """Go to the next screen now."""
+    return _step_display('next')
+
+
+@api_v3.route('/display/previous', methods=['POST'])
+def show_previous_display():
+    """Go to the previous screen now."""
+    return _step_display('previous')
+
+
+def _step_display(direction):
+    """Move the display one screen over the control socket.
+
+    ``409`` when there is nothing to step through (the display is off, say):
+    the message is the display's own, for people. ``202`` when the display
+    has the command but is busy; it still moves.
+    """
+    try:
+        return jsonify({'status': 'success', 'data': control_client.display_step(direction)})
+    except Exception as e:  # pylint: disable=broad-except
+        return _step_error_response(direction, e, _socket_failure_reason(e))
+
+
+def _step_error_response(direction, error, reason):
+    """The answer when display_step raised. ``reason``: _socket_failure_reason."""
+    data = {'direction': direction, 'socket_error': reason}
+    if reason == 'pending':
+        return jsonify({'status': 'success', 'data': dict(data, pending=True)}), 202
+    status = 503
+    if reason == 'failed':
+        status = 409
+        # One of the display's fixed messages, never an exception's text.
+        message = next((m for m in STEP_REFUSALS if m == getattr(error, 'message', None)),
+                       'The display could not change the screen')
+    elif control_client.display_not_listening(error):
+        message = 'The display is not running, or is still starting'
+    elif reason == 'unknown_command':
+        message = 'Restart the display service: it is older than this web interface'
+    else:
+        message = f'The display did not change the screen ({reason})'
+    return jsonify({'status': 'error', 'message': message, 'data': data}), status
 
 
 @api_v3.route('/display/current-status', methods=['GET'])

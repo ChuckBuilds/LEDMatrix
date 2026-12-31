@@ -12,6 +12,8 @@ appears in HA as real entities rather than something you drive with
     select.ledmatrix_display_mode   every mode across enabled plugins;
                                     choosing one force-displays it
     button.ledmatrix_stop_display   back to normal rotation
+    button.ledmatrix_next, _previous   the next or previous screen, now
+    button.ledmatrix_restart        restart the display service
     switch.ledmatrix_power          the display service, on or off
     number.ledmatrix_brightness     0-100
 
@@ -22,6 +24,7 @@ to the command topic:
     {"action": "display", "plugin_id": "starlark-apps", "mode": "aquarium",
      "duration": 300, "pinned": true}
     {"action": "stop_display"}
+    {"action": "next"} / {"action": "previous"} / {"action": "restart"}
     {"action": "power", "state": "on" | "off"}
     {"action": "brightness", "value": 75}
     {"action": "refresh"}          re-publish discovery after installing a plugin
@@ -177,6 +180,12 @@ class LEDMatrixClient:
     def stop_on_demand(self) -> Dict[str, Any]:
         return self._call("POST", "/display/on-demand/stop", json={})
 
+    def step(self, direction: str) -> Dict[str, Any]:
+        return self._call("POST", f"/display/{direction}", json={})
+
+    def restart_display(self) -> Dict[str, Any]:
+        return self._call("POST", "/system/action", json={"action": "restart_display_service"})
+
     def set_power(self, on: bool) -> Dict[str, Any]:
         action = "start_display" if on else "stop_display"
         return self._call("POST", "/system/action", json={"action": action})
@@ -224,6 +233,9 @@ class CommandHandler:
         handlers: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
             "display": self._display,
             "stop_display": lambda _p: self._ok(self.client.stop_on_demand()),
+            "next": lambda _p: self._ok(self.client.step("next")),
+            "previous": lambda _p: self._ok(self.client.step("previous")),
+            "restart": lambda _p: self._ok(self.client.restart_display()),
             "power": self._power,
             "brightness": self._brightness,
             "refresh": lambda _p: self._ok({"modes": len(self.refresh_modes())}),
@@ -326,6 +338,20 @@ def discovery_messages(command_topic: str, state_topic: str, availability_topic:
                 "icon": "mdi:stop",
             },
         },
+        *({
+            "topic": f"{DISCOVERY_PREFIX}/button/{DEVICE_ID}/{action}/config",
+            "payload": {
+                **common,
+                "name": name,
+                "unique_id": f"{DEVICE_ID}_{action}",
+                "command_topic": command_topic,
+                "payload_press": json.dumps({"action": action}),
+                "icon": icon,
+            },
+        } for action, name, icon in (
+            ("next", "Next", "mdi:skip-next"),
+            ("previous", "Previous", "mdi:skip-previous"),
+            ("restart", "Restart", "mdi:restart"))),
         {
             "topic": f"{DISCOVERY_PREFIX}/switch/{DEVICE_ID}/power/config",
             "payload": {

@@ -20,12 +20,14 @@ with no YAML:
 |---|---|
 | `select.ledmatrix_display_mode` | Every mode across enabled plugins. Choosing one force-displays it. |
 | `button.ledmatrix_stop_display` | Back to normal rotation. |
+| `button.ledmatrix_next`, `button.ledmatrix_previous` | The next or previous screen, now. |
+| `button.ledmatrix_restart` | Restarts the display service. |
 | `switch.ledmatrix_power` | Starts/stops the display service. |
 | `number.ledmatrix_brightness` | 0–100. |
 
 State is read back from the API every 30 seconds, so the entities also track
 changes made from the web UI or an on-demand window expiring on its own.
-All four share an availability topic that is the bridge's MQTT last will:
+They all share an availability topic that is the bridge's MQTT last will:
 if the bridge dies, HA greys the controls out rather than leaving them
 looking live but inert.
 
@@ -47,6 +49,9 @@ For anything the entities do not cover, publish JSON to the command topic
  "duration": 300, "pinned": true}
 
 {"action": "stop_display"}
+{"action": "next"}
+{"action": "previous"}
+{"action": "restart"}
 {"action": "power", "state": "on"}
 {"action": "brightness", "value": 75}
 

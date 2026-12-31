@@ -146,6 +146,7 @@ class Command:
     ON_DEMAND_STOP = 'on_demand.stop'
     ON_DEMAND_STATUS = 'on_demand.status'
     BRIGHTNESS_SET = 'brightness.set'
+    DISPLAY_STEP = 'display.step'
     PLUGIN_RELOAD = 'plugin.reload'
     STATE_GET = 'state.get'
     STATE_SUBSCRIBE = 'state.subscribe'
@@ -167,6 +168,7 @@ COMMANDS: Tuple[str, ...] = (
     Command.STATE_GET,
     Command.STATE_SUBSCRIBE,
     Command.ERRORS_CLEAR,
+    Command.DISPLAY_STEP,
 )
 
 #: Commands the connection thread answers itself, through a handler the
@@ -177,7 +179,8 @@ DIRECT_COMMANDS = frozenset({Command.ERRORS_CLEAR})
 
 #: Commands that are queued for the render thread.
 QUEUED_COMMANDS = frozenset({Command.ON_DEMAND_START, Command.ON_DEMAND_STOP,
-                             Command.BRIGHTNESS_SET, Command.PLUGIN_RELOAD})
+                             Command.BRIGHTNESS_SET, Command.PLUGIN_RELOAD,
+                             Command.DISPLAY_STEP})
 
 #: Queued commands whose answer waits for the render thread's outcome
 #: instead of being an ack. The value is how long the display waits before
@@ -188,6 +191,7 @@ QUEUED_COMMANDS = frozenset({Command.ON_DEMAND_START, Command.ON_DEMAND_STOP,
 AWAIT_SECONDS: Dict[str, float] = {
     Command.BRIGHTNESS_SET: 2.0,
     Command.PLUGIN_RELOAD: 10.0,
+    Command.DISPLAY_STEP: 2.0,
 }
 AWAITED_COMMANDS = frozenset(AWAIT_SECONDS)
 
@@ -495,6 +499,38 @@ class PluginReloadArgs:
         return cls(plugin_id=plugin_id)
 
 
+#: ``display.step`` directions, and how far each moves.
+STEP_DIRECTIONS: Dict[str, int] = {'next': 1, 'previous': -1}
+
+#: The messages ``display.step`` fails with. Fixed, because the web
+#: interface passes them on to people and never repeats free text.
+STEP_DISPLAY_OFF = 'The display is off'
+STEP_FOLLOWER = 'This display follows another one; change the screen there'
+STEP_VEGAS = 'Vegas mode scrolls everything as one ticker, so there is no next screen'
+STEP_NO_SCREENS = 'There are no screens to show'
+STEP_ONE_SCREEN = 'There is only one screen'
+STEP_REFUSALS: Tuple[str, ...] = (STEP_DISPLAY_OFF, STEP_FOLLOWER, STEP_VEGAS,
+                                  STEP_NO_SCREENS, STEP_ONE_SCREEN)
+
+
+@dataclass(frozen=True)
+class DisplayStepArgs:
+    """``display.step``: go to the next or the previous screen now.
+
+    ``failed`` when there is nothing to step through (the display is off,
+    follows another display, scrolls as one ticker, or has one screen).
+    """
+    direction: str
+
+    @classmethod
+    def from_dict(cls, args: Mapping[str, Any]) -> 'DisplayStepArgs':
+        value = args.get('direction')
+        if not isinstance(value, str) or value not in STEP_DIRECTIONS:
+            raise ProtocolError(ErrorCode.INVALID_ARGS,
+                                "direction must be 'next' or 'previous'")
+        return cls(direction=value)
+
+
 def _optional_version(args: Mapping[str, Any], key: str) -> Optional[int]:
     value = args.get(key)
     if value is None:
@@ -570,10 +606,11 @@ class ErrorsClearArgs:
 
 CommandArgs = Union[HelloArgs, OnDemandStartArgs, OnDemandStopArgs, NoArgs,
                     BrightnessSetArgs, PluginReloadArgs, StateGetArgs, StateSubscribeArgs,
-                    ErrorsClearArgs]
+                    ErrorsClearArgs, DisplayStepArgs]
 
 #: The arguments of a command that goes on the render thread's queue.
-QueuedArgs = Union[OnDemandStartArgs, OnDemandStopArgs, BrightnessSetArgs, PluginReloadArgs]
+QueuedArgs = Union[OnDemandStartArgs, OnDemandStopArgs, BrightnessSetArgs, PluginReloadArgs,
+                   DisplayStepArgs]
 
 _ARG_TYPES: Dict[str, Any] = {
     Command.HELLO: HelloArgs,
@@ -586,6 +623,7 @@ _ARG_TYPES: Dict[str, Any] = {
     Command.STATE_GET: StateGetArgs,
     Command.STATE_SUBSCRIBE: StateSubscribeArgs,
     Command.ERRORS_CLEAR: ErrorsClearArgs,
+    Command.DISPLAY_STEP: DisplayStepArgs,
 }
 
 
@@ -655,6 +693,14 @@ class PluginReloadResult(TypedDict):
     reloaded: bool
     version: Optional[str]
     modes: List[str]
+
+
+class DisplayStepResult(TypedDict):
+    """``display.step``, once applied: the screen it moved to. One with
+    nothing to show is passed over, so the panel may end up further on."""
+    direction: str
+    mode: Optional[str]
+    plugin_id: Optional[str]
 
 
 class ErrorsClearResult(TypedDict):

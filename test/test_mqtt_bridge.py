@@ -113,6 +113,15 @@ class TestDisplayCommands:
         assert handler.handle({"action": "stop_display"})["status"] == "success"
         client.stop_on_demand.assert_called_once()
 
+    @pytest.mark.parametrize("direction", ["next", "previous"])
+    def test_next_and_previous(self, handler, client, direction):
+        assert handler.handle({"action": direction})["status"] == "success"
+        client.step.assert_called_once_with(direction)
+
+    def test_restart(self, handler, client):
+        assert handler.handle({"action": "restart"})["status"] == "success"
+        client.restart_display.assert_called_once_with()
+
 
 class TestPowerAndBrightness:
     @pytest.mark.parametrize("state,expected", [("on", True), ("OFF", False), (" On ", True)])

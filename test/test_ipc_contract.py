@@ -170,6 +170,7 @@ class TestOnDemandArgs:
         args = {Command.ON_DEMAND_START: {'plugin_id': 'p'},
                 Command.PLUGIN_RELOAD: {'plugin_id': 'p'},
                 Command.BRIGHTNESS_SET: {'brightness': 50},
+                Command.DISPLAY_STEP: {'direction': 'next'},
                 Command.ERRORS_CLEAR: {'cutoff': 1790000000.0}}.get(cmd, {})
         c.parse_args(cmd, args)
 

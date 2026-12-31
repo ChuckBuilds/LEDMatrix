@@ -76,6 +76,7 @@ from src.ipc.contract import (
     SUPPORTED_VERSIONS,
     AckResult,
     BrightnessSetArgs,
+    DisplayStepArgs,
     Command,
     ErrorCode,
     FrameReader,
@@ -1059,7 +1060,8 @@ class ControlServer:
             return self._direct(request, args)
 
         if request.cmd in QUEUED_COMMANDS and isinstance(args, (
-                OnDemandStartArgs, OnDemandStopArgs, BrightnessSetArgs, PluginReloadArgs)):
+                OnDemandStartArgs, OnDemandStopArgs, BrightnessSetArgs, PluginReloadArgs,
+                DisplayStepArgs)):
             awaited = request.cmd in AWAITED_COMMANDS
             command = QueuedCommand(request_id=request.id, cmd=request.cmd, args=args,
                                     received_at=time.time(),

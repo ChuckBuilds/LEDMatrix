@@ -156,9 +156,10 @@ class ArbiterState:
     live_resume_index: Optional[int] = None
     live_takeover_unshown: bool = False
 
-    def next_on_demand(self) -> "ArbiterState":
-        """The session's next mode, wrapping round. Needs a mode list."""
-        index = (self.on_demand_index + 1) % len(self.on_demand_modes)
+    def next_on_demand(self, by: int = 1) -> "ArbiterState":
+        """The session's next mode (``by=-1``: the one before), wrapping
+        round. Needs a mode list."""
+        index = (self.on_demand_index + by) % len(self.on_demand_modes)
         return replace(self, on_demand_index=index,
                        current_mode=self.on_demand_modes[index])
 
@@ -192,6 +193,26 @@ class ArbiterState:
             return self
         index = (self.rotation_index + 1) % len(self.rotation)
         return replace(self, rotation_index=index, current_mode=self.rotation[index])
+
+    def stepped(self, by: int, live: Tuple[str, ...] = ()) -> "ArbiterState":
+        """Someone asked for the rotation's next (1) or previous (-1) screen.
+
+        While live priority holds the panel, ``live`` is what is live: those
+        modes are passed over, and the rotation is picked up where the game
+        interrupted it. Its next screen is the one it was going to resume
+        with, which becomes the position, so asking again moves on.
+        """
+        if not self.rotation:
+            return self
+        if self.live_resume_index is None:
+            start = self.rotation_index + by
+        else:
+            start = self.live_resume_index + min(by, 0)
+        count = len(self.rotation)
+        index = next((i for i in ((start + by * n) % count for n in range(count))
+                      if self.rotation[i] not in live), start % count)
+        return replace(self, rotation_index=index, current_mode=self.rotation[index],
+                       live_resume_index=None, live_takeover_unshown=False)
 
     def release_live(self) -> "ArbiterState":
         """Nothing is live any more: the rotation resumes where it was."""

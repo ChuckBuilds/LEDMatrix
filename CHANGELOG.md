@@ -19,6 +19,14 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Added: next and previous screen
+- `POST /api/v3/display/next` and `/display/previous` change the screen at once, for
+  Home Assistant and other remote controls. A live game that holds the panel comes back
+  after the screen you asked for; screens with nothing to show are passed over in the
+  direction you were going.
+- The control socket command behind them, `display.step`.
+- The MQTT bridge has Next, Previous and Restart buttons.
+
 ## 3.11.0
 
 LEDMatrix on a server. The plugins and the web interface can run on a PC, NAS or
