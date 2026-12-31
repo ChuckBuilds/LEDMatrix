@@ -87,6 +87,7 @@ one. Clients branch on `error.code`, never on the message text.
 | `on_demand.status` | — | `{on_demand: {...}, current_mode, display_active}` | answered directly |
 | `brightness.set` | `{brightness: int 0-100}` | `{brightness, panel_brightness, dimmed, display_active}` | queued, awaited (2 s) |
 | `plugin.reload` | `{plugin_id}` | `{plugin_id, reloaded: true, version, modes}` | queued, awaited (10 s) |
+| `display.step` | `{direction: "next" or "previous"}` | `{direction, mode, plugin_id}` | queued, awaited (2 s) |
 | `state.get` | `{since?, epoch?}` | a state snapshot (see "The state stream") | answered directly |
 | `state.subscribe` | — | a state snapshot, then pushed `state` / `tick` events | answered directly, then a stream |
 | `errors.clear` | `{cutoff: number}` (epoch seconds, finite, ≥ 0) | `{request_id, cutoff, cleared}` | answered directly, once applied |
@@ -114,6 +115,12 @@ sends it after it has saved the setting, so the two agree. The dim schedule
 still applies on top, so `panel_brightness` is the dim level while the
 schedule dims. While the schedule has the display off, the new level is
 kept for when it comes back on.
+
+`display.step` goes to the next or previous screen, in the rotation or in an
+on-demand session with several. It leaves a live game that holds the panel for
+one screen. The result names the screen it moved to; one with nothing to show
+is passed over, in the same direction. It fails with `failed` and one of the
+contract's `STEP_REFUSALS` when there is nothing to step through.
 
 `plugin.reload` loads a plugin the display is running again from disk,
 manifest included: the steps of disabling it live and enabling it again,

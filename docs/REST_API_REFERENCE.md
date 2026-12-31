@@ -594,6 +594,35 @@ success, with `socket_error` set, and that a stop which cancelled a pending
 start succeeds with `cancelled_request_id` even when no display is
 listening.
 
+### Next and Previous Screen
+
+**POST** `/api/v3/display/next`
+
+**POST** `/api/v3/display/previous`
+
+Change the screen now. No request body.
+
+- In the rotation: the next or previous screen. One with nothing to show is
+  passed over in the same direction.
+- While a live game holds the panel: the rotation's next or previous screen.
+  The game comes back when that screen is over.
+- In an on-demand session with several screens: the session's next or previous
+  one. With one screen, the session ends and the rotation goes on.
+
+**Response**:
+```json
+{
+  "status": "success",
+  "data": {"direction": "next", "mode": "weather", "plugin_id": "ledmatrix-weather"}
+}
+```
+
+Errors have a `message` for people and `data.socket_error`: `409` (`failed`)
+when there is nothing to step through (the display is off, follows another
+one, runs Vegas mode, or has one screen), `503` when the display is not
+running or did not answer. `202` with `data.pending` means the display is busy
+and has the request queued: it acts on it later, and may still refuse it.
+
 ### Stop On-Demand Display
 
 **POST** `/api/v3/display/on-demand/stop`

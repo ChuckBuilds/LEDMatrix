@@ -59,9 +59,17 @@ from src.common.sync_manager import DisplaySyncManager, SyncRole
 from src.ipc.contract import (
     BrightnessResult,
     BrightnessSetArgs,
+    DisplayStepArgs,
+    DisplayStepResult,
     Command as ControlCommand,
     ErrorCode as ControlErrorCode,
     PluginReloadArgs,
+    STEP_DIRECTIONS,
+    STEP_DISPLAY_OFF,
+    STEP_FOLLOWER,
+    STEP_NO_SCREENS,
+    STEP_ONE_SCREEN,
+    STEP_VEGAS,
     PluginReloadResult,
 )
 from src.ipc.server import ControlServer, QueuedCommand, StateHub, start_control_server
@@ -1776,7 +1784,10 @@ class DisplayController:
         The caller checks that on_demand_modes is non-empty. The step itself
         is ArbiterState.next_on_demand.
         """
-        self._show_on_demand_step(self._arbiter_state().next_on_demand())
+        if self._empty_pass_streak >= len(self.on_demand_modes):
+            self._step_over()
+        self._show_on_demand_step(
+            self._arbiter_state().next_on_demand(-1 if self._stepping_back else 1))
 
     def _show_on_demand_step(self, nxt: ArbiterState) -> None:
         """Apply an on-demand session's step to its next mode and publish it."""
@@ -2005,6 +2016,8 @@ class DisplayController:
                     self._apply_control_brightness(command)
                 elif command.cmd == ControlCommand.PLUGIN_RELOAD:
                     self._pending_plugin_reloads = self._pending_plugin_reloads + (command,)
+                elif command.cmd == ControlCommand.DISPLAY_STEP:
+                    self._apply_control_step(command)
                 else:
                     self._handle_on_demand_request(command.as_on_demand_request())
             except Exception:  # pylint: disable=broad-except
@@ -2142,6 +2155,83 @@ class DisplayController:
             'display_active': bool(self.is_display_active),
         }
         command.succeed(dict(result))
+
+    #: ``display.step``: going back. Until a screen has something to show,
+    #: empty ones are passed over backwards too; forwards, "previous" would
+    #: land where it started.
+    _stepping_back = False
+    #: ``display.step`` left a live game. It gets the panel back once the
+    #: screen that was asked for is over.
+    _live_snoozed = False
+
+    def _apply_control_step(self, command: QueuedCommand) -> None:
+        """``display.step``: the next or previous screen, on the panel now.
+
+        Moving current_display_mode ends the running screen at its next
+        service point, as an on-demand start does.
+        """
+        args = command.args
+        if not isinstance(args, DisplayStepArgs):
+            command.fail(ControlErrorCode.INTERNAL, 'not a step command')
+            return
+        refusal = self._step_refusal()
+        if refusal:
+            command.fail(ControlErrorCode.FAILED, refusal)
+            return
+        by = STEP_DIRECTIONS[args.direction]
+        self._empty_pass_streak = 0
+        if self.on_demand_active and len(self.on_demand_modes) > 1:
+            self._stepping_back = by < 0
+            self._show_on_demand_step(self._arbiter_state().next_on_demand(by))
+        elif self.on_demand_active:
+            # One screen was asked for: moving on from it is the rotation.
+            shown = self.current_display_mode
+            self._clear_on_demand(reason='stepped')
+            if self.current_display_mode == shown:
+                self._step_rotation(by)
+        else:
+            self._step_rotation(by)
+        mode = self.current_display_mode
+        logger.info("Stepped to the %s screen: %s", args.direction, mode)
+        result: DisplayStepResult = {
+            'direction': args.direction,
+            'mode': mode,
+            'plugin_id': self.mode_to_plugin_id.get(mode) if mode else None,
+        }
+        command.succeed(dict(result))
+
+    def _step_refusal(self) -> Optional[str]:
+        """Why there is no next or previous screen now, or None."""
+        if not self.is_display_active:
+            return STEP_DISPLAY_OFF
+        if self.sync_manager.is_follower_active():
+            return STEP_FOLLOWER
+        if self.on_demand_active:
+            return None
+        if self._is_vegas_mode_active():
+            return STEP_VEGAS
+        if not self.available_modes:
+            return STEP_NO_SCREENS
+        if len(self.available_modes) == 1 and self.current_display_mode in self.available_modes:
+            return STEP_ONE_SCREEN
+        return None
+
+    def _step_rotation(self, by: int) -> None:
+        """Move the rotation one screen, past a live game that holds the panel."""
+        self._live_snoozed = (self._live_snoozed or self._live_resume_index is not None
+                              or self.current_display_mode in self._last_live_modes)
+        self._stepping_back = by < 0
+        self._adopt_state(self._arbiter_state().stepped(by, self._snoozed_modes()))
+        self.force_change = True
+
+    def _snoozed_modes(self) -> Tuple[str, ...]:
+        """The live modes a step passes over: those of the game it left."""
+        return self._last_live_modes if self._live_snoozed else ()
+
+    def _step_over(self) -> None:
+        """The screen that was asked for is done, or nothing has anything to show."""
+        self._stepping_back = False
+        self._live_snoozed = False
 
     #: Plugin reloads from the control socket, waiting for the top of the
     #: next loop pass. A tuple, replaced rather than mutated.
@@ -2747,6 +2837,7 @@ class DisplayController:
 
         ordered_modes = self._apply_on_demand_pin(ordered_modes, resolved_mode, pinned)
 
+        self._step_over()
         self.on_demand_active = True
         self.on_demand_mode = resolved_mode
         self.on_demand_modes = ordered_modes
@@ -2812,6 +2903,7 @@ class DisplayController:
             return
 
         self._reset_on_demand_fields()
+        self._step_over()
         self.on_demand_status = 'idle'
         self.on_demand_last_error = None
         self.on_demand_last_event = reason or 'cleared'
@@ -3078,7 +3170,7 @@ class DisplayController:
         Whether what it found takes the panel is the Arbiter's call
         (display_arbiter.live_takeover).
         """
-        if self.current_display_mode in self._last_live_modes:
+        if self._live_snoozed or self.current_display_mode in self._last_live_modes:
             return None
         last = self._last_live_scan
         if last is not None and time.monotonic() - last < self.LIVE_TAKEOVER_INTERVAL:
@@ -3352,7 +3444,8 @@ class DisplayController:
         vegas = self._is_vegas_mode_active()
         keeps = self._vegas_keeps_live_in_ticker()
         live = None
-        if not self.on_demand_active and not (vegas and keeps):
+        if (not self.on_demand_active and not (vegas and keeps)
+                and not self._live_snoozed):
             live = tuple(self._collect_live_modes())
         return replace(inputs, wifi_notice=None, live_modes=live,
                        vegas_enabled=vegas, vegas_live_in_ticker=keeps)
@@ -3911,10 +4004,20 @@ class DisplayController:
             self._clear_on_demand(reason='no-modes-available')
             # Fall through to normal rotation
         on_demand = self.on_demand_active
-        # The live hold is only asked about outside a session.
-        still_live = not on_demand and self._still_live(plan.mode)
+        # The live hold is only asked about outside a session, and not for a
+        # screen someone chose over the game.
+        still_live = not on_demand and not self._live_snoozed and self._still_live(plan.mode)
         state = self._arbiter_state()
-        nxt = state.after(replace(outcome, on_demand_active=on_demand, still_live=still_live))
+        empty = outcome.exit_reason in (ExitReason.EMPTY, ExitReason.ERROR)
+        by = -1 if self._stepping_back else 1
+        stepping = empty and not on_demand and (self._stepping_back or self._live_snoozed)
+        snoozed = self._snoozed_modes()
+        if not empty or self._empty_pass_streak >= len(self.available_modes):
+            self._step_over()
+        if stepping:
+            nxt = state.stepped(by, snoozed)
+        else:
+            nxt = state.after(replace(outcome, on_demand_active=on_demand, still_live=still_live))
         if on_demand:
             self._show_on_demand_step(nxt)
         elif nxt is not state:
@@ -4250,6 +4353,7 @@ class DisplayController:
                     # Only skip all modes for this plugin if there was an exception (broken plugin)
                     # If it's just "no content", we should still try other modes (recent, upcoming)
                     if (outcome.exit_reason is ExitReason.ERROR
+                            and not self._stepping_back
                             and self._skip_failed_plugin_modes(active_mode)):
                         # Already set next mode, skip to next iteration
                         continue

@@ -113,6 +113,15 @@ class TestDisplayCommands:
         assert handler.handle({"action": "stop_display"})["status"] == "success"
         client.stop_on_demand.assert_called_once()
 
+    @pytest.mark.parametrize("direction", ["next", "previous"])
+    def test_next_and_previous(self, handler, client, direction):
+        assert handler.handle({"action": direction})["status"] == "success"
+        client.step.assert_called_once_with(direction)
+
+    def test_restart(self, handler, client):
+        assert handler.handle({"action": "restart"})["status"] == "success"
+        client.restart_display.assert_called_once_with()
+
 
 class TestPowerAndBrightness:
     @pytest.mark.parametrize("state,expected", [("on", True), ("OFF", False), (" On ", True)])
@@ -351,3 +360,17 @@ class TestTheApiClientReadsStartingAsTaken:
         api = self._client(bridge_module, 503, {"status": "error", "message": "no display"})
         with pytest.raises(RuntimeError, match="no display"):
             api.start_on_demand(mode="clock")
+
+
+class TestRetainedCommands:
+    """The broker repeats a retained message at every reconnect."""
+
+    @pytest.mark.parametrize("action, retained, runs", [
+        ("restart", True, False), ("next", True, False), ("previous", True, False),
+        ("restart", False, True), ("brightness", True, True)])
+    def test_one_time_commands_are_not_repeated(self, bridge_module, action, retained, runs):
+        bridge = bridge_module.Bridge(dict(bridge_module.DEFAULTS))
+        bridge.handler, bridge.client = MagicMock(), MagicMock()
+        message = MagicMock(payload=json.dumps({"action": action}).encode(), retain=retained)
+        bridge._on_message(None, None, message)
+        assert bridge.handler.handle.called is runs

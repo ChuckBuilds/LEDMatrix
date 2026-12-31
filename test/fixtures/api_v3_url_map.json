@@ -281,6 +281,14 @@
     ]
   ],
   [
+    "/api/v3/display/next",
+    "api_v3.show_next_display",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/api/v3/display/on-demand/start",
     "api_v3.start_on_demand_display",
     [
@@ -300,6 +308,14 @@
   [
     "/api/v3/display/on-demand/stop",
     "api_v3.stop_on_demand_display",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
+    "/api/v3/display/previous",
+    "api_v3.show_previous_display",
     [
       "OPTIONS",
       "POST"

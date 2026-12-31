@@ -255,6 +255,19 @@ def brightness_set(brightness: int, *, timeout: Optional[float] = None,
                    else timeout, paths=paths)
 
 
+def display_step(direction: str, *, timeout: Optional[float] = None,
+                 paths: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Go to the ``'next'`` or ``'previous'`` screen now.
+
+    Returns the applied :class:`~src.ipc.contract.DisplayStepResult`. Raises
+    :class:`ControlError`: ``failed`` when there is nothing to step through
+    (its message says why), ``pending``, or a transport reason.
+    """
+    return request(Command.DISPLAY_STEP, {'direction': direction},
+                   timeout=_awaited_timeout(Command.DISPLAY_STEP) if timeout is None
+                   else timeout, paths=paths)
+
+
 def plugin_reload(plugin_id: str, *, timeout: Optional[float] = None,
                   paths: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Have the display reload a running plugin from disk.
