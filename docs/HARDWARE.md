@@ -55,6 +55,26 @@ good start.
 > work here. Panels bought at different times may not match. Panels from AliExpress have
 > worked for us too, but are more of a gamble.
 
+**Reported to work.** By us or by people on our Discord, with these settings. Shops change
+what they send under the same name, so this is no guarantee.
+
+| Panel | E line | Settings that differ from the defaults |
+|---|---|---|
+| 64x32, 5 mm, from AliExpress | Not needed | None |
+| [128x64, 2 mm, from AliExpress](https://www.aliexpress.us/item/3256801771993603.html) | To "8" | Rows 64, Columns 128, LED RGB Sequence BGR |
+| Adafruit 128x64, 2 mm (product 6484) | To "8" | Rows 64, Columns 128 |
+| Adafruit 64x64 | To "8" | Rows 64 |
+| Waveshare 96x48, both versions | To "8" | [See below](#settings-for-the-waveshare-96x48) |
+| 64x32 sold as "1/32 scan" | To "8" | [Special settings](TROUBLESHOOTING.md#only-the-top-half-of-a-64x32-panel-lights-up); not everyone got them to work |
+
+Got another one working? Tell us on [Discord](https://discord.gg/RdrC37rEag): the shop, the
+print on the back, and your settings.
+
+**Do two panels match?** Before you put panels from different orders in one chain, compare
+their backs: the print, the numbers on the chips, and the labels at the socket (`R1`, `G1`,
+`B1` and so on). If any of these differ, the panels may need different settings, and one
+chain can have only one set. Try each panel alone first.
+
 ### Adapter boards
 
 They connect a Pi to the panels. An ESP32 board from the list above doesn't need one.
@@ -67,7 +87,8 @@ They connect a Pi to the panels. An ESP32 board from the list above doesn't need
 | [Electrodragon board](https://www.electrodragon.com/product/rgb-matrix-panel-drive-board-raspberry-pi/) | 3 | `regular` | See the picture [below](#the-e-address-line) | See its guide |
 
 A chain is a row of panels, each connected to the next. For panels in several rows, one
-chain for each row gives the steadiest picture.
+chain for each row gives the steadiest picture. How to set that up:
+[Several rows, and long chains](DISPLAY_SETTINGS.md#several-rows-and-long-chains).
 
 ### Power
 
@@ -92,6 +113,9 @@ panels take only what they use.
 USB-C gives 3 A at most at 5 V. That can do for one or two panels with ordinary screens; for
 more, or for bright pictures, power the panels separately. When the Pi or the board has a
 supply of its own, leave out its 2 A below.
+
+**With two supplies**, does the picture flicker at random? Connect the minus (GND) of both
+with a short wire. One of our users cured it that way.
 
 **How many amps?**
 
@@ -198,6 +222,11 @@ or
 <img width="924" height="316" alt="image" src="https://github.com/user-attachments/assets/fda59057-faca-401b-8d55-f0e360cadbdf" />
 or
 <img width="1363" height="703" alt="image" src="https://github.com/user-attachments/assets/0e833721-1690-4446-a6a9-7c48eed7a633" />
+
+**"8" or "16"?** The Adafruit Bonnet has three pads: E in the middle, "8" and "16" beside it.
+The panels we know of need **E joined to "8"**, but some others need "16". If your panel's
+guide shows its pins, look which one is E: pin 8 or pin 16. Otherwise start with "8". Join
+only two pads: all three together don't work.
 
 How to set addressable E line on various HATs:
 

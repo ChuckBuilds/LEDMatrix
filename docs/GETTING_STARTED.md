@@ -181,6 +181,7 @@ Impatient? **Run On-Demand** on a plugin's tab shows it right away.
 | Change the order, or how long each screen stays | The **Rotation** tab |
 | Turn it off or dim it at night | The **Schedule** tab |
 | Let it update itself | **General** tab: [updates](WEB_INTERFACE_GUIDE.md#general-tab) |
+| Put panels above each other, or add more | [Several rows, and long chains](DISPLAY_SETTINGS.md#several-rows-and-long-chains) |
 | Scroll everything as one long ticker | [Vegas mode](ADVANCED_FEATURES.md#1-vegas-scroll-mode) |
 | Know what a page or button does | [Web interface](WEB_INTERFACE_GUIDE.md) |
 | Show something nobody made yet | [Make your own plugin](../README.md#make-your-own-plugin) |

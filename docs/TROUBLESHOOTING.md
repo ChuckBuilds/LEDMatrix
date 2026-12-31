@@ -28,6 +28,7 @@ Service** on the **Overview** tab.
 | The top and bottom halves show the same, or every other part is missing, on a 64 row panel | The panel needs the **E line**: solder the E jumper on the HAT (see the panel's or HAT's guide) |
 | The bottom half of a 64x32 panel stays black | [Only the top half lights up](#only-the-top-half-of-a-64x32-panel-lights-up) |
 | Scrambled in a repeating pattern | **Multiplexing**, then **Row Address Type**. Most indoor panels use 0 for both |
+| While text scrolls, the top half of the picture is shifted sideways | Update LEDMatrix first: newer versions correct this for most layouts. If it stays, set **Scan Mode** to 1, which can make moving edges look grainy |
 | Wrong colours | **LED RGB Sequence**, for example `RBG` or `BGR` |
 | Flicker, or scrolling that stutters | [Step by step](#flicker-and-stutter-step-by-step) |
 | Dim, or it restarts on bright pictures | The power supply is too weak. Count [4 A for each panel and 2 A for the Pi](HARDWARE.md#power) |
@@ -517,6 +518,41 @@ commit, then switches to releases on its own.
    ```bash
    curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash
    ```
+
+---
+
+#### Issue: Update Code Fails
+
+| Message | Cause |
+|---|---|
+| `you need to resolve your current index first`, `needs merge` or `unmerged files` | An earlier update stopped halfway, because a file of LEDMatrix itself had been changed on the Pi. Every update fails until this is cleared |
+| `not a git repository` | Over SSH: you aren't in the LEDMatrix folder. Type `cd ~/LEDMatrix` first. If it still says so, that folder was copied from a ZIP file: run the [installer](GETTING_STARTED.md#5-install-ledmatrix), which keeps the old folder as `LEDMatrix.old-` and the date. Your `config.json` and `config_secrets.json` are in its `config` folder: copy them into the new one, and install your plugins again from the **Plugin Manager** tab. Or, from a version without plugins, [start here](MIGRATION_GUIDE.md#from-a-version-without-plugins) |
+
+To clear a half-finished update, connect over SSH. **Changes you made to LEDMatrix's own
+files are undone.** The second and third line save your settings and those changes in your
+home folder first:
+
+```bash
+cd ~/LEDMatrix
+cp -r config ~/ledmatrix-config-backup
+git diff HEAD > ~/my-ledmatrix-changes.txt
+git rebase --abort      # "no rebase in progress" is fine
+git reset --hard
+```
+
+Then click **Update Code** again. Your settings normally stay as they are. Only with a very
+old version can they be gone: copy `config.json` back from `~/ledmatrix-config-backup`.
+
+If the update stops the same way again, this copy has commits of its own. Keep them on a
+separate branch, go to the newest code, and run the installer, which also brings everything
+around it up to date:
+
+```bash
+cd ~/LEDMatrix
+git rebase --abort
+git fetch origin && git branch "my-changes-$(date +%s)" && git reset --hard origin/main
+sudo ./first_time_install.sh
+```
 
 ---
 

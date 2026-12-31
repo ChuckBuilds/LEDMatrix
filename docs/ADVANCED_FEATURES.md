@@ -74,6 +74,22 @@ This table is a subset — `display.vegas_scroll` supports 30 keys in
 total. See the full list in
 [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displayvegas_scroll--continuous-scroll-mode).
 
+### Common Questions
+
+The settings in bold are on the **Display** tab, under Vegas Scroll Mode, and count for all
+plugins. The two that start with `vegas_` belong to one plugin and are set in the **Config
+Editor** tab.
+
+| What you see | What to do |
+|---|---|
+| A plugin never comes by | Is it ticked in **Plugin Order**? Is its `vegas_participation` set to `exclude`? Does it have something to show right now? One pass has 6 plugins (**Plugins Per Cycle**), so with many plugins, wait for a few passes |
+| A plugin takes up the whole width | Some plugins only have a full screen picture. Lower **Plugin Render Width (%)**, or only that plugin's `vegas_width_pct` ([below](#per-plugin-configuration)) |
+| One plugin goes on for minutes | Set **Max Plugin Width (screens)**; 0 means no limit |
+| The scrolling stops for one plugin | During a live game: tick **Keep live games in the ticker**. Otherwise the plugin asks for a pause: set its `vegas_participation` to `scroll` ([below](#per-plugin-configuration)) |
+| Wide gaps | Between plugins: **Separator Width**. Between the items of one plugin: **Row Separation** and **Row Gap** |
+| Scores stay old until a restart | Update LEDMatrix: older versions had this fault |
+| It stutters | [Flicker and stutter, step by step](TROUBLESHOOTING.md#flicker-and-stutter-step-by-step) |
+
 ### Live Content in the Ticker
 
 By default (since 3.8.0) live content **stays in the ticker** and takes
