@@ -84,9 +84,14 @@ class Leader:
             os.kill(os.getpid(), signal.SIGTERM)  # the leader is gone
 
     def _stay_alive(self) -> None:
+        started = time.monotonic()
         while not self._closed.wait(ALIVE_SECONDS):
             age = display_watchdog.watchdog.liveness()['heartbeat_age_seconds']
-            if age is None or age < display_watchdog.HEARTBEAT_STALE_SECONDS:
+            limit = display_watchdog.HEARTBEAT_STALE_SECONDS
+            if age is None:  # no frame yet: plugins are loading, maybe with pip
+                age = time.monotonic() - started
+                limit = display_watchdog.STARTUP_ALLOWANCE_SECONDS
+            if age < limit:
                 self.tell(alive=True)
 
     def close(self) -> None:
@@ -140,7 +145,7 @@ class CopyController(DisplayController):
             # Disabled in config, and shown by request.
             if not self._load_plugin_for_on_demand(plugin_id):
                 self._load_failed_for = shows['number']
-        if mode is not None and mode != self.current_display_mode:
+        if mode != self.current_display_mode:
             self.current_display_mode = mode
             self.force_change = True
         if mode in self.available_modes:

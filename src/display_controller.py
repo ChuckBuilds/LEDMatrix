@@ -1440,6 +1440,8 @@ class DisplayController:
             self._end_scroll_before_core_screen()
             self.display_manager.clear()
             self.display_manager.update_display()
+            self._tell_copies(new_screen=True, mode=None, plugin=None, vegas=False,
+                              on_demand=False)
             logger.info("No mode has anything to show; checking one mode every %.0fs "
                         "until one does", self.EMPTY_ROTATION_PAUSE)
         # The preview throttle may have skipped the blank frame, and with no

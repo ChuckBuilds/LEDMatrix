@@ -166,11 +166,12 @@ class Copies:
 
         ``mode`` and ``plugin``; ``vegas`` for the ticker, which each runs itself;
         ``on`` and ``brightness``; ``on_demand``. ``new_screen`` starts the
-        mode again even when it is the one already showing.
+        mode again even when it is the one already showing; the ticker taking over
+        from a plugin is a new screen as well. Without a mode the displays are dark.
         """
         with self._lock:
             changed = {**self._state, **state}
-            if new_screen:
+            if new_screen or (changed.get('vegas') and not self._state.get('vegas')):
                 changed['number'] += 1
             if changed != self._state:
                 self._state = changed

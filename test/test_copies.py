@@ -3,13 +3,14 @@ import json
 import logging
 import os
 import signal
+import socket
 import textwrap
 import time
 from collections import deque
 
 import pytest
 
-from src import display_layout
+from src import display_layout, display_watchdog
 from src.cache_manager import CacheManager
 from src.copies import follower, leader
 from src.copies.identity import COPY_ENV, own_key, own_path
@@ -166,6 +167,11 @@ def test_a_copy_that_ends_or_hangs_is_started_again(copies, monkeypatch, hangs):
     assert copies.heard("192x48")[-1]["show"]["mode"] == "clock"
 
 
+def test_the_ticker_taking_over_is_a_new_screen(copies):
+    assert copies.show(new_screen=True, mode="clock", vegas=False) == 1
+    assert copies.show(vegas=True) == copies.show(vegas=True) == 2
+
+
 def test_nothing_is_left_after_a_stop(copies):
     copies.start()
     assert wait_for(lambda: len(copies._running) == 2)
@@ -204,6 +210,15 @@ def test_a_scroll_ends_when_it_has_on_every_display(tmp_path, done_after, lasts)
     screens = [state for new, state in copies.shown if new]
     assert [s["mode"] for s in screens] == ["news", "clock"]
     assert screens[0]["plugin"] == "news" and screens[0]["on"] and screens[0]["brightness"] == 90
+
+
+def test_the_others_are_told_when_nothing_has_anything_to_show(tmp_path):
+    h = RunLoopHarness(tmp_path, horizon=30)
+    h.add_plugin(FakePlugin("clock", ["clock"], duration=5, content=lambda t, _: t < 12))
+    h.controller._copies = copies = FakeCopies(h.clock, 0)
+    h.run()
+    screens = [state["mode"] for new, state in copies.shown if new]
+    assert screens[0] == "clock" and screens[-1] is None
 
 
 # -- a copy's side ----------------------------------------------------------------
@@ -318,6 +333,36 @@ def test_the_ticker_runs_while_the_leader_runs_it(copy):
     copy.enable_vegas()
     copy.says.at(0, number=0, vegas=True, on=True)
     copy.says.at(20, number=1, vegas=False, mode="clock", plugin="clock", on=True)
+    copy.says.at(40, number=2, vegas=True, mode="clock", plugin="clock", on=True)
     copy.clock.sleep(0.001)
     copy.run()
     assert copy.firsts() == [(20, "clock")]
+    frames = [t for t, kind, _, _ in copy.events if kind in ("first", "frame")]
+    assert 38 < max(frames) < 42  # then the ticker again
+
+
+def test_a_copy_goes_dark_when_the_leader_has_nothing_to_show(copy):
+    copy.says.at(0, number=1, mode="clock", plugin="clock", on=True)
+    copy.says.at(20, number=2, mode=None, plugin=None, on=True)
+    copy.says.at(40, number=3, mode="clock", plugin="clock", on=True)
+    copy.clock.sleep(0.001)
+    copy.run()
+    assert copy.firsts() == [(0, "clock"), (40, "clock")] and copy.dm.clear.called
+    assert not [t for t, kind, _, _ in copy.events if kind == "frame" and 21 < t < 39]
+
+
+def test_a_copy_that_hangs_while_it_starts_is_not_called_alive(monkeypatch):
+    monkeypatch.setattr(follower, "ALIVE_SECONDS", 0.01)
+    monkeypatch.setattr(display_watchdog, "STARTUP_ALLOWANCE_SECONDS", 0.2)
+    monkeypatch.setattr(display_watchdog.watchdog, "liveness",
+                        lambda: {"heartbeat_age_seconds": None})
+    here, there = socket.socketpair()
+    says = follower.Leader(there)
+    here.settimeout(1)
+    assert b"alive" in here.recv(100)
+    time.sleep(0.4)
+    here.recv(65536)
+    here.settimeout(0.2)
+    with pytest.raises(TimeoutError):
+        here.recv(100)
+    says.close()

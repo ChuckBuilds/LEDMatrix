@@ -249,8 +249,8 @@ picture.
 - **Plugins run once for each size.** Downloaded data is shared. A plugin that something
   else connects to, or that signs in somewhere under a fixed name, may work at the first
   size only.
-- **A size with a problem doesn't stop the others.** It is started again after 10
-  seconds. In the log, its lines have the size in front, such as `[192x48]`.
+- **A size with a problem doesn't stop the others.** If its process ends, it is
+  started again 10 seconds later; if it hangs, after a minute or two. In the log, its lines have the size in front, such as `[192x48]`.
 
 ## A Pi's own panels, and more
 
