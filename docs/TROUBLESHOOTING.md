@@ -526,28 +526,32 @@ commit, then switches to releases on its own.
 | Message | Cause |
 |---|---|
 | `you need to resolve your current index first`, `needs merge` or `unmerged files` | An earlier update stopped halfway, because a file of LEDMatrix itself had been changed on the Pi. Every update fails until this is cleared |
-| `not a git repository` | Over SSH: you aren't in the LEDMatrix folder. Type `cd ~/LEDMatrix` first. If it still says so, that folder was copied from a ZIP file: run the [installer](GETTING_STARTED.md#5-install-ledmatrix), which keeps the old folder as `LEDMatrix.old-` and the date. Your `config.json` and `config_secrets.json` are in its `config` folder: copy them into the new one, or, from a version without plugins, [start here](MIGRATION_GUIDE.md#from-a-version-without-plugins) |
+| `not a git repository` | Over SSH: you aren't in the LEDMatrix folder. Type `cd ~/LEDMatrix` first. If it still says so, that folder was copied from a ZIP file: run the [installer](GETTING_STARTED.md#5-install-ledmatrix), which keeps the old folder as `LEDMatrix.old-` and the date. Your `config.json` and `config_secrets.json` are in its `config` folder: copy them into the new one, and install your plugins again from the **Plugin Manager** tab. Or, from a version without plugins, [start here](MIGRATION_GUIDE.md#from-a-version-without-plugins) |
 
-To clear a half-finished update, connect over SSH. Your settings and API keys are not
-affected: git doesn't manage them. **Changes you made to LEDMatrix's own files are undone**;
-the second line saves what it can of them in your home folder.
+To clear a half-finished update, connect over SSH. **Changes you made to LEDMatrix's own
+files are undone.** The second and third line save your settings and those changes in your
+home folder first:
 
 ```bash
 cd ~/LEDMatrix
+cp -r config ~/ledmatrix-config-backup
 git diff HEAD > ~/my-ledmatrix-changes.txt
 git rebase --abort      # "no rebase in progress" is fine
 git reset --hard
 ```
 
-Then click **Update Code** again. If it stops the same way, this copy has commits of its own.
-Keep them on a separate branch and go to the newest code:
+Then click **Update Code** again. Your settings normally stay as they are. Only with a very
+old version can they be gone: copy `config.json` back from `~/ledmatrix-config-backup`.
+
+If the update stops the same way again, this copy has commits of its own. Keep them on a
+separate branch, go to the newest code, and run the installer, which also brings everything
+around it up to date:
 
 ```bash
 cd ~/LEDMatrix
 git rebase --abort
-git branch my-ledmatrix-changes
-git fetch origin
-git reset --hard origin/main
+git fetch origin && git branch "my-changes-$(date +%s)" && git reset --hard origin/main
+sudo ./first_time_install.sh
 ```
 
 ---
