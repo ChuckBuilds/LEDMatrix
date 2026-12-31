@@ -134,7 +134,9 @@ class CopyController(DisplayController):
         """Put the leader's state in the fields the run loop reads."""
         shows = self._shows
         mode, plugin_id = shows.get('mode'), shows.get('plugin')
-        self.on_demand_active = bool(shows.get('on_demand')) and not shows.get('vegas')
+        # Off wins: the leader keeps the display on for as long as a session lasts.
+        self.on_demand_active = bool(shows.get('on_demand') and shows.get('on', True)
+                                     and not shows.get('vegas'))
         self.on_demand_plugin_id = plugin_id if self.on_demand_active else None
         self.on_demand_modes = [mode] if self.on_demand_active and mode else []
         self.on_demand_mode_index = 0

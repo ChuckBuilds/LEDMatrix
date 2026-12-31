@@ -61,15 +61,16 @@ class Copy:
         return self.process.poll() is None
 
     def send(self, message: Dict[str, Any]) -> None:
-        """Never waits, as the render loop calls it. A copy that no longer
-        reads is silent as well, and restarted for that."""
+        """Never waits, as the render loop calls it. A copy that has stopped
+        reading would miss this for good, so it is started afresh."""
         line = json.dumps(message).encode() + b'\n'
         with self._sending:
             try:
-                if self._socket.send(line, socket.MSG_DONTWAIT) != len(line):
-                    self._socket.shutdown(socket.SHUT_RDWR)  # half a line: start afresh
+                sent = self._socket.send(line, socket.MSG_DONTWAIT)
             except OSError:
-                pass
+                sent = 0
+        if sent != len(line):
+            self.close()
 
     def _listen(self) -> None:
         try:

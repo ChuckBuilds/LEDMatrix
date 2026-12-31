@@ -172,6 +172,19 @@ def test_the_ticker_taking_over_is_a_new_screen(copies):
     assert copies.show(vegas=True) == copies.show(vegas=True) == 2
 
 
+def test_a_copy_that_missed_something_is_started_again(copies):
+    copies.show(new_screen=True, mode="clock")
+    copies.start()
+    assert wait_for(lambda: copies.heard("192x48"))
+    before = copies.heard("192x48")[0]["pid"]
+    os.kill(before, signal.SIGSTOP)
+    for level in range(5000):  # more than the connection holds
+        copies.show(brightness=level)
+    os.kill(before, signal.SIGCONT)
+    assert wait_for(lambda: copies.heard("192x48")[-1]["pid"] != before)
+    assert copies.heard("192x48")[-1]["show"]["brightness"] == 4999
+
+
 def test_nothing_is_left_after_a_stop(copies):
     copies.start()
     assert wait_for(lambda: len(copies._running) == 2)
@@ -339,6 +352,15 @@ def test_the_ticker_runs_while_the_leader_runs_it(copy):
     assert copy.firsts() == [(20, "clock")]
     frames = [t for t, kind, _, _ in copy.events if kind in ("first", "frame")]
     assert 38 < max(frames) < 42  # then the ticker again
+
+
+def test_a_session_that_ends_in_off_hours_ends_here_too(copy):
+    session = {"number": 1, "mode": "clock", "plugin": "clock", "on_demand": True}
+    copy.says.at(0, **session, on=True)
+    copy.says.at(20, **session, on=False)
+    copy.clock.sleep(0.001)
+    copy.run()
+    assert not [t for t, kind, _, _ in copy.events if kind in ("first", "frame") and t > 21]
 
 
 def test_a_copy_goes_dark_when_the_leader_has_nothing_to_show(copy):
