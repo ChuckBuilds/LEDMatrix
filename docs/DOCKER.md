@@ -39,13 +39,12 @@ step 1 here, and its steps 2 and 3 once the container runs.)
    docker compose up -d
    ```
 
-3. Open `http://<server>:5000`. On the Display tab, under Network Display, enter the
-   Pi's address and what kind of device it is, or choose **Find displays on my
-   network**. Save, and choose Restart Display Service on the Overview tab. The status
+3. Open `http://<server>:5000`. On the Display tab, under Network Display, choose
+   **Find displays on my network** and add the Pi, or add it by hand with its address
+   and size. Save, and choose Restart Display Service on the Overview tab. The status
    line under Network Display then says whether the picture arrives. If it says that the sizes differ,
-   choose **Use the display's panel settings** below it, save, and choose Restart
-   Display Service on the Overview tab. Without that button, or for anything
-   else, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#set-it-up).
+   choose **Use the size it says it has** in the display's entry, save, and restart
+   again. For anything else, see [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#set-it-up).
 4. Install and set up plugins in this web interface, not on the Pi.
 
 To move an existing setup, make a backup on the Pi (Backup & Restore) and
@@ -123,7 +122,8 @@ updated separately, with `apt` in the container.
 ## Displays of different sizes
 
 Displays that show the same picture must be the same size: a picture made for one
-size can't be read when it is shrunk to another. **Matching sizes are the simplest
+size can't be read when it is shrunk to another. Displays side by side need only the
+same height. **Matching sizes are the simplest
 choice**: one LEDMatrix, and the displays stay in step.
 
 For displays of different sizes, or with different plugins, run one LEDMatrix for
@@ -224,7 +224,7 @@ mounted folder (`-v ./data:/data:Z`); a named volume needs nothing.
 | What you see | What to do |
 | --- | --- |
 | The container stops at once, "is not writable by user 1000" | Give user 1000 the mounted folder, or set `user:` to its owner |
-| "address is empty" on the Display tab | Choose **Find displays on my network** there, or enter the Pi's address, save, restart the display |
+| "Add a network display first" on the Display tab | Choose **Find displays on my network** there, or add it by hand with its address, width and height. Save, restart the display |
 | The panel says "No signal" | [Troubleshooting](NETWORK_DISPLAY.md#troubleshooting) |
 | A plugin can't install its packages | See the Logs tab. Packages that must be compiled need tools the image doesn't have |
 

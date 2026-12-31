@@ -224,15 +224,6 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   const watts = board => displayPage.powerNeeded({ cols: 64, panels: 2, brightness: 50, board });
   ok('...a Pi 5 needs more itself', watts('pi-5').always === 13 && watts('pi-4').always === 10);
   ok('...and WLED has a brightness of its own', watts('esp32').ordinary > watts('pi-4').ordinary);
-  if ($('display_role') && $('network_device')) {
-    const device0 = $('network_device').value;
-    power(64, 2, 1, 100);
-    $('display_role').value = 'network';
-    const sentTo = id => { $('network_device').value = id; fire($('network_device'), 'change'); return $('power_hint').textContent; };
-    ok('...a network display of an unknown kind counts as the one that needs most',
-       /5 V, 15 A/.test(sentTo('')) && sentTo('') === sentTo('pi-5') && /5 V, 10 A/.test(sentTo('pi-4')), $('power_hint').textContent);
-    sentTo(device0);
-  }
   if (ownBoard) ownBoard.dataset.board = board0;
   if ($('display_role')) { $('display_role').value = role0; fire($('display_role'), 'change'); }
 
@@ -286,48 +277,109 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('a slow answer does not replace a newer one', $('network_display_status').textContent === 'newer',
      $('network_display_status').textContent);
   slowNetwork = null;
+  // ── the list of displays ────────────────────────────────────────────────
+  const rows = () => [...$('display_list').children];
+  const cell = (row, name) => row.querySelector(`[data-field="${name}"]`);
+  const set = (row, name, value) => { cell(row, name).value = value; fire(cell(row, name), 'input'); fire(cell(row, name), 'change'); };
+  const listed = () => JSON.parse($('network_displays').value);
+  const titles = () => rows().map(r => r.querySelector('[data-title]').textContent).join('|');
+  const remove = row => row.querySelectorAll('button')[2].click();
+  rows().forEach(remove);
+  ok('an empty list is posted as one', $('network_displays').value === '[]' && !rows().length);
+  $('add_display').click(); $('add_display').click();
+  rows()[0].dataset.id = 'kept';
+  set(rows()[0], 'name', HOSTILE); set(rows()[0], 'address', ' pi '); set(rows()[0], 'width', '128');
+  set(rows()[0], 'height', '32'); set(rows()[0], 'panel', '64 x 32'); set(rows()[1], 'address', 'two');
+  const [one, two] = listed();
+  ok('what is typed is posted', one.id === 'kept' && one.name === HOSTILE && one.address === 'pi'
+     && one.width === 128 && one.height === 32 && String(one.panel) === '64,32'
+     && !('id' in two) && two.address === 'two', $('network_displays').value);
+  ok('...and drawn as text', !$('display_list').querySelector('img') && titles() === '1. ' + HOSTILE + '|2. two', titles());
+  const powerOf = row => row.querySelector('[data-out="power"]').textContent;
+  $('brightness').value = '100'; fire($('brightness'), 'input');
+  ok('each display has its own power supply, one of an unknown kind that of the hungriest',
+     /5 V, 15 A/.test(powerOf(rows()[0])) && powerOf(rows()[1]) === '' && !/Counted for/.test(powerOf(rows()[0])), powerOf(rows()[0]));
+  set(rows()[0], 'panel', '');
+  ok('...counted for small panels until their size is known', /panels of 64x32/.test(powerOf(rows()[0])));
+  set(rows()[0], 'height', '64');
+  const guessed = powerOf(rows()[0]);
+  set(rows()[0], 'panel', '64x64');
+  ok('...which can need less', /30 A/.test(guessed) && /5 V, 15 A/.test(powerOf(rows()[0])), guessed);
+  set(rows()[0], 'height', '32'); set(rows()[0], 'panel', '64x32');
+  ok('its own fields are not posted besides', ![...$('display_list').querySelectorAll('input, select')].some(el => el.name));
+  const arrow = (row, way) => row.querySelector(`[data-move="${way}"]`);
+  ok('the ends of the list go no further', arrow(rows()[0], 'up').disabled && arrow(rows()[1], 'down').disabled
+     && !arrow(rows()[0], 'down').disabled);
+  arrow(rows()[1], 'up').click();
+  ok('a display moves', listed().map(d => d.address).join() === 'two,pi' && titles().startsWith('1. two'), titles());
+  ok('...and the keyboard goes with it', window.document.activeElement === arrow(rows()[0], 'down'));
+  arrow(rows()[0], 'down').click();
+  ok('...and back', listed().map(d => d.address).join() === 'pi,two');
+
   networkAnswer = { status: 'success', data: { role: 'network', state: 'problem', message: 'differs',
-    panels: { rows: 48, cols: 96, chain_length: 2, parallel: 1, orientation: '180' } } };
+    sizes: [{ address: 'pi', port: 4049, width: 1, height: 1 }, { address: 'pi', port: 4048, width: 192, height: 48 }] } };
   fireIntervals(); await tick(20);
-  const match = $('network_display_match');
-  const copy = match.querySelector('button');
+  const matchOf = row => row.querySelector('[data-out="match"]');
+  const copy = matchOf(rows()[0]).querySelector('button');
   fireIntervals(); await tick(20);
-  ok('panel settings that differ offer one button, which stays', copy && match.querySelector('button') === copy);
+  ok('a size that differs is offered where it belongs, and the offer stays', copy
+     && matchOf(rows()[0]).querySelector('button') === copy && !matchOf(rows()[1]).textContent);
   copy.click();
-  ok('...it copies them all', ['rows', 'cols', 'chain_length', 'parallel', 'orientation']
-     .map(id => $(id).value).join() === '48,96,2,1,180');
+  ok('...it is filled in', listed()[0].width === 192 && listed()[0].height === 48);
   fireIntervals(); await tick(20);
-  ok('...and says to save', /Save, then restart/.test(match.textContent) && !match.querySelector('button'), match.textContent);
+  ok('...and says to save', /Save, then restart/.test(matchOf(rows()[0]).textContent), matchOf(rows()[0]).textContent);
+  set(rows()[0], 'address', 'elsewhere');
+  ok('...not for another address', matchOf(rows()[0]).textContent === '');
+  set(rows()[0], 'address', 'pi');
+
+  // Saving: numbers corrected on submit are sent, and new rows get their ids.
+  const form = $('network_displays').form;
+  const htmxEvent = (type, detail) => form.dispatchEvent(new window.CustomEvent(type, { bubbles: true, detail }));
+  cell(rows()[0], 'fps').value = '120';
+  const parameters = {};
+  htmxEvent('htmx:configRequest', { parameters });
+  ok('a number corrected on saving is sent', JSON.parse(parameters.network_displays)[0].fps === 120, parameters);
+  htmxEvent('htmx:afterRequest', { successful: true, xhr: { responseText: '{"display_ids":["kept","new-id"]}' } });
+  ok('a new display gets its id once saved', listed()[1].id === 'new-id' && listed()[0].id === 'kept', listed());
+  htmxEvent('htmx:afterRequest', { successful: false, xhr: { responseText: '{"display_ids":["x","y"]}' } });
+  ok('...not from a refused save', listed()[0].id === 'kept');
   networkAnswer = { status: 'success', data: { role: 'network', state: 'ok', message: 'fine' } };
   fireIntervals(); await tick(20);
-  ok('the offer goes once they match', match.textContent === '', match.textContent);
+  ok('the offer goes once they match', matchOf(rows()[0]).textContent === '');
 
   // ── the device with the panels ──────────────────────────────────────────
-  const device = $('network_device'), note = $('network_device_note');
-  device.value = 'pi-zero'; fire(device, 'change');
-  ok('a device fills in what suits it', $('network_fps').value === '30' && $('network_scroll_step').value === '1');
-  ok('...and says how well it is known', /Tested by/.test(note.textContent) && !note.querySelector('button')
+  const noteOf = row => row.querySelector('[data-out="note"]');
+  const step = $('network_scroll_step');
+  step.value = ''; fire(step, 'change');
+  set(rows()[0], 'device', 'pi-zero');
+  ok('a device fills in what suits it', cell(rows()[0], 'fps').value === '30' && listed()[0].fps === 30);
+  ok('...and its note is under the row, not in the list of devices', /Tested by/.test(noteOf(rows()[0]).textContent)
+     && noteOf(rows()[0]).tagName === 'DIV' && /Waveshare/.test(cell(rows()[0], 'device').options[1].textContent));
+  ok('...but how far text moves is not one display\'s to choose', step.value === '' && !noteOf(rows()[0]).querySelector('button'));
+  remove(rows()[1]);
+  ok('a display can be removed', rows().length === 1 && listed().length === 1);
+  const row = rows()[0], note = noteOf(row);
+  note.querySelector('button').click();
+  ok('a single display does choose it', step.value === '1' && !note.querySelector('button'), note.textContent);
+  ok('...and says how well it is known', /Tested by/.test(note.textContent)
      && /docs\/NETWORK_DISPLAY.md$/.test(note.querySelector('a').href), note.textContent);
-  $('network_fps').value = '60'; fire($('network_fps'), 'change');
+  set(row, 'fps', '60');
   ok('...too many frames for it are pointed out', /too fast/.test(note.textContent), note.textContent);
   note.querySelector('button').click();
-  ok('...and can be put back', $('network_fps').value === '30' && !note.querySelector('button'));
-  device.value = ''; fire(device, 'change');
-  $('network_address').value = 'pi'; fire($('network_address'), 'input');
+  ok('...and can be put back', cell(row, 'fps').value === '30' && !note.querySelector('button'));
+  set(row, 'device', '');
   networkAnswer.data.device = 'pi-4'; networkAnswer.data.address = 'other'; fireIntervals(); await tick(20);
   ok('what another display runs on is not offered', !note.querySelector('button'), note.textContent);
   networkAnswer.data.address = 'pi'; fireIntervals(); await tick(20);
   const offered = note.querySelector('button');
   ok('a display that says what it is offers its settings', offered && /Raspberry Pi 4/.test(offered.textContent), note.textContent);
   offered.click();
-  ok('...which are filled in', device.value === 'pi-4' && $('network_fps').value === '100');
-  device.value = ''; fire(device, 'change');
+  ok('...which are filled in', cell(row, 'device').value === 'pi-4' && cell(row, 'fps').value === '100');
+  set(row, 'device', '');
   ok('...again when it is not chosen', !!note.querySelector('button'));
   delete networkAnswer.data.device;
-  $('network_address').value = 'new'; fire($('network_address'), 'input'); fireIntervals(); await tick(20);
+  set(row, 'address', 'new'); fireIntervals(); await tick(20);
   ok('...but not for another address', !note.querySelector('button'), note.textContent);
-  $('network_fps').value = '30'; device.value = ''; fire(device, 'change');
-  ok('another device changes nothing', $('network_fps').value === '30' && note.textContent === '');
 
   // ── the note for a first Pi Zero ────────────────────────────────────────
   const zero = doc.createElement('p');  // the server draws it only there
@@ -360,8 +412,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
 
   // ── finding displays ────────────────────────────────────────────────────
   const search = $('find_displays'), results = $('found_displays');
-  const before = $('network_address').value;
-  $('network_address').value = ' 10.0.0.1 ';
+  set(row, 'address', ' 10.0.0.1 ');
   search.click();
   ok('one search at a time', search.disabled && /Searching/.test(results.textContent));
   await tick(20);
@@ -371,18 +422,22 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...nothing found says where it looked', /None found in 1 to 254/.test(results.textContent), results.textContent);
   foundDisplays = [{ address: '10.0.0.7', name: HOSTILE, device: 'pi-zero', width: 128, height: 32, other_server: true },
                    { address: '10.0.0.9', name: 'WLED', kind: 'WLED', device: '' }];
-  $('network_port').value = '4049';
   search.click(); await tick(20);
   ok('...displays are drawn as text', results.children.length === 2 && !results.querySelector('img')
      && /10.0.0.7, 128x32/.test(results.textContent), results.innerHTML);
   results.querySelector('button').click();
-  ok('...and one is filled in', $('network_address').value === '10.0.0.7' && device.value === 'pi-zero'
-     && $('network_fps').value === '30' && /another LEDMatrix/.test(results.textContent), results.textContent);
-  ok('...on the port that was searched', $('network_port').value === '4049');
+  const added = rows()[1];
+  ok('...and one is added', rows().length === 2 && listed()[1].address === '10.0.0.7' && listed()[1].width === 128
+     && listed()[1].fps === 30 && cell(added, 'device').value === 'pi-zero' && /another LEDMatrix/.test(results.textContent), results.textContent);
+  set(added, 'name', 'Mine'); set(added, 'width', '1');
   search.click(); await tick(20);
-  results.querySelectorAll('button')[1].click();
-  ok('...but WLED on its own', $('network_address').value === '10.0.0.9' && $('network_port').value === '4048');
-  $('network_address').value = before; device.value = ''; fire(device, 'change');
+  ok('...once', results.querySelector('button').textContent === 'Update it in the list');
+  results.querySelector('button').click();
+  ok('...a second time only corrects it', rows().length === 2 && listed()[1].name === 'Mine' && listed()[1].width === 128);
+  $('add_display').click();
+  results.querySelector('button').click();
+  ok('...an empty row is used first', rows().length === 3 && listed()[2].address === '10.0.0.9' && listed()[2].port === 4048);
+  rows().slice(1).forEach(remove);
 
   // ── displays that run WLED ──────────────────────────────────────────────
   wledDisplays = [{ address: 'a', name: HOSTILE, version: '16.1.0', width: 128, height: 32, signal: 98,
@@ -408,7 +463,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      && /55%/.test(cards[1].textContent) && !cards[1].querySelector('ul') && /b is back/.test(cards[2].textContent),
      $('wled_displays').textContent);
   slider.blur();
-  $('network_address').value = 'a';
+  set(row, 'address', 'a');
   wledDisplays = [{ address: 'a', device: 'esp32-s3-waveshare', problems: [] }];
   for (let i = 0; i < 3; i++) { fireIntervals(); await tick(20); }
   ok('...and so does WLED', /Waveshare/.test(note.textContent), note.textContent);

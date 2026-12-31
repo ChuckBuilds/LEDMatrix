@@ -172,7 +172,7 @@ def test_the_network_is_the_typed_one_or_the_pages(client):
     post("192.168.1.5")
     assert client.searched == [("10.0.0.0/24", 4050)] + [("192.168.1.0/24", 4048)] * 2
     refused = post("localhost:5000")
-    assert refused.status_code == 400 and "Type any address" in refused.get_json()["message"]
+    assert refused.status_code == 400 and "any address of your home network" in refused.get_json()["message"]
 
 
 def test_one_search_at_a_time_and_a_failure_is_no_dead_end(client, monkeypatch):

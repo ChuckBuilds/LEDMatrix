@@ -28,6 +28,8 @@ CORE_CONFIG_KEYS = frozenset({
     'target_fps',
     'location',
     'display',
+    'displays',
+    'screens',
     'sync',
     'plugin_system',
     'fetch_service',

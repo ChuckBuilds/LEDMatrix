@@ -3,7 +3,8 @@ import pytest
 
 from src.common.scroll_config import configure, solve_crisp, speed_advice
 from src.frame_stream import devices, status
-from src.frame_stream.settings import MAX_FPS, network_output, network_scroll_step
+from src.display_layout import MAX_FPS
+from src.frame_stream.settings import network_output, network_scroll_step
 from test.test_network_output import config
 
 ROOT = devices.__file__.rsplit('/src/', 1)[0]

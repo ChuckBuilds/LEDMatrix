@@ -20,10 +20,13 @@ from web_interface.blueprints.api_v3 import (
 from src.common.path_safety import safe_path_component
 from src import display_watchdog
 from src.common import sync_manager as _sync
-from src.display_geometry import physical_size
+from src import display_layout
+from src.display_geometry import compose_pixel_mapper_config, physical_size
 from src.common.container import in_container
 from src.frame_stream import find, wled
-from src.frame_stream.settings import network_output, receiver_settings, whole_number
+from src.display_layout import read_screen
+from src.frame_stream.settings import (
+    is_network, network_output, receiver_settings, whole_number)
 from src.frame_stream.status import describe, read_status
 from src import error_aggregator as _errors
 from web_interface import display_preview, display_state
@@ -249,14 +252,10 @@ def get_network_display_status():
     now = _pkg.time.time()
     receiving = {address for address, seen in list(_wled_receiving.items())
                  if now - seen < _WLED_SEEN_SECONDS}
-    display = config.get('display') or {}
-    output = display.get('output')
+    displays = display_layout.for_form(config)['displays']
     data = {'role': role, **describe(
         role, read_status(), wled=receiving,
-        chosen=output.get('device') if isinstance(output, dict) else None)}
-    hardware = display.get('hardware') or {}
-    if hardware.get('pixel_mapper_config'):
-        data.pop('panels', None)  # with a mapper here, copying them would not be enough
+        chosen=displays[0].get('device') if len(displays) == 1 else None)}
     return jsonify({'status': 'success', 'data': data})
 #: When each WLED display last said that it receives a picture. The page asks
 #: them every 15 s, so that asking about the status doesn't have to.
@@ -276,20 +275,18 @@ def _network_displays(config):
         output = network_output(config)
         if output is None:
             return {}
+        displays = read_screen(config).displays
         width, height = physical_size(config)
-        if output.side_by_side:
-            width = sum(d.width for d in output.displays) if all(
-                d.width for d in output.displays) else width
-        parts = output.parts(width)
     except (TypeError, ValueError):
         return {}
-    panels = wled.panels_from(config)
-    found = {}
-    for display, (_, part) in zip(output.displays, parts):
-        fits = panels and part % panels.cols == 0
-        found[display.address] = (part, height, panels._replace(
-            chain_length=part // panels.cols) if fits else None)
-    return found
+    # Displays besides panels here are taken to have the same ones, unless they say.
+    hardware = (config.get('display') or {}).get('hardware') or {}
+    here = None if is_network(config) or compose_pixel_mapper_config(hardware) else (
+        whole_number(hardware.get('cols'), 1), whole_number(hardware.get('rows'), 1))
+    here = here if here and all(here) else None
+    parts = output.parts(width)
+    return {sent.address: (part, height, wled.panels_for(part, height, display.panel or here))
+            for sent, display, (_, part) in zip(output.displays, displays, parts)}
 
 
 _finding = threading.Lock()
@@ -316,7 +313,7 @@ def find_displays():
     network = find.home_network(data.get('address'), request.host.rsplit(':', 1)[0], _own_address())
     if network is None:
         return jsonify({'status': 'error', 'message':
-                        'Type any address of your home network as the display address, such as '
+                        'Add a display by hand with any address of your home network, such as '
                         '192.168.1.1, then search again.'}), 400
     if not _finding.acquire(blocking=False):
         return jsonify({'status': 'error', 'message': 'A search is already running.'}), 409

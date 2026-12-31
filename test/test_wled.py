@@ -175,10 +175,8 @@ def test_only_a_plain_address_is_asked(address):
         wled.look(address, 128, 32, WIDE)
 
 
-@pytest.mark.parametrize('hardware, panels', [
-    ({'rows': 32, 'cols': 64, 'chain_length': 2, 'parallel': 1}, WIDE),
-    ({'rows': 32, 'cols': 64, 'chain_length': 2, 'parallel': 1, 'orientation': '180'}, None),
-    ({'rows': 32, 'cols': 64, 'chain_length': 0, 'parallel': 1}, None),
-    ({'rows': 'x'}, None), ({}, None)])
-def test_the_panels_come_from_the_settings(hardware, panels):
-    assert wled.panels_from({'display': {'hardware': hardware}}) == panels
+@pytest.mark.parametrize('size, panel, panels', [
+    ((128, 32), (64, 32), WIDE), ((128, 32), None, None), ((128, 32), (96, 48), None),
+    ((128, 128), (64, 64), wled.Panels(64, 64, 2, 2))])
+def test_the_panels_come_from_the_size_of_one(size, panel, panels):
+    assert wled.panels_for(*size, panel) == panels
