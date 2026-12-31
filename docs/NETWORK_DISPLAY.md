@@ -149,9 +149,9 @@ machine, says how it is going:
 **Finding a display.** On the Display tab, **Find displays on my network** asks every
 address of one home network and lists the WLED panels and LEDMatrix displays that
 answer. It searches the network the page was opened on. For another one, such as a
-separate network for smart devices, first type an address of it as the display
-address: one whose first three numbers are the display's, such as 192.168.20.1 for
-192.168.20.57. LEDMatrix displays answer from the release after v3.10.0.
+separate network for smart devices, first add a display by hand with an address of
+it: one whose first three numbers are the display's, such as 192.168.20.1 for
+192.168.20.57. LEDMatrix displays answer from version 3.11.0.
 
 **Updates.** Everything is one project with one version number. Different versions
 usually work together, and the server's status line says when they differ:
@@ -173,11 +173,10 @@ quick and small enough for an original Pi Zero W. Use a Pi without LEDMatrix on
 it, connect over SSH, and run this with your server's address and your panels:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash -s -- --display-only --server 192.168.1.10 --rows 32 --cols 64 --chain-length 2 --hardware-mapping adafruit-hat
+curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | bash -s -- --display-only --server 192.168.1.10 --rows 32 --cols 64 --chain-length 2 --hardware-mapping adafruit-hat
 ```
 
-(`LEDMATRIX_CHANNEL=beta` is needed until a release after v3.10.0.) It takes a
-few minutes, or up to half an hour on a Pi Zero W, and ends with the Pi's
+It takes a few minutes, or up to half an hour on a Pi Zero W, and ends with the Pi's
 address, which the server needs. The display then starts by itself whenever the
 Pi does.
 

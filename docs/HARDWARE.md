@@ -140,7 +140,7 @@ That is a nuisance, not a danger, with a supply that protects itself against ove
 those of known brands do. Lowering the brightness helps a lot.
 
 If you are buying anyway, buy "always enough". If you already have a smaller one, try it. The
-**Display** tab works this out for your panels and brightness (from the release after v3.10.0).
+**Display** tab works this out for your panels and brightness.
 
 A panel 128 dots wide counts as two, one 256 wide as four. If a panel's maker states its maximum, use that instead
 of 4 A. For a Pi 5, count 5 A instead of 2 A (and 1.5 A more

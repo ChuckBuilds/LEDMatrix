@@ -116,8 +116,7 @@ safely.
 <summary>The newest features, before they are released (beta)</summary>
 
 The line above installs the newest release (the **stable** channel). The **beta** channel
-follows the newest code. You need it for a server or an ESP32 until the release after
-v3.10.0:
+follows the newest code, with features and mistakes that no release has yet:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ChuckBuilds/LEDMatrix/main/scripts/install/one-shot-install.sh | LEDMATRIX_CHANNEL=beta bash

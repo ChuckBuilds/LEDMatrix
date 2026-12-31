@@ -144,7 +144,7 @@ Read by `src/frame_stream/settings.py`.
 | `type` | `"panels"`, default, `"network"` or `"panels_and_network"` | Panels wired to this device, network displays, or both. With both, the panels set the pace, and `chain` continues the picture on them, to the right of the panels |
 | `scroll_step` | int, not set | Most pixels a scroll moves per frame of the fastest display, 1–6. Not set: 2 below 40 frames per second, otherwise as with panels. Only for `type` `network` |
 
-Settings written by a version between 3.10.0 and 3.11.0 have the address and the
+Settings written by the beta channel before 3.11.0 have the address and the
 other displays here. They are still read, and saving the Display tab moves them.
 
 ## `displays` and `screens`

@@ -226,7 +226,7 @@ Some plugins also offer a `vegas_mode` setting of their own (`scroll`,
 `fixed` or `static`). It still works — `static` pauses, the other two scroll
 — but `vegas_participation` takes precedence, and `fixed` has never done
 anything different from `scroll`. The old `vegas_panel_count` setting never
-had an effect and is deprecated (removed in 3.11.0).
+had an effect and is deprecated (removed in 3.12.0).
 
 ---
 

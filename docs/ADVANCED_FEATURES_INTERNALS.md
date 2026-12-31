@@ -52,7 +52,7 @@ behaviour: `get_vegas_display_mode()` returning `VegasDisplayMode.STATIC`
 pauses, `get_vegas_content_type()` returning `'none'` excludes, and
 everything else scrolls. `get_supported_vegas_modes()`,
 `get_vegas_segment_width()` and the SCROLL / FIXED_SEGMENT distinction are
-deprecated (removed in 3.11.0): Vegas never read them.
+deprecated (removed in 3.12.0): Vegas never read them.
 
 ### Content Rendering Guidelines
 
