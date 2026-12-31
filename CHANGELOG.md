@@ -101,6 +101,7 @@ and still warn. The warnings, docs and `VEGAS_LEGACY_REMOVAL` now say 3.12.0.
 - The web address shown on the panels and at the end of the installation is always an
   IPv4 one (#836).
 - Web UI Info no longer logs an error every second while there is no display.
+- On Unraid, the Docker image can save the team logos it downloads.
 - The one-shot installer renames an existing `~/LEDMatrix` that has no git data, such
   as one made from a ZIP file, instead of deleting it with its settings (#835).
 - Multi-display sync: **Follower Position** is now shown on the leader too. Each

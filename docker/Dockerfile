@@ -19,13 +19,15 @@ RUN pip install --no-cache-dir -r requirements.txt -r web_interface/requirements
 COPY --chown=ledmatrix:ledmatrix . .
 
 # What has to outlive the container lives in /data. The supervisor copies the
-# bundled part there on every start.
+# bundled part there on every start. Downloaded logos go into assets/ and are
+# fetched again after an update; Unraid runs this as another user than ours.
 RUN set -e; mkdir -p docker/bundled /data /var/cache; \
     keep() { mkdir -p "$2"; mv "$2" "docker/bundled/$1"; ln -s "/data/$1" "$2"; }; \
     keep config config; keep plugins plugin-repos; keep fonts assets/fonts; \
     keep uploads assets/plugins; keep starlark-apps starlark-apps; keep bin bin; keep data data; \
     ln -s /data/cache /var/cache/ledmatrix; \
     mkdir -m 1777 /run/ledmatrix; \
+    find assets -type d -exec chmod a+w {} +; \
     chmod 755 docker/supervisor.py scripts/download_pixlet.sh; \
     for tool in sudo systemctl journalctl; do ln -s /app/docker/supervisor.py "/usr/local/bin/$tool"; done; \
     chown -h ledmatrix:ledmatrix /app /data docker/bundled

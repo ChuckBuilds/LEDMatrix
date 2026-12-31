@@ -57,6 +57,8 @@ jobs:
             curl -fs -o /dev/null "localhost:${system#*:}/" || { docker logs "$name"; exit 1; }
             docker exec "$name" systemctl is-active ledmatrix || { docker logs "$name"; exit 1; }
           done
+          # Downloaded logos are saved there.
+          docker exec unraid touch /app/assets/sports/nfl_logos/try /app/assets/stocks/ticker_icons/try
 
   publish:
     name: Publish to ghcr.io
