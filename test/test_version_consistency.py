@@ -25,6 +25,8 @@ versions the *plugin API*, which moves independently of the core version.
 """
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -110,3 +112,21 @@ def test_heading_pattern_is_strict_about_digits_and_whitespace():
     # Arabic-Indic digits parse via int() but are not our version format.
     assert HEADING.findall("## ٣.٢.٠\n") == []
     assert SEMVER.match("٣.٢.٠") is None
+
+
+def _check_release(tag):
+    return subprocess.run([sys.executable, "scripts/check_release_version.py", tag],
+                          cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
+
+
+def test_a_test_release_is_checked_as_the_version_it_is_for():
+    for tag in (f"v{src.__version__}", f"v{src.__version__}-rc1"):
+        assert _check_release(tag).returncode == 0, tag
+    for tag in ("v0.0.1-rc1", f"v{src.__version__}-beta", f"v{src.__version__}-rc"):
+        assert _check_release(tag).returncode == 1, tag
+
+
+def test_the_web_interface_knows_its_version_without_a_repository(tmp_path):
+    """As in the Docker image, which has no .git."""
+    api = pytest.importorskip("web_interface.blueprints.api_v3")
+    assert api.get_git_version(tmp_path) == f"v{src.__version__}"
