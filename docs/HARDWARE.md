@@ -8,7 +8,7 @@ What to buy, and what to know about each part. Putting it together is in
 
 ## Shopping list
 
-Links to amzn.to are affiliate links: **as an Amazon Associate, ChuckBuilds earns from
+Links to amzn.to and link.amazon are affiliate links: **as an Amazon Associate, ChuckBuilds earns from
 qualifying purchases**, at no extra cost to you. The other links are ordinary ones.
 
 ### Complete sets
@@ -33,7 +33,7 @@ qualifying purchases**, at no extra cost to you. The other links are ordinary on
 | Raspberry Pi 3B or 3B+ | Works with [less memory](LOW_MEMORY_BOARDS.md) | Yes |
 | Raspberry Pi Zero 2 W | Few plugins at a time, or as a display only | Should work |
 | Raspberry Pi Zero W (original) | [Display only](NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture), with a server | Yes |
-| [Waveshare ESP32-S3-RGB-Matrix](https://www.waveshare.com/esp32-s3-rgb-matrix.htm) | Has the HUB75 socket: needs no Bonnet. [Set it up with WLED](WLED.md) | Yes |
+| [Waveshare ESP32-S3-RGB-Matrix](https://link.amazon/B019obkXA) ([maker's page](https://www.waveshare.com/esp32-s3-rgb-matrix.htm)) | Has the HUB75 socket: needs no Bonnet. [Set it up with WLED](WLED.md) | Yes |
 | [Adafruit MatrixPortal S3](https://www.adafruit.com/product/5778) | The same, on WLED's list of boards | No |
 
 A Zero or Zero 2 needs its pins soldered on: buy the version "with headers".
@@ -162,7 +162,7 @@ whether the Pi gets enough power.
 
 | Part | Good to know |
 |---|---|
-| Micro-SD card, 16 GB or larger | From a known brand; cheap ones fail early |
+| [Micro-SD card](https://link.amazon/B04A5VkEK), 16 GB or larger | From a known brand; cheap ones fail early |
 | Ribbon and power cables | Come with most panels |
 | Stand | 3D print [one of these](#mounts-and-stands), with [these screws](https://amzn.to/4mFwNJp) |
 
