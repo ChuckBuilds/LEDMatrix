@@ -140,12 +140,7 @@ You can also [install by hand](docs/OPERATIONS.md#installing-by-hand).
 3. Point the two at each other and check the picture:
    [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
 
-**Until the next release** (after v3.10.0), both halves need the beta:
-
-- The Pi: on the General tab, set **Update Channel** to Beta, save, and choose
-  **Update Code** on the Overview tab. For a new Pi, use the
-  [beta install command](docs/GETTING_STARTED.md#5-install-ledmatrix) instead.
-- The server: [build the Docker image yourself](docs/DOCKER.md#build-it-yourself).
+Both need LEDMatrix 3.11.0 or newer.
 
 ## Make your own plugin
 

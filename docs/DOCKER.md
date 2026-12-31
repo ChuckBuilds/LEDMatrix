@@ -1,7 +1,7 @@
 # LEDMatrix in Docker
 
-Beta. The image is published from the first release that includes it. Until then,
-or to try a branch, [build it yourself](#build-it-yourself).
+Beta, from LEDMatrix 3.11.0. To try newer code, [build the image
+yourself](#build-it-yourself).
 
 The Docker image runs your plugins and the web interface on a PC, NAS or
 home server, and sends the picture to a Pi with panels
@@ -19,7 +19,7 @@ The image is built for PCs (amd64) and 64-bit ARM such as a Raspberry Pi.
 | Unraid | [Use the template](#unraid) |
 | Proxmox VE | [Run one command](#proxmox-ve) |
 
-All of them run the same image, and need a release that includes it. With the last
+All of them run the same image. With the last
 three, prepare the display first (step 1 below) and go on with steps 3 and 4
 afterwards.
 

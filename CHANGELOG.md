@@ -19,116 +19,58 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
-### Fixed: a restart during a plugin installation
-- A plugin from the store is put in place only when all its files have arrived.
-  A restart or power cut half-way used to leave one with files missing.
+## 3.11.0
+
+LEDMatrix on a server. The plugins and the web interface can run on a PC, NAS or
+home server, and the picture goes over the network to a Raspberry Pi or an ESP32
+board (#817 to #831, #840 to #847). All of it is beta, and off unless you turn it on:
+a Pi with its own panels works as before. Plus plugins from a ZIP file (#838), a hint
+for the power supply (#845) and new guides (#833 to #839, #843).
+
+### Added: the server (beta)
+- **Docker image** `ghcr.io/chuckbuilds/ledmatrix`, for PCs and 64-bit ARM. Settings,
+  plugins and uploads live in one volume. See [docs/DOCKER.md](docs/DOCKER.md).
+- The same image as a [Home Assistant app](https://github.com/ChuckBuilds/home-assistant-apps),
+  an [Unraid template](https://github.com/ChuckBuilds/unraid-templates) and a Proxmox
+  script. The web interface says how to update on the system it runs on, and hides what
+  only matters on a Pi.
+- `docker/compose.two-displays.yaml`: displays of different sizes, or with different
+  plugins, from one server.
+- New module: `src.common.container` (whether we run from that image).
+
+### Added: network displays (beta)
+- **Network Display** on the Display tab: run the plugins on this device's panels, send
+  the picture to other displays, do both, or show the picture of another LEDMatrix. It
+  says whether the picture arrives. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+- **Up to 16 displays**, each with a name, a size and its own frames per second. They
+  show the same picture, or one wide picture in the order of the list. For now, the same
+  picture needs displays of the same size, and one wide picture the same height;
+  [docs/DISPLAY_LAYOUTS.md](docs/DISPLAY_LAYOUTS.md) is the plan for the rest.
+- **Find displays on my network** adds the ones that answer.
+- **Device with the panels** fills in settings that suit a Raspberry Pi (Zero to 5) or an
+  ESP32-S3 with WLED, and says which ones have been tested. Adding a device is one entry
+  in `src/frame_stream/devices.py`.
+- **ESP32 boards with WLED**: the Display tab shows their state, and corrects settings
+  that don't suit LEDMatrix on request. See [docs/WLED.md](docs/WLED.md).
+- **Display-only installation**: `one-shot-install.sh --display-only --server ADDRESS`
+  makes a Pi a network display and nothing else. Small enough for an original Pi Zero W.
+- `scripts/stream_test.py` and `scripts/panel_receiver.py` measure how well the network
+  carries the picture.
+- New settings: `display.output`, `display.receiver`, `displays` and `screens`. Below 40
+  frames per second, scrolling text moves at most 2 pixels at a time, also on panels with
+  a refresh limit that low.
+- New modules: `src.display_layout` and `src.frame_stream`. New routes under
+  `/api/v3/display`: `network`, `find` and `wled`.
+- The panel library no longer spins between refreshes on a Pi with one core, where it
+  left no time for anything else
+  (`patches/rpi-rgb-led-matrix/0002-single-core-sleep.patch`). Other boards are unchanged.
 
 ### Added: which power supply you need
 - The Display tab says which 5 V supply is always enough for your panels, and what
-  ordinary screens use at your brightness. [docs/HARDWARE.md](docs/HARDWARE.md#power)
-  explains the numbers, and when a smaller one will do.
-  Each network display in the list has its own.
-
-### Added: a network display stream test
-- `scripts/stream_test.py` sends a moving test pattern from any computer and
-  `scripts/panel_receiver.py` shows it on a Pi's panel, counting lost and late
-  frames. The first step towards running LEDMatrix on a server; the display
-  service is unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
-- New module: `src.frame_stream.ddp` (pictures to DDP packets and back).
-
-### Added: starting settings for each kind of display
-- **Device with the panels** on the Display tab fills in settings that suit a
-  Raspberry Pi (Zero to 5) or an ESP32-S3 with WLED, and says which ones have been
-  tested. The list is `src/frame_stream/devices.py`; adding a device is one entry.
-- On a Pi, the Display tab says which GPIO slowdown is usual for that model, and
-  that a first Pi Zero is better used as the display of another LEDMatrix.
-- **Find displays on my network**, in the Display tab, lists the WLED panels and
-  LEDMatrix displays that answer and fills in the one you choose.
-- `docker/compose.two-displays.yaml`: displays of different sizes, or with
-  different plugins, from one server.
-- `display.output.scroll_step`: how far scrolling text moves per frame. Below 40
-  frames per second it now moves at most 2 pixels at a time, also on panels with a
-  refresh limit that low.
-
-### Added: the server on Home Assistant, Unraid and Proxmox
-- A Home Assistant app, an Unraid template and a script that creates a Proxmox
-  container, all with the same Docker image. See
-  [docs/DOCKER.md](docs/DOCKER.md#choose-how-to-install-it).
-- The web interface says how to update on the system it runs on.
-
-### Added: ESP32 boards with WLED as displays
-- [docs/WLED.md](docs/WLED.md): setup guide. The Display tab shows a WLED
-  display's state and corrects settings that don't suit LEDMatrix on request.
-- `display.output.type: "panels_and_network"`: a Pi's own panels and network
-  displays together, as copies or as one wide picture.
-- Settings that only matter for panels on this device are hidden without them, and
-  in Docker the CPU and memory shown are the container's own.
-- New module: `src.frame_stream.wled`.
-
-### Added: several network displays
-- One server can send its picture to up to 16 displays: the same picture on each,
-  or one wide picture across displays side by side. Each has its own name, size and
-  frame rate, and arrows in the list on the Display tab change their order.
-- New settings `displays` and `screens`, module `src.display_layout`. Addresses in
-  `display.output` from before are still read.
-- Displays of different sizes together are planned:
-  [docs/DISPLAY_LAYOUTS.md](docs/DISPLAY_LAYOUTS.md).
-  See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#several-displays).
-
-### Added: display-only installation
-- `one-shot-install.sh --display-only --server ADDRESS` makes a Pi a network
-  display and nothing else: no plugins, no web interface. Small enough for an
-  original Pi Zero W. `scripts/install/install_display.sh` changes its settings
-  later. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#a-pi-that-only-shows-the-picture).
-- The panel library no longer spins between refreshes on a Pi with one core,
-  where it left no time for anything else
-  (`patches/rpi-rgb-led-matrix/0002-single-core-sleep.patch`). Other boards are
-  unchanged.
-
-### Added: easier pairing of a server and a network display
-- "No signal" on the display also shows its address, for the server's settings.
-- When the size entered for a display is wrong, the server's Display tab offers the
-  size the display says it has.
-- A device that sends its picture can save any panel layout; the limits of its
-  own hardware mapping no longer apply to it.
-
-### Added: network display settings in the web interface
-- Display tab: choose whether a device runs plugins on its own panels, sends the
-  picture to a network display, or shows another LEDMatrix's picture, and see
-  whether it works, including a panel size mismatch.
-- In Docker, WiFi setup, power buttons and in-place updates are hidden.
-- New: `GET /api/v3/display/network`, module `src.frame_stream.status`.
-
-### Security
-- `urllib3` 2.8.0 and `werkzeug` 3.1.9 are now the oldest versions accepted: they
-  fix published vulnerabilities.
-
-### Added: Docker image (beta)
-- `docker/` builds an image that runs the plugins and the web interface on a PC,
-  NAS or home server and sends the picture to a network display. Settings,
-  plugins and uploads live in one volume. Releases publish it as
-  `ghcr.io/chuckbuilds/ledmatrix`. See [docs/DOCKER.md](docs/DOCKER.md).
-- New module: `src.common.container` (whether we run from that image).
-
-### Fixed: plugins after an update of the Docker image
-- With SELinux (Fedora, Red Hat), plugins installed from the store could not be
-  read any more once the container was replaced. Temporary files are now kept on
-  the volume.
-- One plugin folder that can't be read no longer stops all the other plugins.
-
-### Added: a Pi that shows another LEDMatrix's picture
-- `display.receiver` in `config.json` makes the display service show the picture
-  a server sends, instead of running plugins: from boot, with "No signal" while
-  there is none, and picking up again by itself. It reports its panel's size and
-  what arrived to the server, which logs a size mismatch. Off by default.
-- `scripts/panel_receiver.py` remains for trying a stream by hand.
-
-### Added: network output
-- `display.output` in `config.json` makes the display service send its picture
-  to a network display instead of driving panels, on a machine that needs no
-  panel library. Plugins need no changes: the canvas, scrolling and web preview
-  work as before, paced by `display.output.fps`. The default, `"panels"`, is
-  unchanged. See [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md).
+  ordinary screens use at your brightness. Each network display in the list has its own.
+  [docs/HARDWARE.md](docs/HARDWARE.md#power) explains the numbers, and when a smaller one
+  will do.
+- On a Pi, it also says which GPIO slowdown is usual for that model.
 
 ### Added: install a plugin from a ZIP file
 - **Plugin Manager → Install from GitHub → Install a Plugin from a ZIP File** takes
@@ -138,16 +80,33 @@ accepts both, but the store flags the old spelling as deprecated
 - New route: `POST /api/v3/plugins/install-from-zip`.
 - New module: `src.plugin_system.plugin_zip`.
 
-### Fixed: small problems found while checking the documentation
+### Added: guides
+- A shorter README, one guide for each topic, a guide to
+  [building your first display](docs/GETTING_STARTED.md) with a shopping list, and a wiki
+  made from them.
 
+### Changed: deprecated APIs are removed in 3.12.0, not 3.11.0
+The 45 methods and the Vegas settings marked for removal in 3.11.0 still work
+and still warn. The warnings, docs and `VEGAS_LEGACY_REMOVAL` now say 3.12.0.
+
+### Security
+- `urllib3` 2.8.0 and `werkzeug` 3.1.9 are now the oldest versions accepted: they
+  fix published vulnerabilities (#832).
+
+### Fixed
+- A plugin from the store is put in place only when all its files have arrived. A
+  restart or power cut half-way used to leave one with files missing (#829).
+- One plugin folder that can't be read no longer stops all the other plugins (#828).
+- The web address shown on the panels and at the end of the installation is always an
+  IPv4 one (#836).
+- The one-shot installer renames an existing `~/LEDMatrix` that has no git data, such
+  as one made from a ZIP file, instead of deleting it with its settings (#835).
 - Multi-display sync: **Follower Position** is now shown on the leader too. Each
-  device uses its own copy, and the leader's could not be set.
+  device uses its own copy, and the leader's could not be set (#835).
 - Starlark: Force Render drew at the smallest size when **Magnify** was 0
-  (automatic).
-- The one-shot installer renames an existing `~/LEDMatrix` that has no git data,
-  such as one made from a ZIP file, instead of deleting it with its settings.
+  (automatic) (#835).
 - Plugin check: a plugin that says it has nothing to show no longer fails for
-  leaving a large panel empty.
+  leaving a large panel empty (#835).
 
 ## 3.10.0
 
