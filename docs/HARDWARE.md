@@ -224,8 +224,9 @@ or
 <img width="1363" height="703" alt="image" src="https://github.com/user-attachments/assets/0e833721-1690-4446-a6a9-7c48eed7a633" />
 
 **"8" or "16"?** The Adafruit Bonnet has three pads: E in the middle, "8" and "16" beside it.
-Nearly every panel we know of needs **E joined to "8"**. Join only those two: all three
-together don't work. Still a split picture after soldering to "16"? Change it to "8".
+The panels we know of need **E joined to "8"**, but some others need "16". If your panel's
+guide shows its pins, look which one is E: pin 8 or pin 16. Otherwise start with "8". Join
+only two pads: all three together don't work.
 
 How to set addressable E line on various HATs:
 

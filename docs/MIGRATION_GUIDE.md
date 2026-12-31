@@ -8,9 +8,9 @@ Before version 3.0 (December 2025), everything was built in. If your web interfa
 **Plugin Manager** tab, you have such a version. Its settings for sports, weather and so on
 don't fit the plugins, so install afresh and keep the old folder to look things up:
 
-1. Write down your panel settings: rows, columns, chain length, hardware mapping, GPIO
-   slowdown, and whatever you changed against flicker. They are in the old `config.json`
-   under `display`.
+1. Write down your panel settings: rows, columns, chain length, parallel, hardware mapping,
+   GPIO slowdown, and whatever you changed against flicker. They are in the old
+   `config.json` under `display`. If the display goes off at night, note `schedule` too.
 2. Connect over SSH, stop the old version and rename its folder:
 
    ```bash
@@ -19,7 +19,7 @@ don't fit the plugins, so install afresh and keep the old folder to look things 
    ```
 
 3. Run the [installer](GETTING_STARTED.md#5-install-ledmatrix).
-4. Enter your panel settings on the **Display** tab, and
+4. Enter your panel settings on the **Display** tab and your hours on the **Schedule** tab, and
    [add the plugins](GETTING_STARTED.md#7-add-plugins) you want. Your old API keys are in
    `~/LEDMatrix-old/config/config_secrets.json`.
 5. When everything works: `sudo rm -rf ~/LEDMatrix-old`

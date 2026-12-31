@@ -28,7 +28,7 @@ Service** on the **Overview** tab.
 | The top and bottom halves show the same, or every other part is missing, on a 64 row panel | The panel needs the **E line**: solder the E jumper on the HAT (see the panel's or HAT's guide) |
 | The bottom half of a 64x32 panel stays black | [Only the top half lights up](#only-the-top-half-of-a-64x32-panel-lights-up) |
 | Scrambled in a repeating pattern | **Multiplexing**, then **Row Address Type**. Most indoor panels use 0 for both |
-| While text scrolls, the top half of the picture is shifted sideways | Set **Scan Mode** to 1 |
+| While text scrolls, the top half of the picture is shifted sideways | Update LEDMatrix first: newer versions correct this for most layouts. If it stays, set **Scan Mode** to 1, which can make moving edges look grainy |
 | Wrong colours | **LED RGB Sequence**, for example `RBG` or `BGR` |
 | Flicker, or scrolling that stutters | [Step by step](#flicker-and-stutter-step-by-step) |
 | Dim, or it restarts on bright pictures | The power supply is too weak. Count [4 A for each panel and 2 A for the Pi](HARDWARE.md#power) |
@@ -526,7 +526,7 @@ commit, then switches to releases on its own.
 | Message | Cause |
 |---|---|
 | `you need to resolve your current index first`, `needs merge` or `unmerged files` | An earlier update stopped halfway, because a file of LEDMatrix itself had been changed on the Pi. Every update fails until this is cleared |
-| `not a git repository` | Over SSH: you aren't in the LEDMatrix folder. Type `cd ~/LEDMatrix` first. If it still says so, that folder was copied from a ZIP file: run the [installer](GETTING_STARTED.md#5-install-ledmatrix), which keeps the old folder under another name |
+| `not a git repository` | Over SSH: you aren't in the LEDMatrix folder. Type `cd ~/LEDMatrix` first. If it still says so, that folder was copied from a ZIP file: run the [installer](GETTING_STARTED.md#5-install-ledmatrix), which keeps the old folder as `LEDMatrix.old-` and the date. Your `config.json` and `config_secrets.json` are in its `config` folder: copy them into the new one, or, from a version without plugins, [start here](MIGRATION_GUIDE.md#from-a-version-without-plugins) |
 
 To clear a half-finished update, connect over SSH. Your settings and API keys are not
 affected: git doesn't manage them. **Changes you made to LEDMatrix's own files are undone**;
@@ -534,12 +534,21 @@ the second line saves what it can of them in your home folder.
 
 ```bash
 cd ~/LEDMatrix
-git diff > ~/my-ledmatrix-changes.txt
+git diff HEAD > ~/my-ledmatrix-changes.txt
 git rebase --abort      # "no rebase in progress" is fine
 git reset --hard
 ```
 
-Then click **Update Code** again.
+Then click **Update Code** again. If it stops the same way, this copy has commits of its own.
+Keep them on a separate branch and go to the newest code:
+
+```bash
+cd ~/LEDMatrix
+git rebase --abort
+git branch my-ledmatrix-changes
+git fetch origin
+git reset --hard origin/main
+```
 
 ---
 
