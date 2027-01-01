@@ -509,8 +509,8 @@ things keep that from being seen, both automatic and without a setting:
   frames back a little longer than the slowest of the last 30 seconds took: 0.08 seconds
   on a good network, 0.5 at most. `delay_ms` in the status is the delay in use.
   Displays that show one wide picture side by side all use the longest that one of them
-  needs (`needs_ms`), or scrolling text would jump where they meet. With a WLED display
-  among them, which can't wait, it stays at 0.08 seconds.
+  needs (`needs_ms`), or scrolling text would jump where they meet. WLED can't wait, so the
+  server sends it its part that much later.
 
 Measured on a Pi 4 whose Wi-Fi paused for 0.3 seconds every 1.3 seconds, with a 192x48
 picture at 50 frames per second:

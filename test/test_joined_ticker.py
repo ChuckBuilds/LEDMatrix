@@ -1,4 +1,5 @@
 """One ticker across displays of different heights (src/vegas_mode/joined.py)."""
+import contextlib
 import json
 import socket
 import time
@@ -13,7 +14,7 @@ from src.copies.identity import COPY_ENV
 from src.display_geometry import physical_size
 from src.display_manager import DisplayManager
 from src.frame_stream import network_matrix, status
-from src.frame_stream.ddp import FrameAssembler
+from src.frame_stream.ddp import FrameAssembler, status_query
 from src.frame_stream.settings import (
     is_joined, joined_size, network_fps, network_output, other_sizes)
 from src.vegas_mode import joined
@@ -197,6 +198,37 @@ def test_one_process_sends_the_ticker_and_each_its_own_pictures(pair, monkeypatc
         matrix.end_wide()
         guest.latest()
         assert guest.latest() is None and ours.latest() == RED
+    finally:
+        matrix.close()
+
+
+def test_a_display_that_cannot_wait_is_sent_its_part_later(pair, monkeypatch):
+    monkeypatch.setattr(network_matrix, "write_status", lambda s: None)
+    monkeypatch.setattr(network_matrix.NetworkMatrix, "_common_delay", lambda self, now: 200)
+    ours, guest = pair
+    matrix = matrix_for(pair)
+    try:
+        time.sleep(0.4)  # looked up, and sent the first picture
+        found = {}
+        first, second = matrix._displays
+        second.answer = {"version": "3.11.0"}  # holds pictures back for 0.08 s itself
+        for one in pair:
+            one.sock.setblocking(False)
+            with contextlib.suppress(BlockingIOError):
+                while one.sock.recv(2048):
+                    pass
+        matrix.show_wide(Image.new("RGB", (160, 80), BLUE))
+        began = time.monotonic()
+        swap(matrix, RED)
+        while len(found) < 2 and time.monotonic() < began + 2:
+            for one in pair:
+                try:
+                    if one.sock.recv(2048) != status_query():
+                        found.setdefault(one, time.monotonic() - began)
+                except BlockingIOError:
+                    time.sleep(0.001)
+        assert found[ours] == pytest.approx(0.2, abs=0.06)
+        assert found[guest] == pytest.approx(0.12, abs=0.06)
     finally:
         matrix.close()
 

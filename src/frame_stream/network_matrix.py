@@ -5,6 +5,8 @@ render loop the way a panel's refresh does, at the configured frame rate, so
 scrolling (whole pixels per frame) needs no special case.
 """
 
+import heapq
+import itertools
 import socket
 import threading
 import time
@@ -86,6 +88,7 @@ class _Display:
         self.passed = 0  # frames since the last one it was sent
         self.behind = False  # it doesn't have the newest picture
         self.last_sent = 0.0
+        self.later_due = 0.0  # of the last frame that waits for its time
         self.target: Optional[Tuple[str, int]] = None
         self.problem: Optional[str] = None
         self.answer: Optional[Dict[str, Any]] = None  # its last status
@@ -97,6 +100,13 @@ class _Display:
         self.behind = (self.passed < self.every
                        and now - self.last_sent < 1.5 * self.period)
         return not self.behind
+
+    @property
+    def own_delay_ms(self) -> int:
+        """How long it holds a picture back that isn't compressed: LEDMatrix does for a
+        moment, and WLED and others show it at once."""
+        answer = self.answer or {}
+        return packed.LEAST_DELAY_MS if 'version' in answer else 0
 
     def report(self, problem: Optional[str]) -> None:
         """Log a problem when it starts and when it is over, not every frame."""
@@ -163,6 +173,9 @@ class NetworkMatrix:
         self._wide: Optional[Image.Image] = None
         self._wide_here = False  # our own displays show their part of it, too
         self._muted = self._unmuting = False
+        # For displays that can't wait themselves: a heap of when to send what.
+        self._later: List[Tuple[float, int, _Display, List[bytes]]] = []
+        self._later_number = itertools.count()
         self._front = NetworkCanvas(width, height)
         self._lut: Optional[List[int]] = None
         self._brightness = 100
@@ -172,7 +185,9 @@ class NetworkMatrix:
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # A full send buffer drops packets rather than stalling the render loop.
         self._socket.setblocking(False)
-        self._lock = threading.Lock()  # the front canvas, numbering and socket
+        self._lock = threading.Lock()  # the front canvas, numbering, socket and _later
+        self._more_later = threading.Event()
+        self._later_thread: Optional[threading.Thread] = None
         self._closing = threading.Event()
         self._thread = threading.Thread(
             target=self._keep_alive, name='network-display', daemon=True)
@@ -234,6 +249,7 @@ class NetworkMatrix:
         with self._lock:
             self._wide = self._next_wide = None
             self._wide_here = False
+            self._later.clear()
 
     def mute(self, muted: bool) -> None:
         """Send nothing: another process sends to our displays. After that, begin with the
@@ -277,7 +293,9 @@ class NetworkMatrix:
         if self._closing.is_set():
             return
         self._closing.set()
+        self._more_later.set()
         with self._lock:
+            self._later.clear()
             self._send(self._displays)
             self._socket.close()
 
@@ -313,15 +331,49 @@ class NetworkMatrix:
                 packets = display.packer.packets(smaller[box], now, delay_ms)
             else:
                 packets = display.packetizer.packets(pictures[box])
-            try:
-                for packet in packets:
-                    self._socket.sendto(packet, target)
-            except BlockingIOError:
-                continue
-            except OSError as exc:
-                display.report(f"could not send: {exc}")
-                continue
-            display.report(None)
+                wait = (delay_ms - display.own_delay_ms) / 1000
+                if wait > 0 and not self._closing.is_set():
+                    self._send_later(now + wait, display, packets)
+                    continue
+            self._send_packets(display, target, packets)
+
+    def _send_packets(self, display: _Display, target: Tuple[str, int],
+                      packets: List[bytes]) -> None:
+        try:
+            for packet in packets:
+                self._socket.sendto(packet, target)
+        except BlockingIOError:
+            return
+        except OSError as exc:
+            display.report(f"could not send: {exc}")
+            return
+        display.report(None)
+
+    def _send_later(self, due: float, display: _Display, packets: List[bytes]) -> None:
+        """The caller holds the lock."""
+        display.later_due = max(due, display.later_due)  # in order, also when the delay shrinks
+        heapq.heappush(self._later, (display.later_due, next(self._later_number), display, packets))
+        self._more_later.set()
+        if self._later_thread is None:
+            self._later_thread = threading.Thread(
+                target=self._keep_sending_later, name='network-display-later', daemon=True)
+            self._later_thread.start()
+
+    def _keep_sending_later(self) -> None:
+        while not self._closing.is_set():
+            with self._lock:
+                now = time.monotonic()
+                while self._later and self._later[0][0] <= now and not self._closing.is_set():
+                    _, _, display, packets = heapq.heappop(self._later)
+                    if display.target is not None:
+                        self._send_packets(display, display.target, packets)
+                wait = self._later[0][0] - now if self._later else None
+                if wait is None:
+                    self._more_later.clear()
+            if wait is None:
+                self._more_later.wait()
+            else:
+                time.sleep(wait)
 
     def _ask_guests(self) -> None:
         """How they are: they have been answering another process until now."""
@@ -334,16 +386,15 @@ class NetworkMatrix:
     def _common_delay(self, now: float) -> int:
         """The delay for all parts of a wide picture, in milliseconds; 0 leaves it to them.
 
-        Or what scrolls from one display to the next would jump there. It is the one
-        that the display with the worst network needs; the shortest if there is a
-        display that can't delay, such as WLED.
+        Or what scrolls from one display to the next would jump there. It is the one that
+        the display with the worst network needs. Those that can't wait themselves, such
+        as WLED, are sent their part that much later.
         """
         displays = [d for d in self._displays if self._wide is not None or not d.guest]
         if len(displays) < 2 or (displays[0].whole and not self._wide_here):
             return 0
-        if any(now >= display.packed_until for display in displays):
-            return packed.LEAST_DELAY_MS
-        return max(packed.LEAST_DELAY_MS, *(display.needs_ms for display in displays))
+        return max([packed.LEAST_DELAY_MS] + [
+            display.needs_ms for display in displays if now < display.packed_until])
 
     def _read_answers(self) -> None:
         """Take in what displays say about themselves; the caller holds the lock.
