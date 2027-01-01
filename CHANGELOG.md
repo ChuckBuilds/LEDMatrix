@@ -19,6 +19,12 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Fixed
+
+- The WiFi monitor no longer makes the Pi scan for networks while it checks the
+  connection. Each scan interrupted WiFi for a few seconds, about once a minute,
+  which a display fed over the network showed as stuttering.
+
 ## 3.11.0
 
 LEDMatrix on a server. The plugins and the web interface can run on a PC, NAS or
