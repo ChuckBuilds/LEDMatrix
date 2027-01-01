@@ -1,7 +1,7 @@
 # Several displays of different sizes (design)
 
-**Status, 2026-12-31: steps 1 and 2 [of 4](#in-what-order) are built**: the list of
-displays, and `mirror` across different sizes. What works today is in [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#several-displays).
+**Status, 2027-01-01: steps 1 to 3 [of 4](#in-what-order) are built**: the list of
+displays, `mirror` across different sizes, and one scroll across different heights. What works today is in [NETWORK_DISPLAY.md](NETWORK_DISPLAY.md#several-displays).
 
 The goal: one LEDMatrix server drives any mix of displays. They can continue one
 another's scroll, show the same thing, or each have plugins of their own, whatever
@@ -76,28 +76,31 @@ The copies share the cache of downloaded data. With one after another, the first
 updates took 6.5 s for 49 plugins together, and those of the second and third size about 1 s
 each. Drawing took under 1 s for each size. This was on a desktop PC.
 
-## Chain: one timeline in millimetres
+## Chain: one strip, drawn at every height
 
-Each display is a window on one long strip, measured in millimetres rather than pixels:
+Each display is a window on one long strip. The strip exists once for every height, all
+of them as wide and at the same position (`src/vegas_mode/joined.py`):
 
-```text
-pixel on this display = (start of the item - distance scrolled - left edge of the display) / pitch
-```
-
-- **An item starts at the same place on every display**, drawn at that display's height.
-- **Its slot is as wide as its widest version**, so nothing overlaps. Smaller displays
-  have a larger gap after it.
+- **An item starts at the same place at every height.** Its slot is as wide as its widest
+  version, so nothing overlaps. Smaller displays have a larger gap after it.
 - **Items, not plugins, are kept in step.** Scoreboards return the same number of games
   at every size. When a plugin's numbers differ, all of its items count as one.
-- **The space between two displays** can be part of the strip, or left out.
-- **Speed is chosen so that each display moves whole pixels per frame** where the
-  spacings allow it. Otherwise motion is a little uneven on some.
+- **The leader runs the ticker for all.** It asks the copies for a plugin's images, puts the
+  versions above one another in one image, and from there on it is the ticker of one
+  high display. It sends every display its part, and the copies send nothing meanwhile.
+  With one clock and one sender nothing can drift apart.
+- **All get every frame**, at the rate of the slowest display.
+
+This was first meant to be measured in millimetres, for panels with different LED
+spacing. Pixels turned out simpler and better: what leaves one display enters the next at
+once with any spacing, and each moves whole pixels per frame. The speed in
+millimetres differs, though, and the space between displays is left out.
 
 While an item crosses from one display to another of a different height, its two parts
 are drawn at different sizes. Displays also don't refresh at exactly the same moment.
 
 Outside Vegas mode, a plugin isn't cut up across different heights: each display shows
-it at its own size. Displays of the same height can still share one wide picture.
+it at its own size. Neighbours of the same height share one wide picture.
 
 ## Where it runs
 
@@ -120,10 +123,6 @@ manager exists once per process, and enabling, reloading and showing a plugin
 on demand all count on one instance of each. With processes none of that changes, a crash
 stops one size only, and several processor cores are used.
 
-For `chain`, processes can share a timeline too: the clock is the same for all, so
-the start time and the speed are enough to know where the strip is. The width of each item
-has to be agreed on first.
-
 Later, each screen will have a leader of its own.
 
 On a Pi with its own panels, one screen stays the limit until measured.
@@ -135,7 +134,7 @@ Each step is useful without the next, and is documented and tested when it is me
 1. **Settings and the list of displays (built).** The module that reads them, moving from
    `display.output`, and a list on the Display tab: add, find, name, move up and down.
 2. **A copy for each size, and `mirror`** across different sizes (built).
-3. **`chain`** in Vegas mode.
+3. **`chain`** in Vegas mode, across different heights (built).
 4. **Several screens**, each with its own plugins.
 
 Possible later without changing the above: displays above one another, a screen that
@@ -147,4 +146,5 @@ takes over for a live game, other settings for the same plugin on two screens.
   Step 4 begins with the choice only.
 - What does the web interface preview when there are several screens? With several
   sizes it shows the first one; the others already write their preview files.
-- Live updates of items already on the strip have to reach every size together.
+- Live updates of items already on the strip have to reach every height together. Until
+  then they are off for a ticker across several heights.

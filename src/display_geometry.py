@@ -173,11 +173,12 @@ def physical_size(config: Optional[Mapping[str, Any]]) -> Tuple[int, int]:
     this process draws). While they aren't set up,
     ``display.hardware`` stands in for them. Raises as hardware_size() does.
     """
-    from src.display_layout import drawn_here, picture_size, read_screen  # they import this module
+    from src.display_layout import picture_here, read_screen  # they import this module
     from src.frame_stream.settings import is_network
     if is_network(config) and os.getenv('EMULATOR', 'false') != 'true':
         try:
-            return picture_size(drawn_here(read_screen(config)))
+            picture = picture_here(read_screen(config))
+            return picture.width, picture.height
         except ValueError:
             pass
     return hardware_size(config)

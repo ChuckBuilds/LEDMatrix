@@ -104,6 +104,8 @@ class RenderPipeline:
     - Track scroll cycle completion
     """
 
+    joined: Optional[Any] = None
+
     # Minimum gap between fetches of canvas-bound plugins, so their individual
     # stalls land in separate moments rather than one run of hitches.
     DEFERRED_DRAIN_INTERVAL = 2.0
@@ -173,7 +175,8 @@ class RenderPipeline:
         self,
         config: VegasModeConfig,
         display_manager: Any,
-        stream_manager: StreamManager
+        stream_manager: StreamManager,
+        joined: Optional[Any] = None
     ):
         """
         Initialize the render pipeline.
@@ -182,16 +185,19 @@ class RenderPipeline:
             config: Vegas mode configuration
             display_manager: DisplayManager for rendering
             stream_manager: StreamManager for content
+            joined: JoinedTicker, when the strip is for displays of several heights
         """
         self.config = config
+        self.joined = joined
         self.display_manager = display_manager
         self.stream_manager = stream_manager
         self.sync_manager = None        # Optional DisplaySyncManager — set by coordinator
         self.sync_follower_left = True  # True = follower is LEFT of leader (default)
         self._last_sync_send = 0.0
 
-        self.display_width = display_manager.width
-        self.display_height = display_manager.height
+        whole = joined if joined is not None else display_manager
+        self.display_width = whole.width
+        self.display_height = whole.height
 
         # ScrollHelper for optimized scrolling
         self.scroll_helper = ScrollHelper(
@@ -1210,8 +1216,11 @@ class RenderPipeline:
                 return False
 
             # Render to display
-            self.display_manager.image = visible_frame
-            self.display_manager.update_display()
+            if self.joined is not None:
+                self.joined.show(visible_frame)
+            else:
+                self.display_manager.image = visible_frame
+                self.display_manager.update_display()
 
             # Multi-display sync: send scroll position to follower.
             # The follower renders from its own cached_array (kept identical to the
@@ -1266,6 +1275,20 @@ class RenderPipeline:
             return True
 
         return False
+
+    def begin_for_new_size(self) -> None:
+        """Begin the strip again when another size has come up (joined.py): what is in it
+        and waiting for it is black at that one."""
+        if self.joined is None or not self.joined.lacks_a_size():
+            return
+        logger.info("Another size is up; the ticker begins again with it")
+        self.joined.begin()
+        with self._prefetch_lock:
+            self._prefetch_generation += 1
+            self._prepared_group = None
+            self._deferred_queue = []
+        self.start_new_cycle()
+        self.start_prefetch()
 
     def refresh_updated_plugins(self) -> bool:
         """

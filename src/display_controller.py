@@ -52,7 +52,7 @@ from src.display_manager import DisplayManager
 from src.config_manager import ConfigManager
 from src.copies.identity import copy_size
 from src.copies.leader import Copies
-from src.frame_stream.settings import other_sizes
+from src.frame_stream.settings import joined_size, other_sizes
 from src.config_service import ConfigService
 from src.cache_manager import CacheManager
 from src.font_manager import FontManager
@@ -70,6 +70,7 @@ from src.ipc.contract import (
 )
 from src.ipc.server import ControlServer, QueuedCommand, StateHub, start_control_server
 from src.plugin_system.base_plugin import finite_seconds
+from src.vegas_mode.joined import JoinedTicker
 from src.vegas_mode.render_pipeline import SYNC_SEND_INTERVAL
 
 # Get logger with consistent configuration
@@ -758,8 +759,10 @@ class DisplayController:
             self.vegas_coordinator = VegasModeCoordinator(
                 config=self.config,
                 display_manager=self.display_manager,
-                plugin_manager=self.plugin_manager
+                plugin_manager=self.plugin_manager,
+                joined=self._joined_ticker()
             )
+            self.vegas_coordinator.static_listener = self._show_static_on_copies
 
             # Set up live priority checker
             self.vegas_coordinator.set_live_priority_checker(self._check_live_priority)
@@ -3785,8 +3788,36 @@ class DisplayController:
     def _tell_copies(self, **screen: Any) -> None:
         """Pass on what is shown. Cheap when nothing changed."""
         if self._copies is not None:
+            if self._joined is not None and (not self.is_display_active
+                                             or screen.get('vegas') is False):
+                self._joined.stop()  # before the copies send again
             self._copies.show(on=bool(self.is_display_active),
                               brightness=self.current_brightness, **screen)
+
+    #: One ticker across displays of several heights (src/vegas_mode/joined.py).
+    _joined: Optional[JoinedTicker] = None
+
+    def _joined_ticker(self) -> Optional[JoinedTicker]:
+        size = joined_size(self.config)
+        if size is None or not getattr(self.display_manager, '_network', False):
+            return None
+        here = f'{self.display_manager.width}x{self.display_manager.height}'
+        self._joined = JoinedTicker(
+            [here, *other_sizes(self.config)], size, self.display_manager,
+            ask=lambda plugin_id: self._copies.content(plugin_id) if self._copies else dict,
+            ready=lambda: self._copies.ready() if self._copies else set(),
+            started=lambda: self._tell_copies(joined=True))
+        return self._joined
+
+    def _show_static_on_copies(self, plugin_id: Optional[str]) -> None:
+        """The ticker pauses for a plugin, which every display then shows at its own size."""
+        if self._joined is None:
+            return
+        if plugin_id is None:
+            self._tell_copies(vegas=True)
+            return
+        modes = self.plugin_display_modes.get(plugin_id) or [plugin_id]
+        self._tell_copies(new_screen=True, mode=modes[0], plugin=plugin_id, vegas=False)
 
     def _wait_for_copies(self, plugin, max_duration: float) -> float:
         """The longest a dynamic screen runs when displays of other sizes show it too.

@@ -47,7 +47,7 @@ def test_each_size_is_drawn_by_a_process_of_its_own(monkeypatch):
     assert [d.address for d in network_output(cfg).displays] == ["b"]
     assert physical_size(cfg) == (192, 48) and network_fps(cfg) == 100
     monkeypatch.setenv(COPY_ENV, "64x64")
-    with pytest.raises(ValueError, match="No display is 64x64 any more"):
+    with pytest.raises(ValueError, match="Nothing is 64x64 any more"):
         network_output(cfg)
 
 
@@ -265,12 +265,12 @@ class FakeLeader:
     """Says what the test scripted, on the harness's clock."""
 
     def __init__(self):
-        self.states, self.reloads, self.told = deque(), [], []
+        self.states, self.reloads, self.told, self.wants = deque(), [], [], deque()
         self.clock = None
 
     @property
     def has_pending(self):
-        return bool(self.states or self.reloads)
+        return bool(self.states or self.reloads or self.wants)
 
     def at(self, t, **state):
         self.clock.at(t, lambda: self.states.append(state))
@@ -280,6 +280,9 @@ class FakeLeader:
         self.states.clear()
         reloads, self.reloads = self.reloads, []
         return state, reloads
+
+    def wanted(self):
+        return self.wants.popleft() if self.wants else None
 
     def wait_for_command(self, timeout):
         end = self.clock.now + timeout

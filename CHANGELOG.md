@@ -24,11 +24,16 @@ accepts both, but the store flags the old spelling as deprecated
   same no longer have to be the same size. Everything is drawn separately for each size
   and they change plugins together. See
   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#different-sizes).
+- **One scroll across displays of different heights.** With "One wide picture, side by
+  side" and Vegas mode, the ticker now also goes on from a display to one of another
+  height, in step and at one speed. Side by side, the slowest display's frames per second
+  now count for all. See
+  [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#one-scroll-across-different-heights).
 - **Steady motion on Wi-Fi that stalls.** Between LEDMatrix devices the picture is now
   compressed, without loss, and the display delays it by as much as the network needs, up
   to half a second. WLED displays get the picture as before. Update both ends. See
   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#wi-fi-that-stalls).
-- New package: `src.copies` (the processes that draw the other sizes). Plugins
+- New module: `src.vegas_mode.joined`. New package: `src.copies` (the processes that draw the other sizes). Plugins
   don't need it.
 
 ### Fixed

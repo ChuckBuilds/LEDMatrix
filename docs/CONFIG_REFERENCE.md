@@ -172,7 +172,7 @@ hyphens and underscores, starting with a letter or digit, and not `panels`. It s
 |---|---|---|
 | `id` | string, `"main"` | Its name for later use |
 | `displays` | list | Ids of its displays, from left to right |
-| `arrangement` | `"mirror"`, default, or `"chain"` | Each shows the same plugins, or its part of one wide picture. `mirror` takes displays of any size and draws once for each (with `panels_and_network`, only the size of the panels), `chain` needs the same height |
+| `arrangement` | `"mirror"`, default, or `"chain"` | Each shows the same plugins, or its part of one wide picture. `mirror` takes displays of any size and draws once for each (with `panels_and_network`, only the size of the panels). `chain` takes different heights as well, where the ticker of Vegas mode goes on across all of them (with `panels_and_network`, only the same height) |
 
 ## `display.receiver`
 

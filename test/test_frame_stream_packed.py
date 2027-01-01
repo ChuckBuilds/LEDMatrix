@@ -127,6 +127,7 @@ def test_displays_side_by_side_agree_on_the_delay(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(network_matrix.time, "monotonic", lambda: clock[0])
     matrix = network_matrix.NetworkMatrix.__new__(network_matrix.NetworkMatrix)
+    matrix._wide, matrix._wide_here = None, False
 
     def displays(whole):
         matrix._displays = [

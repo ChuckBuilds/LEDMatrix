@@ -121,8 +121,22 @@ class PluginAdapter:
             self.display_width, self.display_height
         )
 
+    #: Set when the ticker goes across displays of several heights (joined.py).
+    joined: Optional[Any] = None
+
     def get_content(self, plugin: 'BasePlugin', plugin_id: str,
                     offscreen_only: bool = False) -> Optional[List[Image.Image]]:
+        """What the strip gets from a plugin: get_own_content(), at every height if the
+        ticker goes across several."""
+        if self.joined is None:
+            return self.get_own_content(plugin, plugin_id, offscreen_only)
+        images: Optional[List[Image.Image]] = self.joined.content(
+            plugin_id, self.config,
+            lambda: self.get_own_content(plugin, plugin_id, offscreen_only))
+        return images
+
+    def get_own_content(self, plugin: 'BasePlugin', plugin_id: str,
+                        offscreen_only: bool = False) -> Optional[List[Image.Image]]:
         """
         Get scrollable content from a plugin.
 

@@ -109,51 +109,75 @@ def read_screen(config: Any) -> Screen:
     return Screen(str(screen.get('id') or 'main'), arrangement, tuple(found))
 
 
-def by_size(screen: Screen) -> Tuple[Screen, ...]:
-    """``screen`` as one screen for each picture that is drawn for it: a wide one
-    for a chain, else one for every size, in the order of the list."""
-    if screen.arrangement == CHAIN:
-        return (screen,)
-    sizes: Dict[str, List[Display]] = {}
-    for display in screen.displays:
-        sizes.setdefault(display.size, []).append(display)
-    return tuple(screen._replace(displays=tuple(group)) for group in sizes.values())
+class Place(NamedTuple):
+    """Where a display is, in pixels from the left."""
+
+    display: Display
+    left: int  # in the picture drawn for it
+    wide_left: int  # in the whole chain; 0 for a mirror
 
 
-def drawn_here(screen: Screen) -> Screen:
-    """The part of ``screen`` this process draws (src/copies/identity.py).
+class Picture(NamedTuple):
+    """One size that plugins are drawn at, by a process of its own (src/copies)."""
 
-    Raises LayoutError in a copy for a size that no display has any more.
+    width: int
+    height: int
+    places: Tuple[Place, ...]
+
+    @property
+    def size(self) -> str:
+        return f'{self.width}x{self.height}'
+
+    @property
+    def displays(self) -> Tuple[Display, ...]:
+        return tuple(place.display for place in self.places)
+
+
+def pictures(screen: Screen) -> Tuple[Picture, ...]:
+    """What is drawn for ``screen``, the first display's picture first.
+
+    A mirror has one for every size of display. In a chain, neighbours of the same
+    height share one as wide as all of them; the ticker then joins the pictures
+    (src/vegas_mode/joined.py). Raises LayoutError when the displays don't fit
+    together, ValueError when the size of one is missing.
     """
-    groups, size = by_size(screen), copy_size()
-    if not size:
-        return groups[0]
-    for group in groups:
-        if group.displays[0].size == size:
-            return group
-    raise LayoutError(f"No display is {size} any more. Restart the display.")
+    found: Dict[Tuple[int, int], List[Place]] = {}
+    run: List[Place] = []  # neighbours of the same height
+    height, run_left, left = 0, 0, 0
 
+    def finish() -> None:
+        if run:
+            found.setdefault((left - run_left, height), []).extend(run)
 
-def picture_size(screen: Screen) -> Tuple[int, int]:
-    """Width and height of the picture for ``screen``, the first one if it has several.
-
-    Raises LayoutError when its displays can't share one, ValueError when the
-    size of one is missing.
-    """
     for display in screen.displays:
         if not display.width or not display.height:
             raise ValueError(f"{display.label}: enter its width and height.")
-    first = screen.displays[0]
-    for other in screen.displays[1:]:
-        if screen.arrangement == CHAIN and other.height != first.height:
-            raise LayoutError(
-                f"{first.label} is {first.height} pixels high and {other.label} {other.height}. "
-                "One wide picture needs displays of the same height for now.")
-    width = (first.width if screen.arrangement == MIRROR
-             else sum(display.width or 0 for display in screen.displays)) or 0
-    if width > MAX_WIDTH:
+        if screen.arrangement == MIRROR:
+            found.setdefault((display.width, display.height), []).append(Place(display, 0, 0))
+            continue
+        if display.height != height:
+            finish()
+            run, run_left, height = [], left, display.height
+        run.append(Place(display, left - run_left, left))
+        left += display.width
+    finish()
+    if max(left, *(width for width, _ in found)) > MAX_WIDTH:
         raise LayoutError(f"The displays are more than {MAX_WIDTH} pixels wide together.")
-    return width, first.height or 0
+    return tuple(Picture(*size, tuple(places)) for size, places in found.items())
+
+
+def picture_here(screen: Screen) -> Picture:
+    """The one this process draws (src/copies/identity.py).
+
+    Raises like pictures(), and LayoutError in a copy for a size that is no longer needed.
+    """
+    found, size = pictures(screen), copy_size()
+    if not size:
+        return found[0]
+    for picture in found:
+        if picture.size == size:
+            return picture
+    raise LayoutError(f"Nothing is {size} any more. Restart the display.")
 
 
 def for_form(config: Any) -> Dict[str, Any]:

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image
 
 from src.frame_stream import packed
-from src.frame_stream.ddp import Packetizer, parse_status
+from src.frame_stream.ddp import Packetizer, parse_status, status_query
 from src.frame_stream.settings import NetworkOutput, whole_number
 from src.frame_stream.status import write_status
 from src.logging_config import get_logger
@@ -63,11 +63,16 @@ class _Display:
     """One network display: its part of the picture, and how it is doing."""
 
     def __init__(self, output: NetworkOutput, pace: int,
-                 box: Tuple[int, int, int, int], whole: bool) -> None:
+                 box: Tuple[int, int, int, int], whole: bool, guest: bool = False) -> None:
         self.address, self.port, self.name = output.address, output.port, output.name
         self.box = box
         self.whole = whole  # shows the whole picture, not a part of it
         self.size = (box[2] - box[0], box[3] - box[1])
+        self.guest = guest  # gets its part of a joined ticker, and nothing else from here
+        self.wide_box = box
+        if output.wide is not None:
+            left, top = output.wide
+            self.wide_box = (left, top, left + self.size[0], top + self.size[1])
         self.packetizer = Packetizer(*self.size)
         self.packer = packed.Packer(*self.size)
         self.packed_until = 0.0  # time.monotonic()
@@ -149,6 +154,15 @@ class NetworkMatrix:
             _Display(display, pace, (left, 0, left + part, height),
                      not output.side_by_side)
             for display, (left, part) in zip(output.displays, output.parts(width))]
+        self._displays += [
+            _Display(display, pace, (0, 0, display.width or 0, display.height or 0), True, guest=True)
+            for display in output.others]
+        # A picture with a part for every display of a chain (joined_size in settings.py):
+        # the next to be swapped in, and the last one, which the guests keep.
+        self._next_wide: Optional[Image.Image] = None
+        self._wide: Optional[Image.Image] = None
+        self._wide_here = False  # our own displays show their part of it, too
+        self._muted = self._unmuting = False
         self._front = NetworkCanvas(width, height)
         self._lut: Optional[List[int]] = None
         self._brightness = 100
@@ -199,9 +213,36 @@ class NetworkMatrix:
             self._presented = now
         with self._lock:
             previous, self._front = self._front, canvas
+            self._wide_here = self._next_wide is not None
+            if self._wide_here:
+                if self._wide is None:
+                    self._ask_guests()
+                self._wide, self._next_wide = self._next_wide, None
+            if self._unmuting:
+                self._muted = self._unmuting = False
             now = time.monotonic()
             self._send([d for d in self._displays if d.wants(now)])
         return previous
+
+    def show_wide(self, image: Image.Image) -> None:
+        """Each display gets its part of ``image`` at the next swap. Displays of other
+        processes keep it until end_wide(); ours get what is swapped in next."""
+        self._next_wide = image
+
+    def end_wide(self) -> None:
+        """Leave the other processes' displays to them again."""
+        with self._lock:
+            self._wide = self._next_wide = None
+            self._wide_here = False
+
+    def mute(self, muted: bool) -> None:
+        """Send nothing: another process sends to our displays. After that, begin with the
+        next picture, not the one from before."""
+        with self._lock:
+            if muted:
+                self._muted, self._unmuting = True, False
+            elif self._muted:
+                self._unmuting = True
 
     def show(self, image: Image.Image, refreshes: int = 1) -> None:
         """Send ``image`` without waiting: panels here set the pace.
@@ -245,20 +286,27 @@ class NetworkMatrix:
         now = time.monotonic()
         for display in displays:
             display.last_sent, display.passed, display.behind = now, 0, False
-        targets = [(d, d.target) for d in displays if d.target is not None]  # looked up
+        if self._muted:
+            return
+        targets = [(d, d.target) for d in displays if d.target is not None  # looked up
+                   and not (d.guest and self._wide is None)]
         if not targets:
             return
-        image = self._front.image
         lut = self._lut  # read once: the setter runs on another thread
-        if lut is not None:
-            image = image.point(lut)
-        pictures: Dict[Tuple[int, int, int, int], bytes] = {}  # by part of the picture
-        smaller: Dict[Tuple[int, int, int, int], bytes] = {}
+        images: Dict[bool, Image.Image] = {}  # by whether it is the wide one
+        pictures: Dict[Tuple[int, ...], bytes] = {}  # by part of the picture
+        smaller: Dict[Tuple[int, ...], bytes] = {}
         delay_ms = self._common_delay(now)
         for display, target in targets:
-            box = display.box
+            wide = self._wide if display.guest or self._wide_here else None
+            part = display.box if wide is None else display.wide_box
+            box = (wide is not None, *part)
             if box not in pictures:
-                pictures[box] = (image if display.whole else image.crop(box)).tobytes()
+                if box[0] not in images:
+                    image = self._front.image if wide is None else wide
+                    images[box[0]] = image if lut is None else image.point(lut)
+                image = images[box[0]]
+                pictures[box] = (image if part == (0, 0, *image.size) else image.crop(part)).tobytes()
             if now < display.packed_until:
                 if box not in smaller:
                     smaller[box] = packed.compress(pictures[box])
@@ -275,6 +323,14 @@ class NetworkMatrix:
                 continue
             display.report(None)
 
+    def _ask_guests(self) -> None:
+        """How they are: they have been answering another process until now."""
+        for target in [d.target for d in self._displays if d.guest and d.target is not None]:
+            try:
+                self._socket.sendto(status_query(), target)
+            except OSError:
+                pass  # they also say so every few seconds
+
     def _common_delay(self, now: float) -> int:
         """The delay for all parts of a wide picture, in milliseconds; 0 leaves it to them.
 
@@ -282,11 +338,12 @@ class NetworkMatrix:
         that the display with the worst network needs; the shortest if there is a
         display that can't delay, such as WLED.
         """
-        if len(self._displays) < 2 or self._displays[0].whole:
+        displays = [d for d in self._displays if self._wide is not None or not d.guest]
+        if len(displays) < 2 or (displays[0].whole and not self._wide_here):
             return 0
-        if any(now >= display.packed_until for display in self._displays):
+        if any(now >= display.packed_until for display in displays):
             return packed.LEAST_DELAY_MS
-        return max(packed.LEAST_DELAY_MS, *(display.needs_ms for display in self._displays))
+        return max(packed.LEAST_DELAY_MS, *(display.needs_ms for display in displays))
 
     def _read_answers(self) -> None:
         """Take in what displays say about themselves; the caller holds the lock.
@@ -314,7 +371,8 @@ class NetworkMatrix:
             return
         self._status_written = now
         write_status({'role': 'network',
-                      'displays': [display.status() for display in self._displays]})
+                      'displays': [display.status() for display in self._displays
+                                   if self._wide is not None or not display.guest]})
 
     def _keep_alive(self) -> None:
         """Resend a picture that isn't changing."""

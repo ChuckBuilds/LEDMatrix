@@ -5,7 +5,7 @@ import json
 import pytest
 
 from src.display_geometry import logical_size, physical_size
-from src.display_layout import CHAIN, MIRROR, for_form, picture_size, read_screen, save_form
+from src.display_layout import CHAIN, MIRROR, for_form, pictures, read_screen, save_form
 from src.frame_stream.settings import BOTH, check_layout, network_fps, network_output
 
 ESP32 = {"name": "Shelf", "address": "10.0.0.1", "width": 128, "height": 32, "fps": 21,
@@ -32,9 +32,10 @@ def test_a_saved_list_is_read_back():
     screen = read_screen(cfg)
     assert [d.label for d in screen.displays] == ["Shelf", "Desk"]
     assert screen.displays[0].panel == (64, 32) and screen.displays[1].fps == 100
-    assert picture_size(screen) == physical_size(cfg) == logical_size(cfg) == (192, 32)
+    assert pictures(screen)[0][:2] == physical_size(cfg) == logical_size(cfg) == (192, 32)
     output = network_output(cfg)
-    assert output.parts(192) == [(0, 128), (128, 64)] and network_fps(cfg) == 100
+    assert output.parts(192) == [(0, 128), (128, 64)]
+    assert network_fps(cfg) == output.pace == 21  # side by side, the slowest sets the pace
 
 
 def test_the_size_is_that_of_the_displays_not_of_panels_here(monkeypatch):
@@ -106,7 +107,6 @@ def test_a_list_that_is_none_is_refused(displays):
 
 
 @pytest.mark.parametrize("second,arrangement,said", [
-    ({"height": 48}, CHAIN, "Shelf is 32 pixels high and Desk 48"),
     ({"width": 4000}, CHAIN, "4096 pixels wide"),
     ({"width": None}, CHAIN, "Desk: enter its width and height"),
     ({"address": ESP32["address"]}, CHAIN, "listed twice"),

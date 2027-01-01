@@ -124,6 +124,8 @@ updated separately, with `apt` in the container.
 One LEDMatrix draws for displays of any size: add them all to the list on the Display
 tab, with "All show the same". Everything is drawn to fit each of them. See
 [Different sizes](NETWORK_DISPLAY.md#different-sizes) for how that works and what it needs.
+One ticker can also [scroll across all of
+them](NETWORK_DISPLAY.md#one-scroll-across-different-heights).
 
 For different plugins on each display, run one LEDMatrix for each.
 [`docker/compose.two-displays.yaml`](../docker/compose.two-displays.yaml) does
