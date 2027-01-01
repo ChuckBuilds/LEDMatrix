@@ -123,6 +123,41 @@ def test_the_receiver_takes_both():
     assert "frames shown:       2" in report and "packets not usable: 1" in report
 
 
+def test_displays_side_by_side_agree_on_the_delay(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(network_matrix.time, "monotonic", lambda: clock[0])
+    matrix = network_matrix.NetworkMatrix.__new__(network_matrix.NetworkMatrix)
+
+    def displays(whole):
+        matrix._displays = [
+            network_matrix._Display(NetworkOutput(name, 4048, 50), 50,
+                                    (0, 0, *SIZE), whole) for name in "ab"]
+        return matrix._displays
+    ours = Receiver("s", *SIZE).status()
+    first, second = displays(whole=False)
+    first.answered({**ours, "needs_ms": 340})
+    assert matrix._common_delay(clock[0]) == 80  # the other can't wait, or hasn't said so
+    second.answered({**ours, "needs_ms": 90})
+    assert matrix._common_delay(clock[0]) == 340
+    first.answered({**ours, "needs_ms": "x"})
+    assert matrix._common_delay(clock[0]) == 90
+    for display in displays(whole=True):  # the same picture: each as it needs
+        display.answered({**ours, "needs_ms": 340})
+    assert matrix._common_delay(clock[0]) == 0
+
+
+def test_a_display_keeps_to_the_delay_it_is_given():
+    receiver, packer = Receiver("s", *SIZE), packed.Packer(*SIZE)
+    for n in range(50):
+        for raw in packer.packets(packed.compress(bytes(BYTES)), n / 50, 340):
+            receiver.handle(raw, "s", 5 + n / 50)
+    status = receiver.status()
+    assert (status["delay_ms"], status["needs_ms"]) == (340, 80)  # asks for no more itself
+    for raw in packer.packets(packed.compress(bytes(BYTES)), 1.0, 60000):
+        receiver.handle(raw, "s", 6.0)
+    assert receiver.status()["delay_ms"] == 1000 * Playout.MAX_RESERVE_SECONDS
+
+
 # -- the buffer ---------------------------------------------------------------
 
 def play(frames, hz=100.0, start=0.0):

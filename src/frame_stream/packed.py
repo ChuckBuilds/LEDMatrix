@@ -18,10 +18,11 @@ from typing import Dict, List, NamedTuple, Optional
 FORMAT = 1
 #: To a DDP display this is a storage reply, which it ignores.
 MAGIC = b'LMZ1'
-#: magic, stream, frame, sent (microseconds), part, parts, width, height
-HEADER = struct.Struct('>4sIQQHHHH')
+#: magic, stream, frame, sent (microseconds), part, parts, width, height, delay (ms)
+HEADER = struct.Struct('>4sIQQHHHHH')
 BYTES_PER_PART = 1400
 MAX_PARTIALS = 8
+LEAST_DELAY_MS = 80  # Playout.RESERVE_SECONDS
 
 
 def compress(rgb: bytes) -> bytes:
@@ -38,13 +39,15 @@ class Packer:
         self._stream = int.from_bytes(os.urandom(4), 'big')
         self._frame = 0
 
-    def packets(self, data: bytes, now: Optional[float] = None) -> List[bytes]:
-        """``data`` is from compress(); ``now`` any clock in seconds that only goes up."""
+    def packets(self, data: bytes, now: Optional[float] = None, delay_ms: int = 0) -> List[bytes]:
+        """``data`` is from compress(); ``now`` any clock in seconds that only goes up.
+
+        ``delay_ms`` is how long after that to show it; 0 leaves it to the display."""
         self._frame += 1
         sent = int((time.monotonic() if now is None else now) * 1e6)
         parts = [data[at:at + BYTES_PER_PART] for at in range(0, len(data), BYTES_PER_PART)]
         return [HEADER.pack(MAGIC, self._stream, self._frame, sent, index, len(parts),
-                            *self._size) + part for index, part in enumerate(parts)]
+                            *self._size, delay_ms) + part for index, part in enumerate(parts)]
 
 
 class Frame(NamedTuple):
@@ -52,6 +55,7 @@ class Frame(NamedTuple):
     stream: int
     number: int
     sent: float  # seconds, on the sender's clock
+    delay: float  # seconds; 0: for the display to decide
 
 
 class Unpacker:
@@ -73,7 +77,7 @@ class Unpacker:
         if not HEADER.size < len(raw) <= HEADER.size + BYTES_PER_PART:
             self.malformed += 1
             return None
-        _, stream, number, sent, index, parts, *size = HEADER.unpack_from(raw)
+        _, stream, number, sent, index, parts, *size, delay = HEADER.unpack_from(raw)
         if tuple(size) != self._size or not index < parts <= self._most_parts:
             self.malformed += 1
             return None
@@ -97,7 +101,7 @@ class Unpacker:
             self.malformed += 1
             return None
         self.complete += 1
-        return Frame(rgb, stream, number, sent / 1e6)
+        return Frame(rgb, stream, number, sent / 1e6, delay / 1000)
 
     def _decompress(self, data: bytes) -> Optional[bytes]:
         """None unless it is exactly one picture; never more memory than that takes."""

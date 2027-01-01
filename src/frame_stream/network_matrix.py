@@ -14,7 +14,7 @@ from PIL import Image
 
 from src.frame_stream import packed
 from src.frame_stream.ddp import Packetizer, parse_status
-from src.frame_stream.settings import NetworkOutput
+from src.frame_stream.settings import NetworkOutput, whole_number
 from src.frame_stream.status import write_status
 from src.logging_config import get_logger
 
@@ -71,6 +71,7 @@ class _Display:
         self.packetizer = Packetizer(*self.size)
         self.packer = packed.Packer(*self.size)
         self.packed_until = 0.0  # time.monotonic()
+        self.needs_ms = 0  # the delay its network asks for
         # Every so many frames, so that motion stays even, and never more than
         # asked for: 30 of 100 is every fourth, 25. A slow display given a
         # little too much loses far more than that little.
@@ -117,6 +118,7 @@ class _Display:
         self.answer, self.answered_at = status, time.time()
         if size == self.size and status.get('packed') == packed.FORMAT:
             self.packed_until = time.monotonic() + PACKED_SECONDS
+            self.needs_ms = whole_number(status.get('needs_ms'), 0, 1000) or 0
         else:
             self.packed_until = 0.0
 
@@ -252,6 +254,7 @@ class NetworkMatrix:
             image = image.point(lut)
         pictures: Dict[Tuple[int, int, int, int], bytes] = {}  # by part of the picture
         smaller: Dict[Tuple[int, int, int, int], bytes] = {}
+        delay_ms = self._common_delay(now)
         for display, target in targets:
             box = display.box
             if box not in pictures:
@@ -259,7 +262,7 @@ class NetworkMatrix:
             if now < display.packed_until:
                 if box not in smaller:
                     smaller[box] = packed.compress(pictures[box])
-                packets = display.packer.packets(smaller[box], now)
+                packets = display.packer.packets(smaller[box], now, delay_ms)
             else:
                 packets = display.packetizer.packets(pictures[box])
             try:
@@ -271,6 +274,19 @@ class NetworkMatrix:
                 display.report(f"could not send: {exc}")
                 continue
             display.report(None)
+
+    def _common_delay(self, now: float) -> int:
+        """The delay for all parts of a wide picture, in milliseconds; 0 leaves it to them.
+
+        Or what scrolls from one display to the next would jump there. It is the one
+        that the display with the worst network needs; the shortest if there is a
+        display that can't delay, such as WLED.
+        """
+        if len(self._displays) < 2 or self._displays[0].whole:
+            return 0
+        if any(now >= display.packed_until for display in self._displays):
+            return packed.LEAST_DELAY_MS
+        return max(packed.LEAST_DELAY_MS, *(display.needs_ms for display in self._displays))
 
     def _read_answers(self) -> None:
         """Take in what displays say about themselves; the caller holds the lock.

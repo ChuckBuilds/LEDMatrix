@@ -49,7 +49,8 @@ class Playout:
     Frames that say when they were sent (src/frame_stream/packed.py) are held back for
     longer when the network needs it: a little more than the spread between the quickest
     and the slowest of the last WINDOW_SECONDS. Each is then due that long after it was
-    sent, and a lost one leaves its time to the one before it.
+    sent, and a lost one leaves its time to the one before it. The server sets the delay
+    itself for displays side by side, which have to agree.
     """
 
     RESERVE_SECONDS = 0.08
@@ -72,6 +73,7 @@ class Playout:
         self.took: Deque[List[float]] = deque()
         self.least = 0.0
         self.reserve_seconds = self.RESERVE_SECONDS
+        self.needs_seconds = self.RESERVE_SECONDS  # what this network asks for
         self.sent = None  # of the frame popped last
         self.span = 1 / 30  # how long that one stays up
         # When frames arrived, or were sent, and their numbers; since the last pause.
@@ -111,7 +113,7 @@ class Playout:
         """How many frames to have waiting."""
         return max(2, round(self.reserve_seconds / self.interval))
 
-    def _adjust(self, now, sent, stream):
+    def _adjust(self, now, sent, stream, delay):
         """Work out the reserve from how long this frame took."""
         if stream != self.stream:
             self.stream = stream
@@ -120,7 +122,8 @@ class Playout:
             self.last_arrival = None
             self.queue = deque((frame, sent) for frame, _ in self.queue)
         if stream is None:
-            self.least, self.reserve_seconds = 0.0, self.RESERVE_SECONDS
+            self.least = 0.0
+            self.reserve_seconds = self.needs_seconds = self.RESERVE_SECONDS
             return
         took = now - sent
         if self.took and now - self.took[-1][0] < 1:
@@ -131,8 +134,11 @@ class Playout:
                 self.took.popleft()
         self.least = min(low for _, low, _ in self.took)
         spread = max(high for _, _, high in self.took) - self.least
-        self.reserve_seconds = min(self.MAX_RESERVE_SECONDS,
-                                   max(self.RESERVE_SECONDS, spread + self.MARGIN_SECONDS))
+        self.needs_seconds = self._within(spread + self.MARGIN_SECONDS)
+        self.reserve_seconds = self._within(delay) if delay else self.needs_seconds
+
+    def _within(self, seconds):
+        return min(self.MAX_RESERVE_SECONDS, max(self.RESERVE_SECONDS, seconds))
 
     def _measure(self, now, number):
         """Update the arrival rate, leaving out pauses and the rush after one.
@@ -153,10 +159,10 @@ class Playout:
             first, first_number = self.arrivals[0]
             self.interval = max(0.001, (now - first) / (number - first_number))
 
-    def push(self, frame, now, sent=None, stream=None, number=None):
+    def push(self, frame, now, sent=None, stream=None, number=None, delay=0.0):
         """``sent`` is on the sender's clock, which ``stream`` stands for; ``number``
-        counts the lost frames as well."""
-        self._adjust(now, sent, stream)
+        counts the lost frames as well, and ``delay`` is the one the server sets."""
+        self._adjust(now, sent, stream, delay)
         sent = now if stream is None else sent
         self.longest_gap = max(self.longest_gap, now - (self.arrived or now))
         self.arrived = now
@@ -317,7 +323,8 @@ class Receiver:
             packed = self.unpacker.add(packet)
             if packed is not None:
                 self.last_frame = now
-                self.playout.push(packed.rgb, now, packed.sent, packed.stream, packed.number)
+                self.playout.push(packed.rgb, now, packed.sent, packed.stream, packed.number,
+                                  packed.delay)
             return
         frame = self.assembler.add(packet, now)
         if frame is not None:
@@ -352,6 +359,7 @@ class Receiver:
                 'refresh_hz': round(1 / playout.refresh, 1),
                 'version': __version__, 'model': board_model(),
                 'packed': FORMAT, 'delay_ms': round(playout.reserve_seconds * 1000),
+                'needs_ms': round(playout.needs_seconds * 1000),
                 'shown': self.shown, 'incomplete': self._count('incomplete'),
                 'unusable': self._count('malformed'), 'late': playout.late,
                 'skipped': playout.skipped,

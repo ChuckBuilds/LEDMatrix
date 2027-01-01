@@ -481,6 +481,9 @@ things keep that from being seen, both automatic and without a setting:
 - **A delay that adjusts.** Each compressed frame says when it was sent. The display holds
   frames back a little longer than the slowest of the last 30 seconds took: 0.08 seconds
   on a good network, 0.5 at most. `delay_ms` in the status is the delay in use.
+  Displays that show one wide picture side by side all use the longest that one of them
+  needs (`needs_ms`), or scrolling text would jump where they meet. With a WLED display
+  among them, which can't wait, it stays at 0.08 seconds.
 
 Measured on a Pi 4 whose Wi-Fi paused for 0.3 seconds every 1.3 seconds, with a 192x48
 picture at 50 frames per second:
@@ -491,10 +494,10 @@ picture at 50 frames per second:
 | Stops in the motion | about one a second | none |
 | Data | 11.5 Mbit/s | 0.3 Mbit/s |
 
-A compressed packet has a header of 32 bytes, big-endian: `LMZ1`, a random number for this
+A compressed packet has a header of 34 bytes, big-endian: `LMZ1`, a random number for this
 run of the server (4 bytes), the frame's number (8), when it was sent in microseconds (8),
-this packet's index and how many the frame has (2 each), width and height (2 each). The
-rest, up to 1400 bytes, is a piece of the picture's pixels compressed with zlib.
+this packet's index and how many the frame has (2 each), width and height (2 each), and the
+delay in milliseconds, 0 to let the display decide (2). The rest, up to 1400 bytes, is a piece of the picture's pixels compressed with zlib.
 
 ## Frame format
 
