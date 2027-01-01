@@ -192,7 +192,9 @@ class RenderWatchdog:
         if heartbeat_dir is _DEFAULT_DIR:
             # /run exists only on Linux; elsewhere (Windows dev) there is no
             # heartbeat rather than a C:\run folder.
-            heartbeat_dir = HEARTBEAT_DIR if os.name == 'posix' else None
+            # A copy for another display size (src/copies) tells its leader instead.
+            here = os.name == 'posix' and not env.get('LEDMATRIX_COPY')
+            heartbeat_dir = HEARTBEAT_DIR if here else None
         self._heartbeat_dir: Optional[str] = heartbeat_dir
         # None until the first write; False for good if that one failed
         # (nowhere to write: not root, no /run); True once one landed.
@@ -205,6 +207,7 @@ class RenderWatchdog:
         self._armed = False
         self._last_beat: Optional[float] = None
         self._extend_depth = 0
+        self._busy_until: Optional[float] = None
         interval = BEAT_INTERVAL_SECONDS
         if self._usec:
             # systemd's advice is to ping at half the limit; a third leaves
@@ -232,6 +235,12 @@ class RenderWatchdog:
             age = max(self._clock() - last, 0.0)
         return {'heartbeat_age_seconds': age, 'armed': self._armed,
                 'stale_after': HEARTBEAT_STALE_SECONDS}
+
+    @property
+    def busy(self) -> bool:
+        """The render thread is in a job it may take longer for (``extended``)."""
+        until = self._busy_until
+        return until is not None and self._clock() < until
 
     def _on_render_thread(self) -> bool:
         return self._render_thread is not None and threading.get_ident() == self._render_thread
@@ -336,7 +345,21 @@ class RenderWatchdog:
         loading a newly enabled plugin, which can run pip on this thread.
         Nests; the unit's limit comes back when the outermost one ends.
         """
-        if not (self._armed and self._usec and self._on_render_thread()):
+        if not (self._armed and self._on_render_thread()):
+            yield
+            return
+        outer, self._busy_until = self._busy_until, max(
+            self._busy_until or 0.0, self._clock() + seconds)
+        try:
+            with self._extended_unit(seconds, reason):
+                yield
+        finally:
+            self._busy_until = outer
+            self.beat()
+
+    @contextlib.contextmanager
+    def _extended_unit(self, seconds: float, reason: str) -> Iterator[None]:
+        if not self._usec:
             yield
             return
         usec = max(self._usec, int(seconds * 1e6))

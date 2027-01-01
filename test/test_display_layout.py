@@ -107,7 +107,6 @@ def test_a_list_that_is_none_is_refused(displays):
 
 @pytest.mark.parametrize("second,arrangement,said", [
     ({"height": 48}, CHAIN, "Shelf is 32 pixels high and Desk 48"),
-    ({"width": 64}, MIRROR, "Shelf is 128x32 and Desk 64x32"),
     ({"width": 4000}, CHAIN, "4096 pixels wide"),
     ({"width": None}, CHAIN, "Desk: enter its width and height"),
     ({"address": ESP32["address"]}, CHAIN, "listed twice"),

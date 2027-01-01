@@ -14,6 +14,7 @@ import math
 import re
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
+from src.copies.identity import copy_size
 from src.display_geometry import compose_pixel_mapper_config, hardware_size
 from src.frame_stream.ddp import DDP_PORT
 
@@ -108,8 +109,33 @@ def read_screen(config: Any) -> Screen:
     return Screen(str(screen.get('id') or 'main'), arrangement, tuple(found))
 
 
+def by_size(screen: Screen) -> Tuple[Screen, ...]:
+    """``screen`` as one screen for each picture that is drawn for it: a wide one
+    for a chain, else one for every size, in the order of the list."""
+    if screen.arrangement == CHAIN:
+        return (screen,)
+    sizes: Dict[str, List[Display]] = {}
+    for display in screen.displays:
+        sizes.setdefault(display.size, []).append(display)
+    return tuple(screen._replace(displays=tuple(group)) for group in sizes.values())
+
+
+def drawn_here(screen: Screen) -> Screen:
+    """The part of ``screen`` this process draws (src/copies/identity.py).
+
+    Raises LayoutError in a copy for a size that no display has any more.
+    """
+    groups, size = by_size(screen), copy_size()
+    if not size:
+        return groups[0]
+    for group in groups:
+        if group.displays[0].size == size:
+            return group
+    raise LayoutError(f"No display is {size} any more. Restart the display.")
+
+
 def picture_size(screen: Screen) -> Tuple[int, int]:
-    """Width and height of the picture for ``screen``.
+    """Width and height of the picture for ``screen``, the first one if it has several.
 
     Raises LayoutError when its displays can't share one, ValueError when the
     size of one is missing.
@@ -119,11 +145,7 @@ def picture_size(screen: Screen) -> Tuple[int, int]:
             raise ValueError(f"{display.label}: enter its width and height.")
     first = screen.displays[0]
     for other in screen.displays[1:]:
-        if screen.arrangement == MIRROR and other.size != first.size:
-            raise LayoutError(
-                f"{first.label} is {first.size} and {other.label} {other.size}. Displays that show "
-                "the same have to be the same size for now. Give one of them a LEDMatrix of its own.")
-        if other.height != first.height:
+        if screen.arrangement == CHAIN and other.height != first.height:
             raise LayoutError(
                 f"{first.label} is {first.height} pixels high and {other.label} {other.height}. "
                 "One wide picture needs displays of the same height for now.")

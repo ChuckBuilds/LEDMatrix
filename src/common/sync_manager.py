@@ -34,6 +34,7 @@ from typing import Callable, Optional
 from PIL import Image
 
 from src.config_manager_atomic import _replace
+from src.copies.identity import own_path
 from src.display_geometry import DEFAULT_CHAIN_LENGTH, DEFAULT_COLS, DEFAULT_ROWS
 
 # Raw-frame wire format: 8-byte magic + 4-byte header + raw RGB pixels
@@ -54,7 +55,7 @@ HELLO_INTERVAL = 5.0       # follower broadcasts hello every 5 s
 HEARTBEAT_INTERVAL = 2.0   # follower sends heartbeat every 2 s
 PEER_TIMEOUT = 6.0         # leader: no heartbeat → follower gone
 LEADER_TIMEOUT = 6.0       # follower: no frame → leader gone
-STATUS_FILE = os.path.join(tempfile.gettempdir(), "led_matrix_sync_status.json")
+STATUS_FILE = own_path(os.path.join(tempfile.gettempdir(), "led_matrix_sync_status.json"))
 # Serialises writes to STATUS_FILE (several threads report status) against
 # its removal in stop(), so a write already under way cannot put the file back
 # after the display process has shut down.

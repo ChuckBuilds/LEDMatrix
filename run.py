@@ -71,6 +71,12 @@ def main():
     from src.config_manager import ConfigManager
     from src.frame_stream.settings import receiver_settings
 
+    from src.copies.identity import copy_size
+    if copy_size():  # started by another one, for displays of a second size
+        from src.copies.follower import main as run_copy
+        run_copy()
+        return
+
     logger = logging.getLogger(__name__)
     config = {}
     try:

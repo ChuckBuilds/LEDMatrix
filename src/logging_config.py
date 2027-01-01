@@ -13,6 +13,8 @@ import json
 from typing import Optional, Dict, Any
 from datetime import datetime
 
+from src.copies.identity import copy_size
+
 
 class StructuredFormatter(logging.Formatter):
     """JSON formatter for structured logging in production."""
@@ -65,6 +67,8 @@ class ContextualFormatter(logging.Formatter):
         else:
             fmt = '%(asctime)s.%(msecs)03d - %(levelname)s - %(name)s - %(message)s'
         
+        if copy_size():
+            fmt = fmt.replace('%(message)s', f'[{copy_size()}] %(message)s')
         super().__init__(fmt=fmt, datefmt='%Y-%m-%d %H:%M:%S')
         self.include_context = include_context
     

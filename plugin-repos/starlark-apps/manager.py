@@ -44,7 +44,9 @@ class StarlarkApp:
         self.star_file = app_dir / manifest.get("star_file", f"{app_id}.star")
         self.config_file = app_dir / "config.json"
         self.schema_file = app_dir / "schema.json"
-        self.cache_file = app_dir / "cached_render.webp"
+        # With displays of several sizes, one process draws each and renders for its own.
+        size = os.environ.get('LEDMATRIX_COPY')
+        self.cache_file = app_dir / (f"cached_render-{size}.webp" if size else "cached_render.webp")
 
         # Load app configuration and schema
         self.config = self._load_config()

@@ -380,8 +380,9 @@ class TestNetworkDisplay:
         assert _post_json(api_v3_client, body).status_code == 200
         assert saved['config']['screens'][0]['displays'] == ['shelf', 'display-1']
         assert _post_json(api_v3_client, body).get_json()['display_ids'] == ['shelf', 'display-1']
-        for change, said in (({'network_arrangement': 'mirror'}, 'same size'),
-                             ({'network_displays': [self.A, {**self.B, 'height': 64}]}, 'pixels high'),
+        mirror = {**body, 'network_arrangement': 'mirror'}  # of any size
+        assert _post_json(api_v3_client, mirror).status_code == 200
+        for change, said in (({'network_displays': [self.A, {**self.B, 'height': 64}]}, 'pixels high'),
                              ({'network_displays': [self.A, {**self.B, 'fps': 'fast'}]}, 'b: the number'),
                              ({'network_displays': []}, 'Add a network display'),
                              ({'double_sided_enabled': True, 'double_sided_copies': 5}, 'double-sided')):
@@ -397,6 +398,16 @@ class TestNetworkDisplay:
         for copies, status in ((3, 400), (2, 200)):
             assert _post_json(api_v3_client, {'double_sided_enabled': True,
                                               'double_sided_copies': copies}).status_code == status
+
+    def test_double_sided_has_to_fit_every_size(self, api_v3_client, api_v3_module, saved, monkeypatch):
+        monkeypatch.delenv('EMULATOR', raising=False)
+        for width, status in ((self.A['width'] + 1, 400), (self.A['width'] + 2, 200)):
+            api_v3_module.api_v3.config_manager.load_config.side_effect = lambda w=width: {
+                'display': {'output': {'type': 'network'}, 'hardware': {}},
+                'displays': {'x': self.A, 'y': {**self.B, 'width': w}},
+                'screens': [{'displays': ['x', 'y']}]}
+            assert _post_json(api_v3_client, {'double_sided_enabled': True,
+                                              'double_sided_copies': 2}).status_code == status
 
     def test_a_new_size_of_the_panels_here_has_to_fit_the_displays_beside_them(
             self, api_v3_client, api_v3_module, saved):
@@ -494,7 +505,8 @@ class TestNetworkDisplay:
                        'more_displays': [{'address': 'b'}, {'address': 'ours'}]},
             'hardware': {'rows': 32, 'cols': 64, 'chain_length': 6, 'parallel': 1}}}
         monkeypatch.setattr(misc, 'read_status', lambda: {
-            'displays': [{'address': 'ours', 'display': {'width': 128}}]})
+            'displays': [{'address': 'ours', 'display': {'width': 128}, 'answered_at': time.time()},
+                         {'address': 'a', 'display': {'width': 64}, 'answered_at': 1.0}]})
         asked = []
 
         def look(address, width, height, panels):

@@ -19,8 +19,15 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
-### Fixed
+### Added
+- **Displays of different sizes from one LEDMatrix.** Network displays set to show the
+  same no longer have to be the same size. Everything is drawn separately for each size
+  and they change plugins together. See
+  [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#different-sizes).
+- New package: `src.copies` (the processes that draw the other sizes). Plugins
+  don't need it.
 
+### Fixed
 - The WiFi monitor no longer makes the Pi scan for networks while it checks the
   connection. Each scan interrupted WiFi for a few seconds, about once a minute,
   which a display fed over the network showed as stuttering.

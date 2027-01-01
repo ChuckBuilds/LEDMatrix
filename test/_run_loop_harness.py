@@ -546,7 +546,10 @@ _SEGMENT_FOR = {
 class RunLoopHarness:
     """Build a DisplayController on fakes, run it, and return its trace."""
 
-    def __init__(self, tmp_path: Path, horizon: float):
+    def __init__(self, tmp_path: Path, horizon: float,
+                 make: Optional[Callable[[], Any]] = None):
+        #: Builds the controller; DisplayController without it.
+        self.make = make
         self.clock = FakeClock(T0, horizon)
         self.events: List[Tuple[float, str, Any, Dict[str, Any]]] = []
         self.tmp_path = tmp_path
@@ -640,7 +643,7 @@ class RunLoopHarness:
                 patch("src.plugin_system.plugin_runtime.start_plugin_runtime_publisher",
                       lambda *a, **k: None), \
                 patch("src.auto_update_setup.ensure_update_helper", lambda config: None):
-            controller = dc_mod.DisplayController()
+            controller = (self.make or dc_mod.DisplayController)()
 
         # __init__ wires real health/resource monitors; swap in the fake
         # breaker so failures and skips are deterministic.

@@ -27,7 +27,7 @@ from src.frame_stream import find, wled
 from src.display_layout import read_screen
 from src.frame_stream.settings import (
     is_network, network_output, receiver_settings, whole_number)
-from src.frame_stream.status import describe, read_status
+from src.frame_stream.status import answers, describe, read_status, with_copies
 from src import error_aggregator as _errors
 from web_interface import display_preview, display_state
 from web_interface.auth import request_is_authenticated
@@ -254,7 +254,7 @@ def get_network_display_status():
                  if now - seen < _WLED_SEEN_SECONDS}
     displays = display_layout.for_form(config)['displays']
     data = {'role': role, **describe(
-        role, read_status(), wled=receiving,
+        role, with_copies(read_status(), config), wled=receiving,
         chosen=displays[0].get('device') if len(displays) == 1 else None)}
     return jsonify({'status': 'success', 'data': data})
 #: When each WLED display last said that it receives a picture. The page asks
@@ -276,12 +276,15 @@ def _network_displays(config):
         if output is None:
             return {}
         displays = read_screen(config).displays
+        if is_network(config):
+            return {d.address: (d.width, d.height, wled.panels_for(d.width, d.height, d.panel))
+                    for d in displays}
         width, height = physical_size(config)
     except (TypeError, ValueError):
         return {}
     # Displays besides panels here are taken to have the same ones, unless they say.
     hardware = (config.get('display') or {}).get('hardware') or {}
-    here = None if is_network(config) or compose_pixel_mapper_config(hardware) else (
+    here = None if compose_pixel_mapper_config(hardware) else (
         whole_number(hardware.get('cols'), 1), whole_number(hardware.get('rows'), 1))
     here = here if here and all(here) else None
     parts = output.parts(width)
@@ -336,8 +339,8 @@ def get_wled_displays():
     settings don't suit LEDMatrix."""
     config = api_v3.config_manager.load_config() if api_v3.config_manager else {}
     # Ours answer the picture itself, so there is no need to ask them.
-    ours = {d.get('address') for d in read_status().get('displays') or []
-            if isinstance(d, dict) and d.get('display')}
+    ours = {d.get('address') for d in with_copies(read_status(), config).get('displays') or []
+            if isinstance(d, dict) and answers(d)}
     asked = [(a, *rest) for a, rest in _network_displays(config).items() if a not in ours]
 
     def look(display):
