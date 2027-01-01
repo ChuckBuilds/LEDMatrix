@@ -724,6 +724,8 @@ def test_server_and_receiver_together(monkeypatch, status_file):
         assert status.describe("network", status.read_status(str(status_file)))["state"] == "ok"
 
         # Anyone may ask it what it is, without a picture.
+        assert panels.receiver.assembler.complete > 0  # until it had answered
+        assert panels.receiver.unpacker.complete > 20 and not panels.receiver.unpacker.incomplete
         unusable = panels.receiver.assembler.malformed
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asker:
             asker.settimeout(5)

@@ -22,6 +22,7 @@ from src.display_geometry import (
 )
 from src.frame_stream.ddp import FrameAssembler, status_packet, status_query
 from src.frame_stream.devices import board_model
+from src.frame_stream.packed import FORMAT, MAGIC, Unpacker
 from src.frame_stream.settings import ReceiverSettings, receiver_settings
 from src.frame_stream.status import write_status
 from src.logging_config import get_logger
@@ -44,9 +45,17 @@ class Playout:
     frames a second on 120 Hz), every frame gets the same number of refreshes;
     the reserve drifting too far from its size is put right by one refresh
     now and then, rather than by making every frame uneven.
+
+    Frames that say when they were sent (src/frame_stream/packed.py) are held back for
+    longer when the network needs it: a little more than the spread between the quickest
+    and the slowest of the last WINDOW_SECONDS. Each is then due that long after it was
+    sent, and a lost one leaves its time to the one before it.
     """
 
     RESERVE_SECONDS = 0.08
+    MAX_RESERVE_SECONDS = 0.5
+    MARGIN_SECONDS = 0.04  # on top of the spread
+    WINDOW_SECONDS = 30
     # A gap longer than this is a pause (a still picture), not a slow stream.
     MAX_WAIT = 0.1
     MIN_ARRIVALS = 10  # enough to work out a rate from
@@ -56,8 +65,18 @@ class Playout:
     NUDGE = 0.02  # change of rate per frame off the reserve, when not even
 
     def __init__(self, refresh_hz=100.0):
-        self.queue: Deque[bytes] = deque()
-        self.arrivals: Deque[float] = deque(maxlen=60)  # since the last pause
+        self.queue: Deque[Tuple[bytes, float]] = deque()  # and when it was sent
+        self.stream: Optional[int] = None  # on whose clock; None: when it arrived, on ours
+        # For each of the last seconds, the least and most that frames took, plus the
+        # unknown difference between the two clocks.
+        self.took: Deque[List[float]] = deque()
+        self.least = 0.0
+        self.reserve_seconds = self.RESERVE_SECONDS
+        self.sent = None  # of the frame popped last
+        self.span = 1 / 30  # how long that one stays up
+        # When frames arrived, or were sent, and their numbers; since the last pause.
+        self.arrivals: Deque[Tuple[float, int]] = deque(maxlen=60)
+        self.number = 0
         self.last_arrival = None
         self.settling = False  # just after a pause, held-up frames come at once
         self.interval = 1 / 30  # a guess until frames arrive
@@ -73,6 +92,7 @@ class Playout:
         self.late = 0
         self.skipped = 0
         self.longest_gap = 0.0
+        self.arrived = None
 
     def room(self, now):
         """Whether the panel refreshes again before the next frame is due.
@@ -89,37 +109,68 @@ class Playout:
     @property
     def reserve(self):
         """How many frames to have waiting."""
-        return max(2, round(self.RESERVE_SECONDS / self.interval))
+        return max(2, round(self.reserve_seconds / self.interval))
 
-    def _measure(self, now):
-        """Update the arrival rate, leaving out pauses and the rush after one."""
+    def _adjust(self, now, sent, stream):
+        """Work out the reserve from how long this frame took."""
+        if stream != self.stream:
+            self.stream = stream
+            self.took.clear()
+            self.arrivals.clear()
+            self.last_arrival = None
+            self.queue = deque((frame, sent) for frame, _ in self.queue)
+        if stream is None:
+            self.least, self.reserve_seconds = 0.0, self.RESERVE_SECONDS
+            return
+        took = now - sent
+        if self.took and now - self.took[-1][0] < 1:
+            self.took[-1][1:] = min(self.took[-1][1], took), max(self.took[-1][2], took)
+        else:
+            self.took.append([now, took, took])
+            while now - self.took[0][0] > self.WINDOW_SECONDS:
+                self.took.popleft()
+        self.least = min(low for _, low, _ in self.took)
+        spread = max(high for _, _, high in self.took) - self.least
+        self.reserve_seconds = min(self.MAX_RESERVE_SECONDS,
+                                   max(self.RESERVE_SECONDS, spread + self.MARGIN_SECONDS))
+
+    def _measure(self, now, number):
+        """Update the arrival rate, leaving out pauses and the rush after one.
+
+        ``now`` is when a frame was sent, if it says so: the rate is the same."""
         gap = 0.0 if self.last_arrival is None else now - self.last_arrival
         self.last_arrival = now
-        self.longest_gap = max(self.longest_gap, gap)
         if gap > self.MAX_WAIT:
             self.settling = True
         elif gap >= self.interval / 4:
             self.settling = False
         if self.settling:
             self.arrivals.clear()
-        self.arrivals.append(now)
+        self.arrivals.append((now, number))
         enough = len(self.arrivals) >= self.MIN_ARRIVALS
         if enough or (self.guessing and len(self.arrivals) > 2):
             self.guessing = not enough
-            self.interval = max(0.001, (now - self.arrivals[0])
-                                / (len(self.arrivals) - 1))
+            first, first_number = self.arrivals[0]
+            self.interval = max(0.001, (now - first) / (number - first_number))
 
-    def push(self, frame, now):
+    def push(self, frame, now, sent=None, stream=None, number=None):
+        """``sent`` is on the sender's clock, which ``stream`` stands for; ``number``
+        counts the lost frames as well."""
+        self._adjust(now, sent, stream)
+        sent = now if stream is None else sent
+        self.longest_gap = max(self.longest_gap, now - (self.arrived or now))
+        self.arrived = now
         if self.ran_dry:
             # A pause in a moving picture is a late frame; the second between
             # two copies of a still one is not.
             if len(self.arrivals) >= self.MIN_ARRIVALS:
                 self.late += 1
             self.ran_dry = False
-        self._measure(now)
+        self.number = self.number + 1 if number is None else number
+        self._measure(sent, self.number)
         if self.due is None:
-            self.due = now + self.RESERVE_SECONDS
-        self.queue.append(frame)
+            self.due = max(now, sent + self.least + self.reserve_seconds)
+        self.queue.append((frame, sent))
         # Far more than the reserve only adds delay.
         while len(self.queue) > 2 * self.reserve + 2:
             self.queue.popleft()
@@ -134,8 +185,12 @@ class Playout:
             self.ran_dry = True
             self.last_shown = None
             return None
-        frame = self.queue.popleft()
-        self.due += self.interval
+        frame, self.sent = self.queue.popleft()
+        self.span = self.interval
+        if self.stream is not None and self.queue:
+            # More than one frame's time to the next: some were lost in between.
+            self.span *= max(1, round((self.queue[0][1] - self.sent) / self.interval))
+        self.due += self.span
         self.popped = now
         return frame
 
@@ -158,8 +213,14 @@ class Playout:
                 self.refresh += 0.02 * (measured - self.refresh)
         self.last_shown = now
 
-        over = len(self.queue) - self.reserve
-        refreshes = self.interval / self.refresh
+        if self.stream is None:
+            over = len(self.queue) - self.reserve
+            slack = max(2, self.reserve // 2)
+        else:
+            # Not by the queue, which is meant to run down while the network stalls.
+            over = (now - self.sent - self.least - self.reserve_seconds) / self.interval
+            over, slack = max(-5.0, min(5.0, over)), self.refresh / self.interval
+        refreshes = self.span / self.refresh
         whole = max(1, round(refreshes))
         if abs(refreshes - whole) > self.EVEN * whole:
             due = self.due - self.interval * self.NUDGE * over
@@ -167,7 +228,6 @@ class Playout:
             self.target = None
             return
         self.since_correction += 1
-        slack = max(2, self.reserve // 2)
         if abs(over) > slack and self.since_correction >= self.CORRECT_EVERY:
             self.since_correction = 0
             if over < 0:
@@ -241,6 +301,7 @@ class Receiver:
 
     def _reset(self):
         self.assembler = FrameAssembler(*self.size)
+        self.unpacker = Unpacker(*self.size)
         self.playout = Playout(self.refresh_hz)
         self.shown = 0
 
@@ -249,10 +310,19 @@ class Receiver:
             self.refused += 1
             return
         self.last_packet = now
+        if packet.startswith(MAGIC):
+            packed = self.unpacker.add(packet)
+            if packed is not None:
+                self.last_frame = now
+                self.playout.push(packed.rgb, now, packed.sent, packed.stream, packed.number)
+            return
         frame = self.assembler.add(packet, now)
         if frame is not None:
             self.last_frame = now
             self.playout.push(frame, now)
+
+    def _count(self, what):
+        return getattr(self.assembler, what) + getattr(self.unpacker, what)
 
     def next_frame(self, now):
         frame = self.playout.pop(now)
@@ -278,32 +348,35 @@ class Receiver:
         return {'width': self.size[0], 'height': self.size[1],
                 'refresh_hz': round(1 / playout.refresh, 1),
                 'version': __version__, 'model': board_model(),
-                'shown': self.shown, 'incomplete': self.assembler.incomplete,
-                'unusable': self.assembler.malformed, 'late': playout.late,
+                'packed': FORMAT, 'delay_ms': round(playout.reserve_seconds * 1000),
+                'shown': self.shown, 'incomplete': self._count('incomplete'),
+                'unusable': self._count('malformed'), 'late': playout.late,
                 'skipped': playout.skipped,
                 'longest_gap_ms': round(playout.longest_gap * 1000)}
 
     def report(self):
         """What arrived since the last report, or None if nothing did."""
         self.assembler.flush()
-        assembler, playout, shown, refused = (
-            self.assembler, self.playout, self.shown, self.refused)
+        self.unpacker.flush()
+        complete, incomplete, malformed = map(
+            self._count, ('complete', 'incomplete', 'malformed'))
+        playout, shown, refused = self.playout, self.shown, self.refused
         self.refresh_hz = 1 / playout.refresh
         self._reset()
         self.refused = 0
-        if not (assembler.complete or assembler.incomplete or assembler.malformed
-                or refused):
+        if not (complete or incomplete or malformed or refused):
             return None
         lines = [
             f"frames shown:       {shown}",
-            f"frames incomplete:  {assembler.incomplete}  (packets lost on the way)",
+            f"frames incomplete:  {incomplete}  (packets lost on the way)",
             f"frames late:        {playout.late}  (the panel had to wait)",
             f"frames skipped:     {playout.skipped}  (too many arrived at once)",
             f"longest gap:        {playout.longest_gap * 1000:.0f} ms between frames",
+            f"held back for:      {playout.reserve_seconds * 1000:.0f} ms",
             f"panel refresh:      {1 / playout.refresh:.0f} Hz",
         ]
-        if assembler.malformed:
-            lines.append(f"packets not usable: {assembler.malformed}  (is the sender "
+        if malformed:
+            lines.append(f"packets not usable: {malformed}  (is the sender "
                          f"set to {self.size[0]}x{self.size[1]}?)")
         if refused:
             lines.append(f"packets refused:    {refused}  (not from {self.server})")
