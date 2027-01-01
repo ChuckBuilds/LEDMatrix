@@ -59,6 +59,8 @@ class Unpacker:
 
     def __init__(self, width: int, height: int) -> None:
         self._size = (width, height)
+        # zlib adds a few bytes to what it can't make smaller.
+        self._most_parts = (width * height * 3 * 101 // 100 + 64) // BYTES_PER_PART + 1
         self._stream: Optional[int] = None
         self._last = 0  # the frame handed out last
         self._partials: Dict[int, Dict[int, bytes]] = {}
@@ -68,11 +70,11 @@ class Unpacker:
 
     def add(self, raw: bytes) -> Optional[Frame]:
         """Take one packet; returns the picture if this one completes it."""
-        if len(raw) <= HEADER.size:
+        if not HEADER.size < len(raw) <= HEADER.size + BYTES_PER_PART:
             self.malformed += 1
             return None
         _, stream, number, sent, index, parts, *size = HEADER.unpack_from(raw)
-        if tuple(size) != self._size or index >= parts:
+        if tuple(size) != self._size or not index < parts <= self._most_parts:
             self.malformed += 1
             return None
         if stream != self._stream:

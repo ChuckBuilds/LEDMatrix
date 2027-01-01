@@ -70,6 +70,8 @@ def test_what_is_not_a_picture_of_this_size_is_refused():
            send(packed.Packer(32, 64), bytes(BYTES))[0],
            packed.Packer(*SIZE).packets(packed.compress(bytes(BYTES - 3)))[0],
            packed.Packer(*SIZE).packets(b"not compressed")[0],
+           good + bytes(packed.BYTES_PER_PART),
+           good[:26] + struct.pack(">H", 60000) + good[28:],  # would be kept until complete
            good[:24] + struct.pack(">HH", 3, 2) + good[28:]]
     for raw in bad:
         unpacker = packed.Unpacker(*SIZE)
@@ -222,3 +224,24 @@ def test_a_server_that_restarts_while_the_network_stalls():
             frames.append(frame)
             playout.shown(now)
     assert frames[-2:] == [100, 101] and now < 57
+
+
+@pytest.mark.parametrize("change", [1.0, 1.4])
+def test_a_change_held_up_by_a_stall_is_not_held_up_further(change):
+    playout, shown = play([(0, 0.0, 1.5), (1, change, 1.5)], start=1.5)
+    assert shown[1][0] < 1.5 + Playout.MAX_RESERVE_SECONDS + 0.1
+
+
+@pytest.mark.parametrize("frames", range(11, 19))
+def test_a_slow_last_frame_with_nothing_after_it(frames):
+    playout, now = Playout(100.0), 1.0
+    for n in range(frames):
+        playout.push(n, 1 + n / 100, n / 100, 1, n)
+    while playout.queue and now < 5:
+        now += 0.0005
+        if playout.pop(now) is None:
+            continue
+        playout.drawn(now)
+        now = (int(now * 100 + 1e-6) + (1 if playout.queue else 6)) / 100
+        playout.shown(now)
+    assert not playout.queue

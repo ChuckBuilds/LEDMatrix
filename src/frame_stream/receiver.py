@@ -186,10 +186,13 @@ class Playout:
             self.last_shown = None
             return None
         frame, self.sent = self.queue.popleft()
-        self.span = self.interval
+        steps = 1
         if self.stream is not None and self.queue:
-            # More than one frame's time to the next: some were lost in between.
-            self.span *= max(1, round((self.queue[0][1] - self.sent) / self.interval))
+            # More than one frame's time to the next: some were lost in between. But no
+            # longer than until that one is due, when this one is late itself.
+            due = self.queue[0][1] + self.least + self.reserve_seconds
+            steps = max(1, round(min(self.queue[0][1] - self.sent, due - now) / self.interval))
+        self.span = steps * self.interval
         self.due += self.span
         self.popped = now
         return frame
@@ -234,7 +237,7 @@ class Playout:
                 whole += 1
             elif whole > 1:
                 whole -= 1
-            else:
+            elif self.queue:
                 self.queue.popleft()
                 self.skipped += 1
         # Early enough to be drawn in time for its refresh. That takes a fast
