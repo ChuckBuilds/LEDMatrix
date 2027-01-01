@@ -296,8 +296,7 @@ shown in the status line. Then run the [stream test](#the-stream-test) to see
 whether the network is the cause. A cable to the Pi is the surest cure.
 
 Update both ends: LEDMatrix newer than 3.11.0 evens out Wi-Fi pauses of up to about
-0.4 seconds, see [Wi-Fi that stalls](#wi-fi-that-stalls). If it got worse from one day
-to the next, see whether the access point has changed its channel or its firmware.
+0.4 seconds by itself, see [Wi-Fi that stalls](#wi-fi-that-stalls).
 
 **One display is slightly behind another.** A Pi on Wi-Fi that stalls shows the picture
 up to half a second later. Improving its Wi-Fi, or a cable, shortens that by itself.
