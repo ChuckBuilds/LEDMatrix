@@ -409,10 +409,14 @@ class WiFiManager:
                             except (ValueError, IndexError):
                                 pass
                 
-                # Fallback: Get SSID from active WiFi connection list if not found
+                # Fallback: Get SSID from active WiFi connection list if not found.
+                # "--rescan no", here and below: the WiFi monitor asks every 30 s,
+                # and nmcli would scan all channels when its list is older than
+                # that, which interrupts the connection for several seconds.
                 if not ssid:
                     result = subprocess.run(
-                        ["nmcli", "-t", "-f", "active,ssid", "device", "wifi"],
+                        ["nmcli", "-t", "-f", "active,ssid", "device", "wifi", "list",
+                         "--rescan", "no"],
                         capture_output=True,
                         text=True,
                         timeout=5
@@ -446,7 +450,8 @@ class WiFiManager:
                 # (Only if we still don't have signal from device properties)
                 if signal == 0 and ssid:
                     result = subprocess.run(
-                        ["nmcli", "-t", "-f", "SSID,SIGNAL", "device", "wifi"],
+                        ["nmcli", "-t", "-f", "SSID,SIGNAL", "device", "wifi", "list",
+                         "--rescan", "no"],
                         capture_output=True,
                         text=True,
                         timeout=5
