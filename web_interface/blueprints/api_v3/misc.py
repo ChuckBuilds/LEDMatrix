@@ -27,7 +27,7 @@ from src.frame_stream import find, wled
 from src.display_layout import read_screen
 from src.frame_stream.settings import (
     is_network, network_output, receiver_settings, whole_number)
-from src.frame_stream.status import describe, read_status, with_copies
+from src.frame_stream.status import answers, describe, read_status, with_copies
 from src import error_aggregator as _errors
 from web_interface import display_preview, display_state
 from web_interface.auth import request_is_authenticated
@@ -340,7 +340,7 @@ def get_wled_displays():
     config = api_v3.config_manager.load_config() if api_v3.config_manager else {}
     # Ours answer the picture itself, so there is no need to ask them.
     ours = {d.get('address') for d in with_copies(read_status(), config).get('displays') or []
-            if isinstance(d, dict) and d.get('display')}
+            if isinstance(d, dict) and answers(d)}
     asked = [(a, *rest) for a, rest in _network_displays(config).items() if a not in ours]
 
     def look(display):

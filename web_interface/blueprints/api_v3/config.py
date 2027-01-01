@@ -15,8 +15,8 @@ from src import display_layout
 from src.display_geometry import (
     ORIENTATION_ROTATE_DEGREES, physical_size, resolve_double_sided)
 from src.frame_stream.settings import (
-    BOTH, check_layout, is_network, network_output, network_scroll_step, receiver_settings,
-    whole_number)
+    BOTH, check_layout, is_network, network_output, network_scroll_step, other_sizes,
+    receiver_settings, whole_number)
 from src.matrix_support import INT_SETTING_LIMITS, describe_range, library_refusals, refusal_message
 from src.pi5_matrix_support import is_raspberry_pi_5
 from web_interface.cache import invalidate_cache
@@ -1076,8 +1076,10 @@ def save_main_config():
 
         if any(k in data for k in network_fields + double_sided_fields) and is_network(current_config):
             sides = current_config['display'].get('double_sided') or {}
-            if sides.get('enabled') and resolve_double_sided(
-                    *physical_size(current_config), sides, quiet=True) is None:
+            sizes = [physical_size(current_config)] + [
+                tuple(map(int, size.split('x'))) for size in other_sizes(current_config)]
+            if sides.get('enabled') and any(
+                    resolve_double_sided(*size, sides, quiet=True) is None for size in sizes):
                 return jsonify({'status': 'error', 'message':
                                 "The displays can't be divided into that many double-sided copies."}), 400
 

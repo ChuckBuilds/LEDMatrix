@@ -91,7 +91,7 @@ class Leader:
             if age is None:  # no frame yet: plugins are loading, maybe with pip
                 age = time.monotonic() - started
                 limit = display_watchdog.STARTUP_ALLOWANCE_SECONDS
-            if age < limit:
+            if age < limit or display_watchdog.watchdog.busy:
                 self.tell(alive=True)
 
     def close(self) -> None:
@@ -143,6 +143,7 @@ class CopyController(DisplayController):
         self.on_demand_expires_at = None
         self.is_display_active = bool(shows.get('on', True))
         if (self.on_demand_active and plugin_id and plugin_id not in self.plugin_display_modes
+                and not self._plugin_reloading(plugin_id)
                 and self._load_failed_for != shows['number']):
             # Disabled in config, and shown by request.
             if not self._load_plugin_for_on_demand(plugin_id):
@@ -180,7 +181,10 @@ class CopyController(DisplayController):
 
     def _dispatch_first_frame(self, plugin: Any, active_mode: str) -> Tuple[bool, bool, bool]:
         self._screen_number = self._shows['number']
-        return super()._dispatch_first_frame(plugin, active_mode)
+        result = super()._dispatch_first_frame(plugin, active_mode)
+        if result[0]:
+            self._dark = False
+        return result
 
     def _complete_plan(self, plan: ScreenPlan, plugin: Any) -> Optional[ScreenPlan]:
         """The screen lasts until the leader shows another."""
@@ -201,6 +205,7 @@ class CopyController(DisplayController):
 
     _cycle_ends = 0.0
     _told_done = 0
+    _dark = False  # cleared since the last plugin drew
 
     def _screen_check(self, screen: Any, checkpoint: Any,
                       live_scan: Optional[Tuple[str, ...]] = None) -> Optional[ScreenPlan]:
@@ -211,9 +216,12 @@ class CopyController(DisplayController):
 
     def _note_empty_pass(self) -> None:
         """Nothing to show at this size (yet): dark, not the last plugin's picture."""
-        if self._told_done < self._shows['number']:
+        new_screen = self._told_done < self._shows['number']
+        if new_screen:
             self._told_done = self._shows['number']
             self._leader.tell(done=self._told_done)
+        if new_screen or not self._dark:
+            self._dark = True
             self._end_scroll_before_core_screen()
             self.display_manager.clear()
             self.display_manager.update_display()
@@ -233,6 +241,18 @@ class CopyController(DisplayController):
     def _skip_failed_plugin_modes(self, active_mode: str) -> bool:
         self._follow()
         return True
+
+    def _apply_pending_plugin_reloads(self) -> None:
+        pending = bool(self._pending_plugin_reloads)
+        super()._apply_pending_plugin_reloads()
+        if pending:
+            self._follow()  # not the mode picked while the plugin is away
+
+    def _finish_plugin_reloads(self) -> None:
+        jobs = self._plugin_reload_jobs
+        super()._finish_plugin_reloads()
+        if jobs != self._plugin_reload_jobs:
+            self._follow()
 
     def _service_pending_reconcile(self) -> None:
         super()._service_pending_reconcile()

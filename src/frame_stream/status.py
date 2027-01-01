@@ -61,11 +61,11 @@ def with_copies(status: Dict[str, Any], config: Any,
     displays = list(status.get('displays') or [])
     for size in sizes:
         copy = read_status(own_path(STATUS_PATH, size))
-        if _recent(copy.get('written_at'), now):
-            displays += copy.get('displays') or []
-        else:
-            displays += [{'address': d.address, 'port': d.port, 'name': d.name, 'starting': size}
-                         for d in read_screen(config).displays if d.size == size]
+        said = (copy.get('displays') or []) if _recent(copy.get('written_at'), now) else []
+        about = {(one.get('address'), one.get('port')): one for one in said if isinstance(one, dict)}
+        displays += [about.get((d.address, d.port)) or
+                     {'address': d.address, 'port': d.port, 'name': d.name, 'starting': size}
+                     for d in read_screen(config).displays if d.size == size]
     return {**status, 'displays': displays}
 
 
@@ -75,6 +75,12 @@ def _size(status: Mapping[str, Any]) -> str:
 
 def _recent(at: Any, now: float) -> bool:
     return isinstance(at, (int, float)) and abs(now - at) < STALE_SECONDS
+
+
+def answers(display: Mapping[str, Any], now: Optional[float] = None) -> bool:
+    """Whether one of the ``displays`` of a status says how it is, as LEDMatrix does."""
+    return isinstance(display.get('display'), dict) and _recent(
+        display.get('answered_at'), time.time() if now is None else now)
 
 
 def describe(role: str, status: Mapping[str, Any], now: Optional[float] = None,
@@ -128,7 +134,7 @@ def _one_display(status: Mapping[str, Any], now: float,
     display = status.get('display')
     if address in wled:
         return {'state': 'ok', 'message': f'WLED at {named} is receiving the picture.'}
-    if not isinstance(display, dict) or not _recent(status.get('answered_at'), now):
+    if not isinstance(display, dict) or not answers(status, now):
         return {'state': 'waiting', 'silent': True, 'message':
                 f'Sending to {named}. It has not answered; displays that are not '
                 'LEDMatrix, such as WLED, never do.'}

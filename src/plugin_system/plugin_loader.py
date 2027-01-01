@@ -31,19 +31,24 @@ _PIP_INSTALL_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
-def _one_pip() -> Iterator[None]:
+def _one_pip() -> Iterator[Tuple[int, ...]]:
     """The lock above, and one between processes: with displays of several sizes
-    (src/copies), each loads a newly enabled plugin at the same moment."""
+    (src/copies), each loads a newly enabled plugin at the same moment.
+
+    Yields what to pass to pip as ``pass_fds``: it then holds the lock as well, should
+    this process end before it does."""
     with _PIP_INSTALL_LOCK, contextlib.ExitStack() as held:
+        locked: Tuple[int, ...] = ()
         try:
             import fcntl
             # A folder that is there in every process; nothing is written to it.
             folder = os.open(os.path.dirname(os.path.abspath(__file__)), os.O_RDONLY)
             held.callback(os.close, folder)  # which unlocks it
             fcntl.flock(folder, fcntl.LOCK_EX)
+            locked = (folder,)
         except (ImportError, OSError):
             pass  # Windows has no copies
-        yield
+        yield locked
 
 
 def requirements_has_real_deps(requirements_file: str) -> bool:
@@ -365,7 +370,7 @@ class PluginLoader:
         if requirements_file is None:
             return True
 
-        with _one_pip():
+        with _one_pip() as locked:
             if requirements_to_install(safe_plugin_dir, self.logger, plugin_id) is None:
                 return True  # another thread or process has just done it
             try:
@@ -375,7 +380,8 @@ class PluginLoader:
                     capture_output=True,
                     text=True,
                     timeout=timeout,
-                    check=False
+                    check=False,
+                    pass_fds=locked
                 )
 
                 if result.returncode == 0:
@@ -413,7 +419,8 @@ class PluginLoader:
                                 capture_output=True,
                                 text=True,
                                 timeout=timeout,
-                                check=False
+                                check=False,
+                                pass_fds=locked
                             )
                             if retry_result.returncode != 0:
                                 self.logger.warning(

@@ -87,11 +87,36 @@ def test_the_status_lists_the_displays_of_every_size(monkeypatch, tmp_path):
     found = status.describe("network", status.with_copies(ours, config()))
     assert "Starting for Desk (b) (192x48)" in found["message"] and found["state"] == "waiting"
     monkeypatch.setenv(COPY_ENV, "192x48")
-    status.write_status({"role": "network", "displays": [{"address": "b", "problem": "no route"}]})
+    status.write_status({"role": "network", "displays": [
+        {"address": "b", "port": 4048, "problem": "no route"}]})
     monkeypatch.delenv(COPY_ENV)
     found = status.describe("network", status.with_copies(ours, config()))
     assert "Can't send to b: no route" in found["message"] and found["state"] == "problem"
     assert status.with_copies({}, config()) == {}
+    moved = config()
+    moved["displays"]["desk"]["address"] = "new"  # what the last copy wrote is about "b"
+    found = status.describe("network", status.with_copies(ours, moved))
+    assert "Starting for Desk (new)" in found["message"] and "to b" not in found["message"]
+
+
+def test_pip_keeps_the_others_out_even_if_its_process_ends():
+    import fcntl
+    import subprocess
+
+    from src.plugin_system import plugin_loader
+    with plugin_loader._one_pip() as locked:
+        pip = subprocess.Popen(["sleep", "30"], pass_fds=locked)
+    folder = os.open(os.path.dirname(plugin_loader.__file__), os.O_RDONLY)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pip.kill()
+        pip.wait()
+        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        pip.kill()
+        pip.wait()
+        os.close(folder)
 
 
 # -- the leader's side: real processes, with a stand-in for run.py --------------
@@ -371,6 +396,50 @@ def test_a_copy_goes_dark_when_the_leader_has_nothing_to_show(copy):
     copy.run()
     assert copy.firsts() == [(0, "clock"), (40, "clock")] and copy.dm.clear.called
     assert not [t for t, kind, _, _ in copy.events if kind == "frame" and 21 < t < 39]
+
+
+def test_a_copy_goes_dark_again_when_a_plugin_runs_out_of_content(copy):
+    copy.add_plugin(FakePlugin("game", ["game"], duration=5, content=lambda t, _: 2 <= t < 7))
+    copy.says.at(0, number=1, mode="game", plugin="game", on=True)
+    cleared = []
+    copy.dm.clear.side_effect = lambda: cleared.append(copy.clock.rel())
+    copy.clock.sleep(0.001)
+    copy.run()
+    late = [t for t in cleared if t >= 7]
+    assert len(late) == 1 and late[0] < 10
+
+
+@pytest.mark.parametrize("on_demand", [False, True])
+def test_a_copy_returns_to_a_plugin_that_was_reloaded(copy, monkeypatch, on_demand):
+    loaded = []
+    monkeypatch.setattr(follower.CopyController, "_load_plugin_for_on_demand",
+                        lambda self, plugin_id: loaded.append(plugin_id))
+    copy.reload_seconds = 3
+    news = copy.pm.plugins["news"]
+    monkeypatch.setattr(copy.pm, "reload_plugin",
+                        lambda plugin_id: copy.pm.plugins.update({plugin_id: news}) or True)
+    copy.says.at(0, number=1, mode="clock", plugin="clock", on=True)
+    copy.clock.at(10, lambda: copy.says.reloads.append("news"))
+    copy.says.at(10, number=2, mode="news", plugin="news", on=True, on_demand=on_demand)
+    copy.clock.sleep(0.001)
+    copy.run()
+    assert copy.firsts()[0] == (0, "clock") and copy.firsts()[-1][1] == "news"
+    assert {mode for t, mode in copy.firsts() if t >= 10} == {"news"}
+    assert not loaded  # the reload does that
+
+
+def test_a_copy_that_loads_a_plugin_for_long_is_alive(monkeypatch):
+    now = [0.0]
+    dog = display_watchdog.RenderWatchdog(environ={COPY_ENV: "192x48"}, send=lambda _: True,
+                                          clock=lambda: now[0])
+    dog.bind_render_thread()
+    dog.note_frame()
+    with dog.extended(900):
+        now[0] = 400
+        assert dog.busy and dog.liveness()["heartbeat_age_seconds"] == 400
+        now[0] = 901
+        assert not dog.busy
+    assert not dog.busy and dog.liveness()["heartbeat_age_seconds"] == 0
 
 
 def test_a_copy_that_hangs_while_it_starts_is_not_called_alive(monkeypatch):
