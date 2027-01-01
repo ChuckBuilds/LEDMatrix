@@ -293,9 +293,14 @@ entry on the server.
 **Scrolling is jumpy.** Choose the **Device with the panels** first, for values that
 suit it. For a Pi other than a Zero, set frames per second to 100, or to the refresh rate
 shown in the status line. Then run the [stream test](#the-stream-test) to see
-whether the network is the cause. A cable to the Pi is the surest cure. On Wi-Fi
-in our tests, 90 to 100 frames per second lost under 1% of frames, and pauses of
-0.1 to 0.3 seconds happened now and then.
+whether the network is the cause. A cable to the Pi is the surest cure.
+
+Update both ends: LEDMatrix newer than 3.11.0 evens out Wi-Fi pauses of up to about
+0.4 seconds, see [Wi-Fi that stalls](#wi-fi-that-stalls). If it got worse from one day
+to the next, see whether the access point has changed its channel or its firmware.
+
+**One display is slightly behind another.** A Pi on Wi-Fi that stalls shows the picture
+up to half a second later. Improving its Wi-Fi, or a cable, shortens that by itself.
 
 **Text leans by a pixel while it scrolls.** Known on some panels: the upper and
 lower half are about a pixel apart while the picture moves, and line up when it
@@ -406,7 +411,7 @@ your eye follows it while each frame stands still. Compare with
 | Count | Meaning |
 | --- | --- |
 | shown | Frames put on the panel. Compare with "frames sent" on the server |
-| incomplete | Some of the frame's packets were lost, so it was not shown |
+| incomplete | Some of the frame's packets were lost, so it was not shown. Of compressed pictures also the frames that were lost entirely |
 | late | Times a moving picture stopped because the next frame was not there |
 | skipped | Frames dropped because too many arrived at once after a delay |
 | longest gap | Longest time between two complete frames |
@@ -434,6 +439,7 @@ plugins > DisplayManager > NetworkMatrix  ==>  PanelReceiver > DisplayManager > 
 | `src/frame_stream/settings.py` | Reads and checks `display.output` and `display.receiver` |
 | `src/frame_stream/network_matrix.py` | Stands in for the panel library on the server: paces the render loop, sends frames, reads answers |
 | `src/frame_stream/ddp.py` | The packet format, both ways. Standard library only |
+| `src/frame_stream/packed.py` | The compressed format, between LEDMatrix devices |
 | `src/frame_stream/receiver.py` | The display's side: timing, scan order, "No signal" |
 | `src/frame_stream/wled.py` | Reads and corrects a WLED display's settings, for the web interface |
 | `src/frame_stream/status.py` | What the web interface shows, by way of `/tmp/led_matrix_network_display.json` |
@@ -442,14 +448,16 @@ plugins > DisplayManager > NetworkMatrix  ==>  PanelReceiver > DisplayManager > 
 
 Because the server's stand-in has the panel library's interface, plugins,
 scrolling and the web preview need no changes. Tests are in
-`test/test_frame_stream_ddp.py` (format, timing) and
+`test/test_frame_stream_ddp.py` (format, timing),
+`test/test_frame_stream_packed.py` (compressed format, networks that stall) and
 `test/test_network_output.py` (settings, both ends together).
 
 The receiver:
 
 - Uses packets only from the server's address, and ignores malformed ones.
 - Shows a picture only once all of it has arrived.
-- Holds frames back for 0.08 s to even out delays.
+- Holds frames back to even out delays: for 0.08 s, or for longer when they are
+  compressed and the network needs it.
 - Gives every frame the same number of panel refreshes when the frame rate
   allows it.
 - Corrects moving pictures for the order the panel lights its rows, as the
@@ -460,6 +468,34 @@ The receiver:
 The address check stops accidents, not attackers: the format has no password or
 encryption, and a sender's address can be faked. Keep the stream on your home
 network.
+
+## Wi-Fi that stalls
+
+Wi-Fi can pause for a few tenths of a second, again and again, with a good signal. Two
+things keep that from being seen, both automatic and without a setting:
+
+- **Compressed pictures.** LED pictures are mostly plain areas, so a 192x48 one takes 1 to
+  3 packets instead of 20, and nothing is lost of it. Those few wait out a pause in the
+  access point, where the 20 would be dropped. A display that understands them says so in
+  its status (`"packed": 1`). Others, such as WLED, and one that hasn't answered for 20
+  seconds, get [DDP](#frame-format).
+- **A delay that adjusts.** Each compressed frame says when it was sent. The display holds
+  frames back a little longer than the slowest of the last 30 seconds took: 0.08 seconds
+  on a good network, 0.5 at most. `delay_ms` in the status is the delay in use.
+
+Measured on a Pi 4 whose Wi-Fi paused for 0.3 seconds every 1.3 seconds, with a 192x48
+picture at 50 frames per second:
+
+| | 3.11.0 | With both |
+| --- | --- | --- |
+| Frames lost | 5 to 7% | none |
+| Stops in the motion | about one a second | none |
+| Data | 11.5 Mbit/s | 0.3 Mbit/s |
+
+A compressed packet has a header of 32 bytes, big-endian: `LMZ1`, a random number for this
+run of the server (4 bytes), the frame's number (8), when it was sent in microseconds (8),
+this packet's index and how many the frame has (2 each), width and height (2 each). The
+rest, up to 1400 bytes, is a piece of the picture's pixels compressed with zlib.
 
 ## Frame format
 
