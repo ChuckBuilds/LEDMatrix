@@ -398,7 +398,7 @@ function fieldOf(row, name) {
     return row.querySelector('[data-field="' + name + '"]');
 }
 
-const WHOLE = ['port', 'fps', 'width', 'height'];
+const WHOLE = ['port', 'fps', 'width', 'height', 'brightness'];
 
 function displayOf(row) {
     const found = row.dataset.id ? [['id', row.dataset.id]] : [];
@@ -588,6 +588,16 @@ function displayRow(root, d) {
     field(grid, 'fps', 'Frames per second', { type: 'number', min: 1, max: 120, placeholder: '100' });
     row.appendChild(grid);
 
+    const bright = make(doc, 'label', 'flex items-center gap-2 mt-3 text-sm font-medium text-gray-700', 'Brightness');
+    const slider = make(doc, 'input', 'flex-1');
+    Object.assign(slider, { type: 'range', min: 1, max: 100, value: d.brightness || 100 });
+    slider.dataset.field = 'brightness';
+    const level = make(doc, 'span', 'w-12 text-right', slider.value + '%');
+    slider.addEventListener('input', function() { level.textContent = slider.value + '%'; });
+    bright.appendChild(slider);
+    bright.appendChild(level);
+    row.appendChild(bright);
+
     const more = make(doc, 'details', 'mt-2 text-sm');
     more.appendChild(make(doc, 'summary', 'cursor-pointer text-gray-600', 'More'));
     const extra = make(doc, 'div', 'grid grid-cols-2 md:grid-cols-3 gap-3 mt-2');
@@ -620,7 +630,16 @@ function addDisplay(root, d) {
     return row;
 }
 
-function startDisplayList(root, on) {
+/** A saved display takes over its brightness at once, to compare it with the one beside it. */
+function sendBrightness(slider, ctx) {
+    const row = slider.closest('li');
+    if (!row.dataset.id) return;  // new: saved with the rest
+    ctx.api.post('/api/v3/display/network/brightness',
+        { id: row.dataset.id, brightness: Number(slider.value) }, { signal: ctx.signal })
+        .catch(function(error) { if (!quiet(error)) ctx.notify(error.message, 'error'); });
+}
+
+function startDisplayList(root, ctx, on) {
     const list = root.querySelector('#display_list');
     const field = root.querySelector('#network_displays');
     if (!list || !field) return;
@@ -631,6 +650,9 @@ function startDisplayList(root, on) {
     ['input', 'change'].forEach(function(name) {
         list.addEventListener(name, function() { collectDisplays(root); }, on);
     });
+    list.addEventListener('change', function(event) {
+        if (event.target.dataset.field === 'brightness') sendBrightness(event.target, ctx);
+    }, on);
     root.querySelector('#add_display').addEventListener('click', function() {
         fieldOf(addDisplay(root, {}), 'name').focus();
     }, on);
@@ -906,7 +928,7 @@ export function init(root, ctx) {
     showDisplayRole(root);
     const find = $('find_displays');
     if (find) find.addEventListener('click', function() { findDisplays(root, ctx, find); }, on);
-    startDisplayList(root, on);
+    startDisplayList(root, ctx, on);
     const step = $('network_scroll_step');
     if (step) step.addEventListener('change', function() { showDevices(root); }, on);
     ['gpio_slowdown', 'rp1_rio'].forEach(function(id) {

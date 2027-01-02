@@ -49,6 +49,7 @@ class Display(NamedTuple):
     height: Optional[int] = None
     device: str = ''  # an id from frame_stream/devices.py
     panel: Optional[Tuple[int, int]] = None  # width and height of one of its panels
+    brightness: int = 100  # percent of the brightness of the whole picture
 
     @property
     def label(self) -> str:
@@ -200,7 +201,7 @@ def for_form(config: Any) -> Dict[str, Any]:
             'arrangement': arrangement if arrangement in ARRANGEMENTS else MIRROR}
 
 
-_FIELDS = ('name', 'address', 'port', 'fps', 'width', 'height', 'device', 'panel')
+_FIELDS = ('name', 'address', 'port', 'fps', 'width', 'height', 'device', 'panel', 'brightness')
 
 
 def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
@@ -239,7 +240,8 @@ def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
         new[key] = {
             **kept, 'name': display.name, 'address': display.address, 'port': display.port,
             'fps': display.fps, 'width': display.width, 'height': display.height,
-            'device': display.device, 'panel': list(display.panel) if display.panel else None}
+            'device': display.device, 'panel': list(display.panel) if display.panel else None,
+            'brightness': display.brightness if display.brightness != 100 else None}
         new[key] = {k: v for k, v in new[key].items() if v is not None}
     before = screens[0] if isinstance(screens, list) and screens else {}
     before = before if isinstance(before, Mapping) else {}
@@ -259,6 +261,18 @@ def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
     if isinstance(output, dict):
         for key in _OLD_KEYS:
             output.pop(key, None)
+
+
+def set_brightness(config: Dict[str, Any], key: Any, value: Any) -> None:
+    """Change only the brightness of the display with the id ``key``. Raises ValueError."""
+    displays = config.get('displays')
+    entry = displays.get(key) if isinstance(displays, dict) and isinstance(key, str) else None
+    if not isinstance(entry, dict):
+        raise ValueError("That display isn't in the saved settings. Save first.")
+    brightness = whole_number(value, 1, 100)
+    if brightness is None:
+        raise ValueError("The brightness has to be a whole number from 1 to 100.")
+    entry['brightness'] = brightness
 
 
 def _new_id(name: Any, taken: Any) -> str:
@@ -307,7 +321,8 @@ def _display(key: str, entry: Any, number: int) -> Display:
         width=number_of('width', 'width', MAX_WIDTH),
         height=number_of('height', 'height', MAX_HEIGHT),
         device=device if isinstance(device, str) else '',
-        panel=(sides[0], sides[1]) if len(sides) == 2 and sides[0] and sides[1] else None)
+        panel=(sides[0], sides[1]) if len(sides) == 2 and sides[0] and sides[1] else None,
+        brightness=number_of('brightness', 'brightness', 100, 100) or 100)
 
 
 def _stored(config: Any) -> Tuple[Any, Any]:

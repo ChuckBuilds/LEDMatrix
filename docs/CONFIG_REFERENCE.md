@@ -163,6 +163,7 @@ hyphens and underscores, starting with a letter or digit, and not `panels`. It s
 | `port` | int, `4048` | UDP port, 1–65535 |
 | `width`, `height` | int | Its size in pixels, all its panels together. With both types together, a `width` left out is that of the panels here |
 | `fps` | int, `100` | Frames sent per second while something moves, 1–120. Takes the place of `limit_refresh_rate_hz` in scroll speeds; with several displays, the highest one does |
+| `brightness` | int, `100` | 1–100, in percent of `display.hardware.brightness` or, while it dims, `dim_schedule.dim_brightness`. Applied while running |
 | `device` | string, `""` | The device with the panels, from `src/frame_stream/devices.py`. Only the Display tab uses it, to suggest settings |
 | `panel` | list, not set | Width and height of one panel, such as `[64, 32]`. For correcting a [WLED](WLED.md) display's settings, and for the power supply the Display tab suggests |
 

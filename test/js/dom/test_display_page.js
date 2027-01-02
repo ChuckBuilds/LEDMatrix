@@ -108,6 +108,7 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     if (url === '/api/v3/plugins/installed') return respond(200, { status: 'success', data: { plugins } });
     if (url.startsWith('/api/v3/config/scroll-speed-advice?')) return respond(200, advice);
     if (url === '/api/v3/config/refresh-rate') return respond(200, refreshAnswer);
+    if (url === '/api/v3/display/network/brightness') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success' }); }
     if (url === '/api/v3/display/wled') {
       if (init.method === 'POST') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success', message: 'done' }); }
       return respond(200, { status: 'success', data: { displays: wledDisplays } });
@@ -307,6 +308,14 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...which can need less', /30 A/.test(guessed) && /5 V, 15 A/.test(powerOf(rows()[0])), guessed);
   set(rows()[0], 'height', '32'); set(rows()[0], 'panel', '64x32');
   ok('its own fields are not posted besides', ![...$('display_list').querySelectorAll('input, select')].some(el => el.name));
+  const before = posted.length;
+  set(rows()[1], 'brightness', '60');
+  ok('a new display keeps its brightness for the save', posted.length === before && listed()[1].brightness === 60);
+  set(rows()[0], 'brightness', '40');
+  await tick(20);
+  ok('a saved one takes it over at once', JSON.stringify(posted.slice(before)) === '[{"id":"kept","brightness":40}]'
+     && listed()[0].brightness === 40 && /40%/.test(rows()[0].textContent), posted.slice(before));
+  posted.length = before;
   const arrow = (row, way) => row.querySelector(`[data-move="${way}"]`);
   ok('the ends of the list go no further', arrow(rows()[0], 'up').disabled && arrow(rows()[1], 'down').disabled
      && !arrow(rows()[0], 'down').disabled);

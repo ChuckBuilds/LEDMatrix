@@ -333,6 +333,27 @@ def find_displays():
         'searched': f'{first} to {last}', 'displays': displays}})
 
 
+@api_v3.route('/display/network/brightness', methods=['POST'])
+def set_network_display_brightness():
+    """Save the ``brightness`` (1-100) of the network display with this ``id``. The
+    running display takes it over within seconds."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    if not api_v3.config_manager:
+        return jsonify({'status': 'error', 'message': 'Config manager not initialized'}), 500
+    config = api_v3.config_manager.load_config()
+    try:
+        display_layout.set_brightness(config, data.get('id'), data.get('brightness'))
+    except ValueError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
+    # No backup: moving a slider a few times would push out all the others.
+    success, problem = _pkg._save_config_atomic(api_v3.config_manager, config, create_backup=False)
+    if not success:
+        return error_response(ErrorCode.CONFIG_SAVE_FAILED,
+                              f"Failed to save the brightness: {problem}", status_code=500)
+    return jsonify({'status': 'success', 'message': 'Brightness saved'})
+
+
 @api_v3.route('/display/wled', methods=['GET'])
 def get_wled_displays():
     """The network displays that run WLED: how they are, and which of their

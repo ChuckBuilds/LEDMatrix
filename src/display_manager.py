@@ -30,7 +30,7 @@ import json
 import os
 import socket
 import tempfile
-from typing import Dict, Any, List, Optional, Tuple, TYPE_CHECKING
+from typing import Dict, Any, List, Mapping, Optional, Tuple, TYPE_CHECKING
 if os.getenv("EMULATOR", "false") == "true":
     _RGBMATRIX_ERROR = None
     from RGBMatrixEmulator import RGBMatrix, RGBMatrixOptions
@@ -55,6 +55,7 @@ from src.display_geometry import (
     compose_pixel_mapper_config, physical_size, resolve_double_sided,
 )
 from src.copies.identity import own_path
+from src.display_layout import read_screen
 from src.frame_stream.network_matrix import NetworkMatrix
 from src.frame_stream.settings import (
     added_width, network_fps, network_output, network_scroll_step, wants_panels)
@@ -557,6 +558,17 @@ class DisplayManager:
         else:
             shown = self.image
         self._network_matrix.show(shown, self._frame_hold)
+
+    def refresh_display_brightness(self, config: Mapping[str, Any]) -> None:
+        """Take each network display's own brightness from a changed ``config``."""
+        if self._network_matrix is None:
+            return
+        try:
+            displays = read_screen(config).displays
+        except ValueError:
+            return  # half-entered settings: keep what there is
+        self._network_matrix.set_display_brightness(
+            {(d.address, d.port): d.brightness for d in displays})
 
     def _close_network_matrix(self) -> None:
         if self._network_matrix is not None:

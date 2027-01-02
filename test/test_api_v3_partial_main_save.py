@@ -546,6 +546,23 @@ class TestNetworkDisplay:
         api_v3_module.api_v3.config_manager.load_config.side_effect = dict
         assert api_v3_client.get('/api/v3/display/wled').get_json()['data'] == {'displays': []}
 
+    def test_brightness_of_a_network_display(self, api_v3_client, api_v3_module, monkeypatch):
+        config = {'displays': {'desk': {'address': 'a', 'width': 64, 'height': 32}},
+                  'screens': [{'id': 'main', 'displays': ['desk']}]}
+        api_v3_module.api_v3.config_manager.load_config.side_effect = lambda: json.loads(json.dumps(config))
+        saved = []
+        monkeypatch.setattr(api_v3_module, '_save_config_atomic',
+                            lambda _manager, data, create_backup=True: (saved.append(data), (True, None))[1])
+
+        def post(**body):
+            return api_v3_client.post('/api/v3/display/network/brightness', json=body).status_code
+        assert post(id='desk', brightness=35) == 200
+        config['displays']['desk']['brightness'] = 35
+        assert saved == [config]
+        for body in ({}, {'id': 'gone', 'brightness': 35}, {'id': 'desk'}, {'id': 'desk', 'brightness': 0}):
+            assert post(**body) == 400, body
+        assert len(saved) == 1
+
     def test_changing_a_wled_display(self, api_v3_client, boards):
         def post(**body):
             return api_v3_client.post('/api/v3/display/wled', json=body).status_code

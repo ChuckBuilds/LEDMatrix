@@ -10,7 +10,8 @@ import itertools
 import socket
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from functools import lru_cache
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from PIL import Image
 
@@ -32,6 +33,12 @@ LOOKUP_RETRY_SECONDS = 5.0
 #: A display is sent compressed pictures until it hasn't answered for this long: it may
 #: have been replaced by one that doesn't know them. It answers every 5 seconds.
 PACKED_SECONDS = 20.0
+
+
+@lru_cache(maxsize=64)
+def _dimmed(level: int) -> List[int]:
+    """For Image.point(): every colour at ``level`` of 10,000."""
+    return [round(value * level / 10_000) for value in range(256)] * 3
 
 
 class NetworkCanvas:
@@ -85,6 +92,7 @@ class _Display:
         self.every = -(-pace // output.fps)
         self.period = self.every / pace
         self.fps = output.fps
+        self.brightness = output.brightness  # percent of that of the whole picture
         self.passed = 0  # frames since the last one it was sent
         self.behind = False  # it doesn't have the newest picture
         self.last_sent = 0.0
@@ -177,7 +185,6 @@ class NetworkMatrix:
         self._later: List[Tuple[float, int, _Display, List[bytes]]] = []
         self._later_number = itertools.count()
         self._front = NetworkCanvas(width, height)
-        self._lut: Optional[List[int]] = None
         self._brightness = 100
         self.brightness = brightness
         self._status_written = 0.0
@@ -205,8 +212,17 @@ class NetworkMatrix:
         # DDP carries no brightness, so it is applied to the pixels -- which is
         # also what the rgbmatrix library does, before its colour curve.
         self._brightness = max(0, min(100, int(value)))
-        self._lut = (None if self._brightness == 100 else
-                     [round(level * self._brightness / 100) for level in range(256)] * 3)
+
+    def set_display_brightness(self, levels: Mapping[Tuple[str, int], int]) -> None:
+        """Each display's own brightness, by address and port: percent of ``brightness``.
+        Shown at once, also when the picture is a still one."""
+        with self._lock:
+            changed = [d for d in self._displays
+                       if levels.get((d.address, d.port), d.brightness) != d.brightness]
+            for display in changed:
+                display.brightness = levels[display.address, display.port]
+            if changed and not self._closing.is_set():
+                self._send(changed)
 
     def CreateFrameCanvas(self) -> NetworkCanvas:
         return NetworkCanvas(self.width, self.height)
@@ -310,21 +326,20 @@ class NetworkMatrix:
                    and not (d.guest and self._wide is None)]
         if not targets:
             return
-        lut = self._lut  # read once: the setter runs on another thread
-        images: Dict[bool, Image.Image] = {}  # by whether it is the wide one
-        pictures: Dict[Tuple[int, ...], bytes] = {}  # by part of the picture
+        brightness = self._brightness  # read once: the setter runs on another thread
+        pictures: Dict[Tuple[int, ...], bytes] = {}  # by brightness and part of the picture
         smaller: Dict[Tuple[int, ...], bytes] = {}
         delay_ms = self._common_delay(now)
         for display, target in targets:
             wide = self._wide if display.guest or self._wide_here else None
             part = display.box if wide is None else display.wide_box
-            box = (wide is not None, *part)
+            level = brightness * display.brightness  # in hundredths of a percent
+            box = (level, wide is not None, *part)
             if box not in pictures:
-                if box[0] not in images:
-                    image = self._front.image if wide is None else wide
-                    images[box[0]] = image if lut is None else image.point(lut)
-                image = images[box[0]]
-                pictures[box] = (image if part == (0, 0, *image.size) else image.crop(part)).tobytes()
+                image = self._front.image if wide is None else wide
+                if part != (0, 0, *image.size):
+                    image = image.crop(part)
+                pictures[box] = (image if level == 10_000 else image.point(_dimmed(level))).tobytes()
             if now < display.packed_until:
                 if box not in smaller:
                     smaller[box] = packed.compress(pictures[box])

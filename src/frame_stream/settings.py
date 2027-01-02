@@ -38,6 +38,7 @@ class NetworkOutput(NamedTuple):
     wide: Optional[Tuple[int, int]] = None
     others: Tuple['NetworkOutput', ...] = ()
     drawn_fps: Optional[int] = None  # unless it is what the fastest display gets
+    brightness: int = 100  # percent of that of the whole picture
 
     @property
     def displays(self) -> Tuple['NetworkOutput', ...]:
@@ -150,7 +151,8 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
         displays = _beside_panels(config, displays)
     else:
         _like_panels(config, displays)
-    first, *more = [NetworkOutput(d.address, d.port, d.fps, d.width if chained else None, d.name)
+    first, *more = [NetworkOutput(d.address, d.port, d.fps, d.width if chained else None, d.name,
+                                  brightness=d.brightness)
                     for d in displays]
     return first._replace(more=tuple(more), side_by_side=chained)
 
@@ -166,6 +168,7 @@ def _sent_from_here(screen: Screen) -> NetworkOutput:
             groups.append([
                 NetworkOutput(
                     d.address, d.port, d.fps, d.width if chained else None, d.name, height=d.height,
+                    brightness=d.brightness,
                     left=left if chained else None, wide=(wide_left, top) if joined else None)
                 for d, left, wide_left in picture.places])
         top += picture.height
