@@ -321,7 +321,7 @@ suit it. For a Pi other than a Zero, set frames per second to 100, or to the ref
 shown in the status line. Then run the [stream test](#the-stream-test) to see
 whether the network is the cause. A cable to the Pi is the surest cure.
 
-Update both ends: LEDMatrix newer than 3.11.0 evens out Wi-Fi pauses of up to about
+Update both ends: LEDMatrix 3.12.0 and newer evens out Wi-Fi pauses of up to about
 0.4 seconds by itself, see [Wi-Fi that stalls](#wi-fi-that-stalls).
 
 **One display is slightly behind another.** A Pi on Wi-Fi that stalls shows the picture

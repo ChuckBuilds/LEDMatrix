@@ -94,7 +94,7 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [Architecture](ARCHITECTURE
 | [Offscreen rendering](OFFSCREEN_RENDERING.md) | Drawing plugins off the render thread |
 | [Display layouts](DISPLAY_LAYOUTS.md) | Design: displays of different sizes from one server, and what is built |
 | [Shared sports code](SPORTS_UNIFICATION.md) | How the scoreboards share code |
-| [Deprecations](DEPRECATIONS_3.8.md) | Who still used old functions in 3.8; they go away in 3.12.0 |
+| [Deprecations](DEPRECATIONS_3.8.md) | Who still used old functions in 3.8; they go away in 3.13.0 |
 
 ## Writing documentation
 
