@@ -50,6 +50,7 @@ class Display(NamedTuple):
     device: str = ''  # an id from frame_stream/devices.py
     panel: Optional[Tuple[int, int]] = None  # width and height of one of its panels
     brightness: int = 100  # percent of the brightness of the whole picture
+    pitch_mm: Optional[float] = None  # from one LED to the next
 
     @property
     def label(self) -> str:
@@ -111,11 +112,12 @@ def read_screen(config: Any) -> Screen:
 
 
 class Place(NamedTuple):
-    """Where a display is, in pixels from the left."""
+    """Where a display is, from the left."""
 
     display: Display
     left: int  # in the picture drawn for it
-    wide_left: int  # in the whole chain; 0 for a mirror
+    wide_left: int  # in the whole chain, in columns of the ticker's strip; 0 for a mirror
+    step: int = 1  # columns of that strip for each of its pixels
 
 
 class Picture(NamedTuple):
@@ -134,37 +136,82 @@ class Picture(NamedTuple):
         return tuple(place.display for place in self.places)
 
 
+#: LED spacings that can be entered, in millimetres, and how fine the strip may be for them.
+MIN_PITCH, MAX_PITCH = 1.0, 20.0
+MAX_STEP = 16
+
+
+def _steps(screen: Screen) -> List[int]:
+    """How many columns of the ticker's strip a pixel of each display takes.
+
+    Whole numbers in proportion to the LED spacing (5 and 8 for 2.5 and 4 mm), so that a
+    display shows its own pixels unchanged at any position, and text covers the same
+    distance on all. 1 for all when a spacing is missing, or they are the same.
+    """
+    pitches = [display.pitch_mm for display in screen.displays]
+    known = [pitch for pitch in pitches if pitch]
+    if screen.arrangement != CHAIN or len(known) < len(pitches) or len(set(known)) == 1:
+        return [1] * len(pitches)
+    smallest, best, least = min(known), [1] * len(known), math.inf
+    for fine in range(1, MAX_STEP + 1):
+        steps = [round(pitch / smallest * fine) for pitch in known]
+        if max(steps) > MAX_STEP and fine > 1:
+            break
+        error = max(abs(step * smallest / (pitch * fine) - 1) for step, pitch in zip(steps, known))
+        if error < least - 0.001:
+            best, least = steps, error
+        if error < 0.01:
+            break
+    return best
+
+
 def pictures(screen: Screen) -> Tuple[Picture, ...]:
     """What is drawn for ``screen``, the first display's picture first.
 
     A mirror has one for every size of display. In a chain, neighbours of the same
-    height share one as wide as all of them; the ticker then joins the pictures
+    height and LED spacing share one as wide as all of them; the ticker then joins the pictures
     (src/vegas_mode/joined.py). Raises LayoutError when the displays don't fit
     together, ValueError when the size of one is missing.
     """
     found: Dict[Tuple[int, int], List[Place]] = {}
     run: List[Place] = []  # neighbours of the same height
-    height, run_left, left = 0, 0, 0
+    kind, run_left, left, wide_left = (0, 0), 0, 0, 0  # kind: height and step of the run
 
     def finish() -> None:
         if run:
-            found.setdefault((left - run_left, height), []).extend(run)
+            found.setdefault((left - run_left, kind[0]), []).extend(run)
 
-    for display in screen.displays:
+    for display, step in zip(screen.displays, _steps(screen)):
         if not display.width or not display.height:
             raise ValueError(f"{display.label}: enter its width and height.")
         if screen.arrangement == MIRROR:
             found.setdefault((display.width, display.height), []).append(Place(display, 0, 0))
             continue
-        if display.height != height:
+        if (display.height, step) != kind:
             finish()
-            run, run_left, height = [], left, display.height
-        run.append(Place(display, left - run_left, left))
+            run, run_left, kind = [], left, (display.height, step)
+        run.append(Place(display, left - run_left, wide_left, step))
         left += display.width
+        wide_left += display.width * step
     finish()
     if max(left, *(width for width, _ in found)) > MAX_WIDTH:
         raise LayoutError(f"The displays are more than {MAX_WIDTH} pixels wide together.")
     return tuple(Picture(*size, tuple(places)) for size, places in found.items())
+
+
+class Row(NamedTuple):
+    """A band of the ticker's strip: plugins drawn at ``size``, each pixel ``step`` columns wide."""
+
+    size: str
+    height: int
+    step: int
+
+
+def rows(screen: Screen) -> Tuple[Row, ...]:
+    """The bands of the strip for a chain, from the top: one for each size and LED spacing.
+    Raises like pictures()."""
+    return tuple(dict.fromkeys(Row(picture.size, picture.height, place.step)
+                               for picture in pictures(screen) for place in picture.places))
 
 
 def picture_here(screen: Screen) -> Picture:
@@ -201,7 +248,8 @@ def for_form(config: Any) -> Dict[str, Any]:
             'arrangement': arrangement if arrangement in ARRANGEMENTS else MIRROR}
 
 
-_FIELDS = ('name', 'address', 'port', 'fps', 'width', 'height', 'device', 'panel', 'brightness')
+_FIELDS = ('name', 'address', 'port', 'fps', 'width', 'height', 'device', 'panel', 'brightness',
+           'pitch_mm')
 
 
 def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
@@ -241,7 +289,8 @@ def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
             **kept, 'name': display.name, 'address': display.address, 'port': display.port,
             'fps': display.fps, 'width': display.width, 'height': display.height,
             'device': display.device, 'panel': list(display.panel) if display.panel else None,
-            'brightness': display.brightness if display.brightness != 100 else None}
+            'brightness': display.brightness if display.brightness != 100 else None,
+            'pitch_mm': display.pitch_mm}
         new[key] = {k: v for k, v in new[key].items() if v is not None}
     before = screens[0] if isinstance(screens, list) and screens else {}
     before = before if isinstance(before, Mapping) else {}
@@ -313,6 +362,15 @@ def _display(key: str, entry: Any, number: int) -> Display:
             raise ValueError(f"{label}: the {what} has to be a whole number from 1 to {high}.")
         return value
 
+    pitch = entry.get('pitch_mm')
+    if pitch is not None:
+        try:
+            pitch = None if isinstance(pitch, bool) else float(pitch)
+        except (TypeError, ValueError, OverflowError):
+            pitch = None
+        if pitch is None or not MIN_PITCH <= pitch <= MAX_PITCH:
+            raise ValueError(f"{label}: the LED spacing has to be a number of millimetres from "
+                             f"{MIN_PITCH:g} to {MAX_PITCH:g}, such as 2.5.")
     device, panel = entry.get('device'), entry.get('panel')
     sides = ([whole_number(side, 1, MAX_WIDTH) for side in panel]
              if isinstance(panel, (list, tuple)) and len(panel) == 2 else [None])
@@ -324,7 +382,7 @@ def _display(key: str, entry: Any, number: int) -> Display:
         height=number_of('height', 'height', MAX_HEIGHT),
         device=device if isinstance(device, str) else '',
         panel=(sides[0], sides[1]) if len(sides) == 2 and sides[0] and sides[1] else None,
-        brightness=number_of('brightness', 'brightness', 100, 100) or 100)
+        brightness=number_of('brightness', 'brightness', 100, 100) or 100, pitch_mm=pitch)
 
 
 def _stored(config: Any) -> Tuple[Any, Any]:

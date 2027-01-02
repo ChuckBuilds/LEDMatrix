@@ -1,4 +1,4 @@
-"""One ticker across displays of different heights, side by side.
+"""One ticker across displays of different heights or LED spacings, side by side.
 
 Every height has plugins of its own, in a process of its own (src/copies), since a
 plugin draws for one size. The leader runs the ticker for all: it asks the others for a
@@ -10,12 +10,17 @@ frame_stream/settings.py):
 
     picture 1   |  game on 32 rows |gap |  next ...
     picture 2   |  game on 48 rows      |  next ...
+
+Text has to cover the same distance on every display, not the same number of pixels. So a
+pixel takes more columns of the strip where the LEDs are further apart (``step`` in
+src/display_layout.py), and each display is sent one of each of those.
 """
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from PIL import Image
 
+from src.display_layout import Row
 from src.logging_config import get_logger
 from src.vegas_mode.render_pipeline import join_plugin_rows
 
@@ -27,8 +32,8 @@ Images = List[Image.Image]
 Ask = Callable[[str], Callable[..., Dict[str, Images]]]
 
 
-def stack(versions: Sequence[Optional[Images]], heights: Sequence[int], config: Any) -> Images:
-    """``versions`` of a plugin's images, one for each height (None: missing, left
+def stack(versions: Sequence[Optional[Images]], rows: Sequence[Row], config: Any) -> Images:
+    """``versions`` of a plugin's images, one for each of ``rows`` (None: missing, left
     black), as images with all of them one above the other.
 
     Item by item if each version has as many, so that they stay in step. Otherwise the
@@ -39,12 +44,16 @@ def stack(versions: Sequence[Optional[Images]], heights: Sequence[int], config: 
                     for images in versions]
     stacked = []
     for item in range(max((len(images) for images in versions if images), default=0)):
-        width = max(images[item].width for images in versions if images)
-        both, top = Image.new('RGB', (width, sum(heights))), 0
-        for images, height in zip(versions, heights):
+        width = max(images[item].width * row.step for images, row in zip(versions, rows) if images)
+        both, top = Image.new('RGB', (width, sum(row.height for row in rows))), 0
+        for images, row in zip(versions, rows):
             if images:
-                both.paste(images[item], (0, top))
-            top += height
+                image = images[item]
+                if row.step > 1:
+                    image = image.resize((image.width * row.step, image.height),
+                                         Image.Resampling.NEAREST)
+                both.paste(image, (0, top))
+            top += row.height
         stacked.append(both)
     return stacked
 
@@ -52,12 +61,13 @@ def stack(versions: Sequence[Optional[Images]], heights: Sequence[int], config: 
 class JoinedTicker:
     """What makes the ticker of this process one for all heights."""
 
-    def __init__(self, sizes: Sequence[str], size: Tuple[int, int], display_manager: Any,
+    def __init__(self, rows: Sequence[Row], size: Tuple[int, int], display_manager: Any,
                  ask: Ask, ready: Callable[[], Set[str]], started: Callable[[], None]) -> None:
-        """``sizes`` of the pictures, this process's first; ``size`` of the whole strip's
+        """``rows`` of the strip, one of this process's size first; ``size`` of its
         window; ``ready`` says which other sizes can be asked; ``started`` is called with the first frame that goes to all."""
-        self.sizes = tuple(sizes)
-        self.heights = [int(one.split('x')[1]) for one in sizes]
+        self.rows = tuple(rows)
+        #: Speed and gaps are in the pixels of the display with the closest LEDs.
+        self.step = min(row.step for row in rows)
         self.width, self.height = size
         self._display_manager = display_manager
         self._ask = ask
@@ -95,11 +105,11 @@ class JoinedTicker:
             others(False)
             return mine  # nothing to show, or not now
         began = time.monotonic()
-        found = {**others(), self.sizes[0]: mine}
+        found = {**others(), self.rows[0].size: mine}
         waited = time.monotonic() - began
         if waited > 1.0:
             logger.info("[%s] Waited %.1f s for displays of other sizes", plugin_id, waited)
-        return stack([found.get(size) for size in self.sizes], self.heights, config)
+        return stack([found.get(row.size) for row in self.rows], self.rows, config)
 
     def show(self, frame: Image.Image) -> None:
         self._display_manager.show_wide(frame)

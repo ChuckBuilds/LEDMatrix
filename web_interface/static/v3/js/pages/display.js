@@ -398,7 +398,7 @@ function fieldOf(row, name) {
     return row.querySelector('[data-field="' + name + '"]');
 }
 
-const WHOLE = ['port', 'fps', 'width', 'height', 'brightness'];
+const NUMERIC = ['port', 'fps', 'width', 'height', 'brightness', 'pitch_mm'];
 
 function displayOf(row) {
     const found = row.dataset.id ? [['id', row.dataset.id]] : [];
@@ -409,7 +409,7 @@ function displayOf(row) {
             const sides = value.split(/\D+/).map(Number);
             if (sides.length === 2 && sides[0] && sides[1]) found.push([name, sides]);
         } else {
-            found.push([name, WHOLE.includes(name) ? Number(value) : value]);
+            found.push([name, NUMERIC.includes(name) ? Number(value) : value]);
         }
     });
     return Object.fromEntries(found);
@@ -586,6 +586,7 @@ function displayRow(root, d) {
     field(grid, 'width', 'Width in pixels', { type: 'number', min: 1, max: 4096, placeholder: '128' });
     field(grid, 'height', 'Height in pixels', { type: 'number', min: 1, max: 1024, placeholder: '32' });
     field(grid, 'fps', 'Frames per second', { type: 'number', min: 1, max: 120, placeholder: '100' });
+    field(grid, 'pitch_mm', 'LED spacing in mm (P4 = 4)', { type: 'number', min: 1, max: 20, step: 'any', placeholder: '2.5' });
     row.appendChild(grid);
 
     const bright = make(doc, 'label', 'flex items-center gap-2 mt-3 text-sm font-medium text-gray-700', 'Brightness');

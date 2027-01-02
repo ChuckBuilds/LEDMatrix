@@ -22,6 +22,9 @@ accepts both, but the store flags the old spelling as deprecated
 ### Added
 - **A brightness slider for each network display**, to match displays side by side. See
   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#settings).
+- **LED spacing for each network display.** With it, one scroll across displays moves at the
+  same real speed on all of them, also on panels with wider spacing. See
+  [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#one-scroll-across-different-heights).
 - The guide to network displays says what to do when scrolling jumps every few seconds: the
   panels refresh slightly too slowly for the frame rate.
 

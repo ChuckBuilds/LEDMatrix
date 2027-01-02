@@ -5,6 +5,7 @@ Composes plugin content into one wide strip and renders the visible window of
 it each frame, using ScrollHelper for the numpy-backed scroll.
 """
 
+import dataclasses
 import itertools
 import logging
 import os
@@ -187,8 +188,9 @@ class RenderPipeline:
             stream_manager: StreamManager for content
             joined: JoinedTicker, when the strip is for displays of several heights
         """
-        self.config = config
         self.joined = joined
+        self._step = joined.step if joined is not None else 1
+        self.config = self._in_columns(config)
         self.display_manager = display_manager
         self.stream_manager = stream_manager
         self.sync_manager = None        # Optional DisplaySyncManager — set by coordinator
@@ -249,6 +251,15 @@ class RenderPipeline:
             self.display_width, self.display_height, config.target_fps
         )
 
+    def _in_columns(self, config: VegasModeConfig) -> VegasModeConfig:
+        """``config`` with its gaps in columns of the strip, of which a joined ticker can
+        have several for a pixel (joined.py)."""
+        if self._step == 1:
+            return config
+        return dataclasses.replace(config, **{
+            name: getattr(config, name) * self._step for name in
+            ('separator_width', 'lead_in_width', 'intra_plugin_gap', 'min_content_separation')})
+
     def _configure_scroll_helper(self) -> None:
         """Configure ScrollHelper with current settings."""
         self.scroll_helper.set_scroll_delay(self.config.scroll_delay)
@@ -274,7 +285,8 @@ class RenderPipeline:
             self._frame_hold = self._crisp.frame_hold
             self.scroll_helper.set_frame_based_scrolling(False)
             self.scroll_helper.set_scroll_speed(self._crisp.pixels_per_second)
-            self.scroll_helper.set_pixels_per_frame(self._crisp.pixels_per_frame)
+            self.scroll_helper.scroll_speed *= self._step
+            self.scroll_helper.set_pixels_per_frame(self._crisp.pixels_per_frame * self._step)
             logger.info(
                 "Vegas scroll: %s (asked for %d px/s on a %.0fHz panel)",
                 self._crisp.describe(), self.config.scroll_speed, self._refresh_hz()
@@ -298,6 +310,7 @@ class RenderPipeline:
             self.scroll_helper.set_scroll_speed(pixels_per_frame)
         else:
             self.scroll_helper.set_scroll_speed(self.config.scroll_speed)
+        self.scroll_helper.scroll_speed *= self._step
         self._apply_dynamic_duration_settings()
 
     def _apply_dynamic_duration_settings(self) -> None:
@@ -1434,7 +1447,7 @@ class RenderPipeline:
             new_config: New configuration to apply
         """
         old_fps = self.config.target_fps
-        self.config = new_config
+        self.config = self._in_columns(new_config)
         self._frame_interval = new_config.get_frame_interval()
 
         # Reconfigure scroll helper

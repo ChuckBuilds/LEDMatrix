@@ -26,7 +26,7 @@ Everything asked for so far is a combination of these:
 
 ## Settings
 
-In the end they look like this. `type`, `pitch_mm`, `show` and a second screen come with
+In the end they look like this. `type`, `show` and a second screen come with
 later steps; [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md#displays-and-screens) has what is
 read now.
 
@@ -91,10 +91,12 @@ of them as wide and at the same position (`src/vegas_mode/joined.py`):
   With one clock and one sender nothing can drift apart.
 - **All get every frame**, at the rate of the slowest display.
 
-This was first meant to be measured in millimetres, for panels with different LED
-spacing. Pixels turned out simpler and better: what leaves one display enters the next at
-once with any spacing, and each moves whole pixels per frame. The speed in
-millimetres differs, though, and the space between displays is left out.
+**Different LED spacing.** With a `pitch_mm` for every display, the strip is finer than the
+pixels: a pixel takes a whole number of its columns, in proportion to the spacing (`step`:
+5 for 2.5 mm, 8 for 4 mm). Each display is sent one of each of its pixels' columns, so
+it shows its own pixels unchanged at any position, and nothing is blurred. Speed and gaps are
+multiplied by the smallest step. The strip takes that many times the memory, on the server.
+Without spacings every step is 1. The space between displays is left out.
 
 While an item crosses from one display to another of a different height, its two parts
 are drawn at different sizes. Displays also don't refresh at exactly the same moment.

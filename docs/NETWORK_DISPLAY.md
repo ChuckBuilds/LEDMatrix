@@ -264,11 +264,16 @@ shows it drawn for its own height.
   of the list, at one speed.
 - **Everything starts at the same place on all of them.** Text is often wider on a taller
   display, so a smaller one has a larger gap after it.
-- **Speed is in pixels.** On panels with more space between the LEDs the same speed
-  covers more distance.
+- **One speed in real distance.** Enter the **LED spacing** of every display: it is the
+  number in the panel's name, so a P4 has 4 mm, and it is often printed on the back. Or
+  divide the width of a panel in millimetres by its number of columns. Text then
+  crosses all displays at the same speed. The scroll speed in Vegas mode counts in pixels
+  of the display with the closest LEDs; on the others text moves fewer pixels in that
+  time, so it is a little less even there. Until every display has a spacing, all
+  move the same number of pixels, and text is faster where the LEDs are further apart.
 - **Outside Vegas mode**, and while a plugin interrupts or pauses the ticker, each
-  display shows the plugin at its own size. Neighbours of the same height share one
-  picture.
+  display shows the plugin at its own size. Neighbours of the same height and LED spacing
+  share one picture.
 - **After a start** the ticker begins again for each size that comes up.
 - **Scores change when they next come round**, not while they are on the display.
 - **A plugin that picks something new by itself**, such as Of the Day, can have a
