@@ -8,9 +8,10 @@ without loading the display stack.
 import os
 from typing import Any, List, Mapping, NamedTuple, Optional, Tuple, Sequence
 
+from src.copies.identity import copy_size
 from src.display_geometry import hardware_size
 from src.display_layout import (
-    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, by_size, drawn_here, picture_size,
+    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, Screen, picture_here, pictures,
     read_screen, whole_number)
 from src.frame_stream.ddp import DDP_PORT
 
@@ -29,6 +30,14 @@ class NetworkOutput(NamedTuple):
     name: str = ''
     more: Tuple['NetworkOutput', ...] = ()
     side_by_side: bool = False
+    height: Optional[int] = None
+    left: Optional[int] = None  # where its part starts; None: after the one before it
+    #: A chain of several heights, whose ticker one process sends to all displays
+    #: (src/vegas_mode/joined.py): left and top of its part there. ``others`` are the
+    #: displays that get nothing else from that process.
+    wide: Optional[Tuple[int, int]] = None
+    others: Tuple['NetworkOutput', ...] = ()
+    drawn_fps: Optional[int] = None  # unless it is what the fastest display gets
 
     @property
     def displays(self) -> Tuple['NetworkOutput', ...]:
@@ -37,8 +46,8 @@ class NetworkOutput(NamedTuple):
 
     @property
     def pace(self) -> int:
-        """Frames per second drawn: what the fastest display gets."""
-        return max(display.fps for display in self.displays)
+        """Frames per second drawn."""
+        return self.drawn_fps or max(display.fps for display in self.displays)
 
     def parts(self, width: int) -> List[Tuple[int, int]]:
         """Left edge and width of each display's part of a picture."""
@@ -46,6 +55,7 @@ class NetworkOutput(NamedTuple):
             return [(0, width)] * len(self.displays)
         parts, start = [], 0
         for display in self.displays:
+            start = start if display.left is None else display.left
             parts.append((start, display.width or 0))
             start += display.width or 0
         return parts
@@ -85,9 +95,17 @@ def network_fps(config: Any) -> Optional[int]:
     if not is_network(config):
         return None
     try:
-        return max(display.fps for display in drawn_here(read_screen(config)).displays)
+        screen = read_screen(config)
+        return _fps(screen.arrangement, screen.displays if screen.arrangement == CHAIN
+                    else picture_here(screen).displays)
     except ValueError:
         return DEFAULT_FPS
+
+
+def _fps(arrangement: str, displays: Sequence[Display]) -> int:
+    """Side by side, all get every frame: one that skipped some would be out of step with
+    the next where they meet. Otherwise the fastest decides, and the others skip."""
+    return (min if arrangement == CHAIN else max)(display.fps for display in displays)
 
 
 def network_scroll_step(config: Any) -> Optional[int]:
@@ -122,9 +140,13 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     chained = screen.arrangement == CHAIN
     displays: Sequence[Display] = screen.displays
     if kind != BOTH:
-        picture_size(screen)  # refuses displays that don't fit together
-        displays = drawn_here(screen).displays
-    elif chained:
+        double_sided = config['display'].get('double_sided')
+        if (isinstance(double_sided, Mapping) and double_sided.get('enabled')
+                and is_joined(config)):
+            raise LayoutError("One wide picture across displays of different heights doesn't "
+                              "work with the double-sided display. Turn one of them off.")
+        return _sent_from_here(screen)
+    if chained:
         displays = _beside_panels(config, displays)
     else:
         _like_panels(config, displays)
@@ -133,17 +155,57 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     return first._replace(more=tuple(more), side_by_side=chained)
 
 
+def _sent_from_here(screen: Screen) -> NetworkOutput:
+    """All that this process sends. Raises like pictures()."""
+    every, here = pictures(screen), picture_here(screen)
+    chained = screen.arrangement == CHAIN
+    joined = chained and len(every) > 1 and here == every[0]
+    groups, top = [], 0
+    for picture in every:
+        if picture == here or joined:
+            groups.append([
+                NetworkOutput(
+                    d.address, d.port, d.fps, d.width if chained else None, d.name, height=d.height,
+                    left=left if chained else None, wide=(wide_left, top) if joined else None)
+                for d, left, wide_left in picture.places])
+        top += picture.height
+    (first, *more), *others = groups
+    return first._replace(
+        more=tuple(more), side_by_side=chained, others=tuple(one for group in others for one in group),
+        drawn_fps=_fps(screen.arrangement, screen.displays) if chained else None)
+
+
+def is_joined(config: Any) -> bool:
+    """Whether there is a chain of several heights, whose ticker one process draws.
+    Never raises."""
+    if not is_network(config):
+        return False
+    try:
+        screen = read_screen(config)
+        return screen.arrangement == CHAIN and len(pictures(screen)) > 1
+    except ValueError:
+        return False
+
+
+def joined_size(config: Any) -> Optional[Tuple[int, int]]:
+    """Width and height of the ticker that this process draws for a chain of several
+    heights, one above the other; None without one. Never raises."""
+    if copy_size() or not is_joined(config):
+        return None
+    screen = read_screen(config)
+    every = pictures(screen)
+    return sum(d.width or 0 for d in screen.displays), sum(one.height for one in every)
+
+
 def other_sizes(config: Any) -> List[str]:
     """The sizes of network displays that need a copy of their own (src/copies).
     Never raises."""
     if not is_network(config):
         return []
     try:
-        screen = read_screen(config)
-        picture_size(screen)
+        return [picture.size for picture in pictures(read_screen(config))[1:]]
     except ValueError:
         return []
-    return [group.displays[0].size for group in by_size(screen)[1:]]
 
 
 def _panels_size(config: Any) -> Tuple[int, int]:

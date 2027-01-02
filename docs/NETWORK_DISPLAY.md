@@ -213,15 +213,17 @@ settings stay.
 - **All show the same.** The same plugins at the same time, on displays of any
   size: see [Different sizes](#different-sizes).
 - **One wide picture, side by side.** Each shows its part, the first display on
-  the left. They can have different widths, but must be the same height. The
-  plugins draw one picture as wide as all of them together.
-
-One wide picture across different heights is [planned](DISPLAY_LAYOUTS.md).
+  the left. At the same height, the plugins draw one picture as wide as all of them
+  together. For others, see [One scroll across different
+  heights](#one-scroll-across-different-heights).
 
 The displays don't refresh at exactly the same moment, so something scrolling
-across the gap between two of them can look a little out of step there.
+across the gap between two of them can look a little out of step there. That shows more
+the faster it scrolls.
 
-**Frames per second** can differ. The picture is drawn at the highest rate, and a
+**Frames per second** can differ. Side by side, the slowest display sets the rate for
+all, so that scrolling has the same speed everywhere. When all show the same, the
+picture is drawn at the highest rate, and a
 slower display gets every second, third or fourth frame of it, never more than
 its setting: with 100 and 30, it gets 25. Use 30 for an original Pi Zero W. A
 display that is off doesn't hold up the others.
@@ -251,6 +253,30 @@ picture.
   size only.
 - **A size with a problem doesn't stop the others.** If its process ends, it is
   started again 10 seconds later; if it hangs, after a minute or two. In the log, its lines have the size in front, such as `[192x48]`.
+
+### One scroll across different heights
+
+With "One wide picture, side by side" and [Vegas mode](CONFIG_REFERENCE.md) on, the
+ticker goes on from each display to the next, also when they differ in height. Each
+shows it drawn for its own height.
+
+- **Nothing to match up.** One process moves the ticker for all displays, in the order
+  of the list, at one speed.
+- **Everything starts at the same place on all of them.** Text is often wider on a taller
+  display, so a smaller one has a larger gap after it.
+- **Speed is in pixels.** On panels with more space between the LEDs the same speed
+  covers more distance.
+- **Outside Vegas mode**, and while a plugin interrupts or pauses the ticker, each
+  display shows the plugin at its own size. Neighbours of the same height share one
+  picture.
+- **After a start** the ticker begins again for each size that comes up.
+- **Scores change when they next come round**, not while they are on the display.
+- **A plugin that picks something new by itself**, such as Of the Day, can have a
+  different item at each height.
+
+The notes under [Different sizes](#different-sizes) on memory and plugins apply here too.
+It doesn't work with a Pi's own panels as part of the picture, which need the same height,
+or with the double-sided display.
 
 ## A Pi's own panels, and more
 
@@ -435,6 +461,7 @@ plugins > DisplayManager > NetworkMatrix  ==>  PanelReceiver > DisplayManager > 
 | File | Part |
 | --- | --- |
 | `src/display_layout.py` | Reads, checks and saves `displays` and `screens` |
+| `src/vegas_mode/joined.py` | One ticker across displays of different heights |
 | `src/frame_stream/settings.py` | Reads and checks `display.output` and `display.receiver` |
 | `src/frame_stream/network_matrix.py` | Stands in for the panel library on the server: paces the render loop, sends frames, reads answers |
 | `src/frame_stream/ddp.py` | The packet format, both ways. Standard library only |
@@ -482,8 +509,8 @@ things keep that from being seen, both automatic and without a setting:
   frames back a little longer than the slowest of the last 30 seconds took: 0.08 seconds
   on a good network, 0.5 at most. `delay_ms` in the status is the delay in use.
   Displays that show one wide picture side by side all use the longest that one of them
-  needs (`needs_ms`), or scrolling text would jump where they meet. With a WLED display
-  among them, which can't wait, it stays at 0.08 seconds.
+  needs (`needs_ms`), or scrolling text would jump where they meet. WLED can't wait, so the
+  server sends it its part that much later.
 
 Measured on a Pi 4 whose Wi-Fi paused for 0.3 seconds every 1.3 seconds, with a 192x48
 picture at 50 frames per second:

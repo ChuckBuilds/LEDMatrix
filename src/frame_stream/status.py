@@ -12,7 +12,7 @@ from typing import Any, Collection, Dict, Mapping, Optional, Tuple
 
 from src import __version__
 from src.copies.identity import own_path
-from src.display_layout import MAX_HEIGHT, MAX_WIDTH, read_screen
+from src.display_layout import MAX_HEIGHT, MAX_WIDTH, pictures, read_screen
 from src.frame_stream.devices import find, raspberry_pi
 from src.frame_stream.settings import other_sizes
 
@@ -59,13 +59,16 @@ def with_copies(status: Dict[str, Any], config: Any,
         return status
     now = time.time() if now is None else now
     displays = list(status.get('displays') or [])
+    # While a ticker goes across several heights, the leader sends to all of them.
+    ours = {(one.get('address'), one.get('port')) for one in displays if isinstance(one, dict)}
     for size in sizes:
         copy = read_status(own_path(STATUS_PATH, size))
         said = (copy.get('displays') or []) if _recent(copy.get('written_at'), now) else []
         about = {(one.get('address'), one.get('port')): one for one in said if isinstance(one, dict)}
         displays += [about.get((d.address, d.port)) or
                      {'address': d.address, 'port': d.port, 'name': d.name, 'starting': size}
-                     for d in read_screen(config).displays if d.size == size]
+                     for picture in pictures(read_screen(config)) if picture.size == size
+                     for d in picture.displays if (d.address, d.port) not in ours]
     return {**status, 'displays': displays}
 
 

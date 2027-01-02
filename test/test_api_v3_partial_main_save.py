@@ -382,7 +382,9 @@ class TestNetworkDisplay:
         assert _post_json(api_v3_client, body).get_json()['display_ids'] == ['shelf', 'display-1']
         mirror = {**body, 'network_arrangement': 'mirror'}  # of any size
         assert _post_json(api_v3_client, mirror).status_code == 200
-        for change, said in (({'network_displays': [self.A, {**self.B, 'height': 64}]}, 'pixels high'),
+        taller = {'network_displays': [self.A, {**self.B, 'height': 64}]}
+        assert _post_json(api_v3_client, {**body, **taller}).status_code == 200
+        for change, said in (({**taller, 'double_sided_enabled': True, 'double_sided_copies': 2}, 'different heights'),
                              ({'network_displays': [self.A, {**self.B, 'fps': 'fast'}]}, 'b: the number'),
                              ({'network_displays': []}, 'Add a network display'),
                              ({'double_sided_enabled': True, 'double_sided_copies': 5}, 'double-sided')):

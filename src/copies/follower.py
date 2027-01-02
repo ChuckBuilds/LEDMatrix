@@ -15,8 +15,10 @@ from typing import Any, Deque, Dict, FrozenSet, List, Optional, Tuple
 
 from src import display_watchdog
 from src.copies.identity import FD_ENV, copy_size
+from src.copies.leader import pack_images
 from src.display_arbiter import SCREEN_PREEMPTERS, ScreenPlan, Source
 from src.display_controller import DisplayController, _raise_keyboard_interrupt
+from src.frame_stream.settings import is_joined
 from src.ipc.contract import Command, PluginReloadArgs
 from src.ipc.server import QueuedCommand
 from src.logging_config import get_logger
@@ -36,13 +38,14 @@ class Leader:
         self._news = threading.Condition()
         self._state: Optional[Dict[str, Any]] = None
         self._reloads: Deque[str] = deque()
+        self._wanted: Deque[Tuple[int, str]] = deque()
         self._closed = threading.Event()
         for target in (self._listen, self._stay_alive):
             threading.Thread(target=target, name='leader', daemon=True).start()
 
     @property
     def has_pending(self) -> bool:
-        return self._state is not None or bool(self._reloads)
+        return self._state is not None or bool(self._reloads) or bool(self._wanted)
 
     def wait_for_command(self, timeout: float) -> bool:
         with self._news:
@@ -55,6 +58,11 @@ class Leader:
             reloads = list(self._reloads)
             self._reloads.clear()
             return state, reloads
+
+    def wanted(self) -> Optional[Tuple[int, str]]:
+        """A plugin whose images the leader asked for, with the number for the answer."""
+        with self._news:
+            return self._wanted.popleft() if self._wanted else None
 
     def wake(self) -> None:
         with self._news:
@@ -77,6 +85,8 @@ class Leader:
                             self._state = message['show']
                         if 'reload' in message:
                             self._reloads.append(message['reload'])
+                        if 'content' in message:
+                            self._wanted.append((message['content'], message['plugin']))
                         self._news.notify_all()
         except (OSError, ValueError) as exc:
             logger.debug("Reading from the leader failed: %s", exc)
@@ -106,6 +116,7 @@ class CopyController(DisplayController):
     """See the module docstring. Only what decides is overridden."""
 
     _FOREVER = float('inf')
+    _joins = False  # the ticker goes across all sizes, and the leader draws it
 
     def __init__(self, leader: Leader) -> None:
         self._leader = leader
@@ -113,6 +124,7 @@ class CopyController(DisplayController):
         self._screen_number = 0  # of the screen being drawn
         self._load_failed_for = -1
         super().__init__()
+        self._joins = is_joined(self.config)
 
     # -- what the leader says -------------------------------------------------
 
@@ -129,11 +141,35 @@ class CopyController(DisplayController):
         if state is not None:
             self._shows = state
             self._follow()
+        while (wanted := self._leader.wanted()) is not None:
+            self._leader.tell(content=wanted[0], images=self._images_of(wanted[1]))
+
+    def _images_of(self, plugin_id: str) -> List[Any]:
+        """What the ticker across all sizes shows of a plugin at ours."""
+        try:
+            plugin = self.plugin_manager.plugins.get(plugin_id) if self.plugin_manager else None
+            if plugin is None or self.vegas_coordinator is None:
+                return []
+            adapter = self.vegas_coordinator.plugin_adapter
+            adapter.invalidate_cache(plugin_id)  # the leader asks when it wants new ones
+            adapter.invalidate_plugin_scroll_cache(plugin, plugin_id)
+            return pack_images(adapter.get_own_content(plugin, plugin_id, offscreen_only=True) or [])
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("[%s] No images for the ticker", plugin_id)
+            return []
+
+    @property
+    def _ticker_from_leader(self) -> bool:
+        """The leader draws the ticker, with our images."""
+        return bool(self._joins and self._shows.get('vegas') and self._shows.get('on', True))
 
     def _follow(self) -> None:
         """Put the leader's state in the fields the run loop reads."""
         shows = self._shows
         mode, plugin_id = shows.get('mode'), shows.get('plugin')
+        self.display_manager.mute_network(bool(shows.get('joined')))
+        if self._ticker_from_leader:
+            mode = None
         # Off wins: the leader keeps the display on for as long as a session lasts.
         self.on_demand_active = bool(shows.get('on_demand') and shows.get('on', True)
                                      and not shows.get('vegas'))
@@ -162,7 +198,8 @@ class CopyController(DisplayController):
         return self.current_brightness if brightness is None else int(brightness)
 
     def _is_vegas_mode_active(self) -> bool:
-        return super()._is_vegas_mode_active() and bool(self._shows.get('vegas'))
+        return (super()._is_vegas_mode_active() and bool(self._shows.get('vegas'))
+                and not self._joins)
 
     def _check_vegas_interrupt(self) -> bool:
         return super()._check_vegas_interrupt() or not self._shows.get('vegas')
@@ -216,6 +253,10 @@ class CopyController(DisplayController):
 
     def _note_empty_pass(self) -> None:
         """Nothing to show at this size (yet): dark, not the last plugin's picture."""
+        if self._ticker_from_leader:
+            # The last picture stays until the ticker begins.
+            self._sleep_with_plugin_updates(self.EMPTY_ROTATION_PAUSE)
+            return
         new_screen = self._told_done < self._shows['number']
         if new_screen:
             self._told_done = self._shows['number']
@@ -237,6 +278,9 @@ class CopyController(DisplayController):
 
     def _advance_on_demand(self) -> None:
         self._follow()
+
+    def _plugin_for_mode(self, mode: Optional[str]) -> Any:
+        return super()._plugin_for_mode(mode) if mode else None
 
     def _skip_failed_plugin_modes(self, active_mode: str) -> bool:
         self._follow()

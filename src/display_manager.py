@@ -526,6 +526,26 @@ class DisplayManager:
             self._panels_width = panels
             self.matrix = _LogicalMatrix(self.matrix, panels + added, height)
 
+    def show_wide(self, frame: Image.Image) -> None:
+        """Show a frame with a part for each display of a chain of several heights
+        (src/vegas_mode/joined.py). ``self.image`` is the part drawn by this process."""
+        network = self._network_matrix
+        if network is None:
+            return
+        self.image = frame.crop((0, 0, network.width, network.height))
+        network.show_wide(frame)
+        self.update_display()
+
+    def end_wide(self) -> None:
+        if self._network_matrix is not None:
+            self._network_matrix.end_wide()
+
+    def mute_network(self, muted: bool) -> None:
+        """Whether another process sends to this one's displays at the moment."""
+        if self._network_matrix is not None:
+            self._network_matrix.mute(muted)
+            self._last_pushed_digest = None  # send the next frame even if it is the same
+
     def _show_on_network(self) -> None:
         """Send the frame the panels here just got to the displays besides them."""
         if self._network or self._network_matrix is None:

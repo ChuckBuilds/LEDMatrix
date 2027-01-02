@@ -127,6 +127,7 @@ def test_displays_side_by_side_agree_on_the_delay(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(network_matrix.time, "monotonic", lambda: clock[0])
     matrix = network_matrix.NetworkMatrix.__new__(network_matrix.NetworkMatrix)
+    matrix._wide, matrix._wide_here = None, False
 
     def displays(whole):
         matrix._displays = [
@@ -136,7 +137,7 @@ def test_displays_side_by_side_agree_on_the_delay(monkeypatch):
     ours = Receiver("s", *SIZE).status()
     first, second = displays(whole=False)
     first.answered({**ours, "needs_ms": 340})
-    assert matrix._common_delay(clock[0]) == 80  # the other can't wait, or hasn't said so
+    assert matrix._common_delay(clock[0]) == 340  # also if the other can't wait
     second.answered({**ours, "needs_ms": 90})
     assert matrix._common_delay(clock[0]) == 340
     first.answered({**ours, "needs_ms": "x"})

@@ -93,6 +93,8 @@ class VegasModeCoordinator:
 
     #: How long a STATIC pause waits for the plugin's lock (held while its
     #: update() runs) before skipping that turn.
+    static_listener: Optional[Callable[[Optional[str]], None]] = None
+
     STATIC_LOCK_TIMEOUT = 1.0
 
     # Class-level so coordinators built without __init__ (tests) have it.
@@ -110,7 +112,8 @@ class VegasModeCoordinator:
         self,
         config: Dict[str, Any],
         display_manager: 'DisplayManager',
-        plugin_manager: 'PluginManager'
+        plugin_manager: 'PluginManager',
+        joined: Optional[Any] = None
     ):
         """
         Initialize the Vegas mode coordinator.
@@ -119,6 +122,7 @@ class VegasModeCoordinator:
             config: Main configuration dictionary
             display_manager: DisplayManager instance
             plugin_manager: PluginManager instance
+            joined: JoinedTicker, for one ticker across displays of several heights
         """
         # Parse configuration
         self.vegas_config = VegasModeConfig.from_config(config)
@@ -130,6 +134,7 @@ class VegasModeCoordinator:
         # Initialize components
         self.plugin_adapter = PluginAdapter(
             display_manager, self.vegas_config, plugin_manager=plugin_manager)
+        self.plugin_adapter.joined = joined
         self.stream_manager = StreamManager(
             self.vegas_config,
             plugin_manager,
@@ -138,7 +143,8 @@ class VegasModeCoordinator:
         self.render_pipeline = RenderPipeline(
             self.vegas_config,
             display_manager,
-            self.stream_manager
+            self.stream_manager,
+            joined
         )
 
         # Live elements: one data epoch per plugin, shared with the adapter,
@@ -182,6 +188,8 @@ class VegasModeCoordinator:
         # Static pause handling
         self._static_pause_active = False
         self._saved_scroll_position: Optional[int] = None
+        # Told which plugin the scroll pauses for, and None after it.
+        self.static_listener: Optional[Callable[[Optional[str]], None]] = None
 
         logger.info(
             "VegasModeCoordinator initialized: enabled=%s, fps=%d, buffer_ahead=%d",
@@ -301,6 +309,9 @@ class VegasModeCoordinator:
                 logger.error("Vegas config validation failed: %s", errors)
                 return False
 
+            if self.render_pipeline.joined is not None:
+                self.render_pipeline.joined.begin()
+
             # Initialize stream manager
             if not self.stream_manager.initialize():
                 # Only fails with no plugin to show (every one excluded or
@@ -387,6 +398,9 @@ class VegasModeCoordinator:
         if getattr(self.render_pipeline, 'sync_manager', None) is not None:
             # The follower mirrors whole strips only; a patch would not reach it.
             return "multi-display sync is configured"
+        if getattr(self.render_pipeline, 'joined', None) is not None:
+            # A redraw has only this process's height.
+            return "the ticker goes across displays of different heights"
         if not cfg.continuous_scroll:
             return "swap mode (vegas_scroll.continuous_scroll is off)"
         if not cfg.offscreen_prefetch:
@@ -515,6 +529,9 @@ class VegasModeCoordinator:
         # Apply pending config update outside lock
         if has_pending_update:
             self._apply_pending_config()
+
+        if self.render_pipeline.joined is not None:
+            self.render_pipeline.begin_for_new_size()
 
         if self.vegas_config.continuous_scroll:
             # Drop cached content for plugins whose data just changed, so the
@@ -979,6 +996,9 @@ class VegasModeCoordinator:
                             plugin_id)
                 return True
 
+            if self.static_listener is not None:
+                self.static_listener(plugin_id)
+
             # Wait for the plugin's display duration. Monotonic, like the
             # iteration clock: an NTP step on an RTC-less Pi would otherwise
             # end the pause at once or stretch it by the correction.
@@ -1032,6 +1052,8 @@ class VegasModeCoordinator:
             return False
 
         finally:
+            if self.static_listener is not None:
+                self.static_listener(None)
             self._end_static_pause()
 
         return True
