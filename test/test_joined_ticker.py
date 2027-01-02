@@ -62,6 +62,15 @@ def test_neighbours_of_the_same_height_share_a_picture(monkeypatch):
     assert network_fps(cfg) == theirs.pace == 40
 
 
+def test_a_double_sided_setting_that_is_no_object_counts_as_off():
+    cfg = config(*MIXED)
+    cfg["display"]["double_sided"] = "disabled"
+    assert network_output(cfg).others
+    cfg["display"]["double_sided"] = {"enabled": True}
+    with pytest.raises(display_layout.LayoutError, match="double-sided"):
+        network_output(cfg)
+
+
 def test_nothing_is_joined_without_different_heights():
     assert not is_joined(config(*MIXED[:2])) and joined_size(config(*MIXED[:2])) is None
     assert not is_joined(config(*MIXED, arrangement="mirror")) and not is_joined({})
@@ -101,11 +110,16 @@ def test_the_others_are_asked_before_this_process_draws():
 
     def ask(plugin_id):
         order.append(f"ask {plugin_id}")
-        return lambda: order.append("wait") or {"64x48": [image(20, 48, GREEN)]}
+        return lambda wanted=True: order.append("wait" if wanted else "forget") or {
+            "64x48": [image(20, 48, GREEN)]}
     ticker = JoinedTicker(["64x32", "64x48"], (128, 80), manager, ask, set, lambda: order.append("started"))
     found = ticker.content("news", VegasModeConfig(), lambda: order.append("draw") or [image(9, 32)])
     assert order == ["ask news", "draw", "wait"] and found[0].size == (20, 80)
+    del order[:]
     assert ticker.content("news", VegasModeConfig(), lambda: []) == []
+    with pytest.raises(ZeroDivisionError):
+        ticker.content("news", VegasModeConfig(), lambda: 1 / 0)
+    assert order == ["ask news", "forget"] * 2
     del order[:]
     ticker.show(image(1, 1))
     ticker.show(image(1, 1))
@@ -317,6 +331,11 @@ def test_asking_the_copies(tmp_path, monkeypatch):
             time.sleep(0.02)
         assert copies.content("news")()["192x48"][0].size == (5000, 48)
         assert copies.content("empty")() == {}
+        # Two at once, collected the other way round, and one that isn't needed.
+        first, unneeded, last = (copies.content(name) for name in ("news", "news", "empty"))
+        unneeded(False)
+        assert last() == {} and first()["192x48"][0].size == (5000, 48)
+        assert not copies._running["192x48"]._answers
         monkeypatch.setattr(leader, "CONTENT_SECONDS", 0.05)
         assert copies.content("slow")() == {}  # too late
         monkeypatch.setattr(leader, "CONTENT_SECONDS", 10)

@@ -140,7 +140,9 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
     chained = screen.arrangement == CHAIN
     displays: Sequence[Display] = screen.displays
     if kind != BOTH:
-        if (config['display'].get('double_sided') or {}).get('enabled') and is_joined(config):
+        double_sided = config['display'].get('double_sided')
+        if (isinstance(double_sided, Mapping) and double_sided.get('enabled')
+                and is_joined(config)):
             raise LayoutError("One wide picture across displays of different heights doesn't "
                               "work with the double-sided display. Turn one of them off.")
         return _sent_from_here(screen)

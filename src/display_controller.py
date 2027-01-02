@@ -3804,7 +3804,8 @@ class DisplayController:
         here = f'{self.display_manager.width}x{self.display_manager.height}'
         self._joined = JoinedTicker(
             [here, *other_sizes(self.config)], size, self.display_manager,
-            ask=lambda plugin_id: self._copies.content(plugin_id) if self._copies else dict,
+            ask=lambda plugin_id: self._copies.content(plugin_id) if self._copies
+            else lambda wanted=True: {},
             ready=lambda: self._copies.ready() if self._copies else set(),
             started=lambda: self._tell_copies(joined=True))
         return self._joined

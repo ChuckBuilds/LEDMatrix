@@ -22,9 +22,9 @@ from src.vegas_mode.render_pipeline import join_plugin_rows
 logger = get_logger(__name__)
 
 Images = List[Image.Image]
-#: Asks the other processes for a plugin's images; the answer waits for them and has
-#: those that came in time, by size.
-Ask = Callable[[str], Callable[[], Dict[str, Images]]]
+#: Asks the other processes for a plugin's images. The function it returns waits for
+#: them and returns those that came in time, by size; called with False, it forgets them.
+Ask = Callable[[str], Callable[..., Dict[str, Images]]]
 
 
 def stack(versions: Sequence[Optional[Images]], heights: Sequence[int], config: Any) -> Images:
@@ -86,8 +86,13 @@ class JoinedTicker:
                 own: Callable[[], Optional[Images]]) -> Optional[Images]:
         """The plugin's images at every height. ``own`` draws those of this process."""
         others = self._ask(plugin_id)  # they draw at the same time
-        mine = own()
+        try:
+            mine = own()
+        except BaseException:
+            others(False)
+            raise
         if not mine:
+            others(False)
             return mine  # nothing to show, or not now
         began = time.monotonic()
         found = {**others(), self.sizes[0]: mine}

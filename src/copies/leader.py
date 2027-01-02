@@ -11,7 +11,6 @@ its render loop goes round, ``{"ready": true}`` once its plugins are loaded, and
 import base64
 import json
 import os
-import queue
 import socket
 import subprocess  # nosec B404 - this same program
 import sys
@@ -19,7 +18,7 @@ import threading
 import time
 import zlib
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from PIL import Image
 
@@ -60,9 +59,10 @@ class Copy:
         self.ready = threading.Event()
         self.heard = time.monotonic()
         self._sending = threading.Lock()
+        self._news = threading.Condition()  # the next three
         self._asked = 0
-        self._answered = 0
-        self._answers: 'queue.Queue[Tuple[int, List[Any]]]' = queue.Queue()
+        self._answers: Dict[int, Optional[List[Any]]] = {}  # None: not here yet
+        self._late = False  # it didn't answer in time, and hasn't answered since
         self._socket, theirs = socket.socketpair()
         environ = {k: v for k, v in os.environ.items() if k not in _NOT_PASSED_ON}
         environ.update({COPY_ENV: size, FD_ENV: str(theirs.fileno()),
@@ -95,27 +95,39 @@ class Copy:
             self.close()
 
     def ask(self, plugin_id: str) -> int:
-        """Ask for a plugin's images; returns the number for collect()."""
-        self._asked += 1
-        self.send({'content': self._asked, 'plugin': plugin_id})
-        return self._asked
+        """Ask for a plugin's images; returns the number for collect() or discard()."""
+        with self._news:
+            self._asked += 1
+            number = self._asked
+            self._answers[number] = None
+        self.send({'content': number, 'plugin': plugin_id})
+        return number
 
     def collect(self, number: int) -> Optional[List[Image.Image]]:
         """The images asked for under ``number``; None if they don't come in time."""
-        # One that is busy, with pip for example, holds up the ticker only once.
-        patience = CONTENT_SECONDS if self._answered >= number - 1 else OWING_SECONDS
-        until = time.monotonic() + patience
-        while self.running:
-            left = until - time.monotonic()
-            if left <= 0:
-                break
-            try:
-                self._answered, images = self._answers.get(timeout=min(left, 0.5))
-            except queue.Empty:
-                continue
-            if self._answered == number:
-                return unpack_images(images)
-        return None
+        until = time.monotonic() + (OWING_SECONDS if self._late else CONTENT_SECONDS)
+        with self._news:
+            while self._answers.get(number) is None and self.running:
+                left = until - time.monotonic()
+                if left <= 0:
+                    # Busy, with pip for example: don't hold up the ticker for long again.
+                    self._late = True
+                    break
+                self._news.wait(min(left, 0.5))
+            images = self._answers.pop(number, None)
+        return None if images is None else unpack_images(images)
+
+    def discard(self, number: int) -> None:
+        """The answer isn't needed any more."""
+        with self._news:
+            self._answers.pop(number, None)
+
+    def _answered(self, number: int, images: List[Any]) -> None:
+        with self._news:
+            self._late = False
+            if number in self._answers:
+                self._answers[number] = images
+                self._news.notify_all()
 
     def _listen(self) -> None:
         try:
@@ -126,7 +138,7 @@ class Copy:
                     if 'done' in message:
                         self.done = max(self.done, int(message['done']))
                     if 'content' in message:
-                        self._answers.put((message['content'], message['images']))
+                        self._answered(message['content'], message['images'])
                     if message.get('ready'):
                         self.ready.set()
         except (OSError, ValueError, TypeError, AttributeError) as exc:
@@ -159,7 +171,6 @@ class Copies:
         self._running: Dict[str, Copy] = {}
         self._state: Dict[str, Any] = {'number': 0}
         self._lock = threading.Lock()  # _running and _state
-        self._asking = threading.Lock()  # one plugin at a time
         self._stopping = threading.Event()
         self._threads: List[threading.Thread] = []
 
@@ -236,30 +247,32 @@ class Copies:
         with self._lock:
             return {size for size, copy in self._running.items() if copy.ready.is_set()}
 
-    def content(self, plugin_id: str) -> Callable[[], Dict[str, List[Image.Image]]]:
+    def content(self, plugin_id: str) -> Callable[..., Dict[str, List[Image.Image]]]:
         """Ask every copy that is up for a plugin's images. The function returned waits for
-        them; those that don't come are left out."""
+        them; those that don't come are left out. It has to be called: with False if they
+        aren't needed after all."""
         with self._lock:
             copies = {size: copy for size, copy in self._running.items() if copy.ready.is_set()}
+        numbers = {size: copy.ask(plugin_id) for size, copy in copies.items()}
 
-        def collect() -> Dict[str, List[Image.Image]]:
-            found = {}
-            with self._asking:
-                for size, copy in copies.items():
-                    try:
-                        images = copy.collect(numbers[size])
-                    except (ValueError, TypeError, zlib.error) as exc:
-                        logger.warning("The images of %s for %s can't be read: %s",
-                                       plugin_id, size, exc)
-                        continue
-                    if images:
-                        found[size] = images
-                    elif images is None:
-                        logger.warning("[%s] No images for %s in time", plugin_id, size)
+        def collect(wanted: bool = True) -> Dict[str, List[Image.Image]]:
+            found: Dict[str, List[Image.Image]] = {}
+            for size, copy in copies.items():
+                if not wanted:
+                    copy.discard(numbers[size])
+                    continue
+                try:
+                    images = copy.collect(numbers[size])
+                except (ValueError, TypeError, zlib.error) as exc:
+                    logger.warning("The images of %s for %s can't be read: %s",
+                                   plugin_id, size, exc)
+                    continue
+                if images:
+                    found[size] = images
+                elif images is None:
+                    logger.warning("[%s] No images for %s in time", plugin_id, size)
             return found
 
-        with self._asking:
-            numbers = {size: copy.ask(plugin_id) for size, copy in copies.items()}
         return collect
 
     def reload(self, plugin_id: str) -> None:
