@@ -17,6 +17,7 @@ everything they need has to exist first.
 """
 from flask import Blueprint, request, jsonify, Response
 import contextlib
+import functools
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import sys
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import hashlib
 import uuid
@@ -209,6 +211,19 @@ def _is_plugin_update_available(installed_version: str, latest_version: str) -> 
     """
     from src.plugin_system.compatibility import is_update_available
     return is_update_available(installed_version, latest_version)
+#: A save replaces the whole config.json, so a route has to see what another one saved.
+_changing_config = threading.RLock()
+
+
+def changes_config(route):
+    """Let a route load, change and save the configuration without another one in between."""
+    @functools.wraps(route)
+    def alone(*args, **kwargs):
+        with _changing_config:
+            return route(*args, **kwargs)
+    return alone
+
+
 def _save_config_atomic(config_manager, config_data, create_backup=True):
     """
     Save configuration using atomic save if available, fallback to regular save.

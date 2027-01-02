@@ -631,21 +631,29 @@ function addDisplay(root, d) {
     return row;
 }
 
+// By the id of the display: the newest value to save, while another is on its way. One
+// at a time, or an older one could be saved last. Kept when the page is left.
+const nextBrightness = new Map();
+
 /** A saved display takes over its brightness at once, to compare it with the one beside it. */
 function sendBrightness(slider, ctx) {
-    const row = slider.closest('li');
-    if (!row.dataset.id) return;  // new: saved with the rest
-    // One at a time, or an older value could be saved last.
-    if (slider.dataset.sending) return;
-    const value = slider.value;
-    slider.dataset.sending = value;
-    ctx.api.post('/api/v3/display/network/brightness',
-        { id: row.dataset.id, brightness: Number(value) }, { signal: ctx.signal })
-        .catch(function(error) { if (!quiet(error)) ctx.notify(error.message, 'error'); })
-        .then(function() {
-            delete slider.dataset.sending;
-            if (slider.value !== value && !ctx.signal.aborted) sendBrightness(slider, ctx);
-        });
+    const id = slider.closest('li').dataset.id;
+    if (!id) return;  // new: saved with the rest
+    const busy = nextBrightness.has(id);
+    nextBrightness.set(id, Number(slider.value));
+    if (busy) return;
+    const send = function() {
+        const brightness = nextBrightness.get(id);
+        ctx.api.post('/api/v3/display/network/brightness', { id: id, brightness: brightness })
+            .catch(function(error) {
+                if (!ctx.signal.aborted && !quiet(error)) ctx.notify(error.message, 'error');
+            })
+            .then(function() {
+                if (nextBrightness.get(id) === brightness) nextBrightness.delete(id);
+                else send();
+            });
+    };
+    send();
 }
 
 function startDisplayList(root, ctx, on) {

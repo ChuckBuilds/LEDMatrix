@@ -584,6 +584,18 @@ class TestNetworkDisplay:
         [t.join() for t in threads]
         assert [stored['displays'][key].get('brightness') for key in 'ab'] == [40, 60]
 
+    def test_the_save_button_waits_for_a_slider(self, api_v3_client, api_v3_module):
+        found = []
+        app = api_v3_client.application
+        with api_v3_module._changing_config:
+            save = threading.Thread(target=lambda: found.append(
+                app.test_client().post('/api/v3/config/main', json={}).status_code))
+            save.start()
+            save.join(0.2)
+            assert not found
+        save.join(5)
+        assert found == [400]
+
     def test_changing_a_wled_display(self, api_v3_client, boards):
         def post(**body):
             return api_v3_client.post('/api/v3/display/wled', json=body).status_code

@@ -579,7 +579,14 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      !$('sync_status_bar').classList.contains('hidden') && syncPolls() === polls + 1, syncPolls() - polls);
 
   // ── swapped out ─────────────────────────────────────────────────────────
+  if (!rows().length) $('add_display').click();
+  rows()[0].dataset.id = 'left';
+  const beforeLeaving = posted.length;
+  set(rows()[0], 'brightness', '30'); set(rows()[0], 'brightness', '70');
   await swap('<p>another tab</p>');
+  await tick(100);
+  ok('the newest brightness is saved also when the page is left meanwhile',
+     posted.slice(beforeLeaving).map(p => p.brightness).join() === '30,70', posted.slice(beforeLeaving));
   ok('nothing left mounted', registry.list().length === 0, registry.list().length);
   ok('no interval left running', intervals.size === 0, intervals.size);
   polls = syncPolls();
