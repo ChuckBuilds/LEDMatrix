@@ -333,11 +333,8 @@ def find_displays():
         'searched': f'{first} to {last}', 'displays': displays}})
 
 
-#: Two sliders moved together: each has to see what the other saved.
-_saving_brightness = threading.Lock()
-
-
 @api_v3.route('/display/network/brightness', methods=['POST'])
+@_pkg.changes_config
 def set_network_display_brightness():
     """Save the ``brightness`` (1-100) of the network display with this ``id``. The
     running display takes it over within seconds."""
@@ -345,13 +342,12 @@ def set_network_display_brightness():
     data = data if isinstance(data, dict) else {}
     if not api_v3.config_manager:
         return jsonify({'status': 'error', 'message': 'Config manager not initialized'}), 500
-    with _saving_brightness:
-        config = api_v3.config_manager.load_config()
-        refused = display_layout.set_brightness(config, data.get('id'), data.get('brightness'))
-        if refused:
-            return jsonify({'status': 'error', 'message': refused}), 400
-        # No backup: moving a slider a few times would push out all the others.
-        success, problem = _pkg._save_config_atomic(api_v3.config_manager, config, create_backup=False)
+    config = api_v3.config_manager.load_config()
+    refused = display_layout.set_brightness(config, data.get('id'), data.get('brightness'))
+    if refused:
+        return jsonify({'status': 'error', 'message': refused}), 400
+    # No backup: moving a slider a few times would push out all the others.
+    success, problem = _pkg._save_config_atomic(api_v3.config_manager, config, create_backup=False)
     if not success:
         return error_response(ErrorCode.CONFIG_SAVE_FAILED,
                               f"Failed to save the brightness: {problem}", status_code=500)

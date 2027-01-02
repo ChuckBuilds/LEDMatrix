@@ -663,6 +663,7 @@ def save_dim_schedule_config():
             status_code=500, details=describe_exception(e)
         )
 @api_v3.route('/config/main', methods=['POST'])
+@_pkg.changes_config
 def save_main_config():
     """Save main configuration"""
     try:
