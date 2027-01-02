@@ -19,27 +19,38 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+## 3.12.0
+
+One server for displays of every size (#855, #858), and steady scrolling on unreliable
+Wi-Fi (#856, #857). A Pi with its own panels works as before. Update the server and the
+displays that run LEDMatrix.
+
 ### Added
 - **Displays of different sizes from one LEDMatrix.** Network displays set to show the
   same no longer have to be the same size. Everything is drawn separately for each size
-  and they change plugins together. See
+  and they change plugins together (#855). See
   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#different-sizes).
 - **One scroll across displays of different heights.** With "One wide picture, side by
-  side" and Vegas mode, the ticker now also goes on from a display to one of another
-  height, in step and at one speed. Side by side, the slowest display's frames per second
-  now count for all. See
+  side" and Vegas mode, the ticker goes on from a display to one of another height, in
+  step and at one speed (#858). See
   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#one-scroll-across-different-heights).
 - **Steady motion on Wi-Fi that stalls.** Between LEDMatrix devices the picture is now
   compressed, without loss, and the display delays it by as much as the network needs, up
-  to half a second. WLED displays get the picture as before. Update both ends. See
+  to half a second (#857). Displays with WLED get the picture as before. See
   [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#wi-fi-that-stalls).
-- New module: `src.vegas_mode.joined`. New package: `src.copies` (the processes that draw the other sizes). Plugins
-  don't need it.
+- New module `src.vegas_mode.joined` and new package `src.copies` (the processes that draw
+  the other sizes). Plugins don't need them.
+
+### Changed
+- Side by side, the slowest network display's frames per second now count for all, so that
+  they scroll at the same speed (#858).
+- **Deprecated APIs are removed in 3.13.0, not 3.12.0.** The 45 methods and the Vegas
+  settings marked for removal still work and still warn.
 
 ### Fixed
 - The WiFi monitor no longer makes the Pi scan for networks while it checks the
   connection. Each scan interrupted WiFi for a few seconds, about once a minute,
-  which a display fed over the network showed as stuttering.
+  which a display fed over the network showed as stuttering (#856).
 
 ## 3.11.0
 

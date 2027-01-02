@@ -99,7 +99,7 @@ Key pieces: `Region`, the font ladders `LADDER_GRID` / `LADDER_ARCADE`,
 [`api_helper.py`](api_helper.py). `APIHelper(cache_manager=None, ...)`:
 `get()` and `post()` with retries, optional caching through the cache
 manager. Its `fetch_espn_*()`, `set_cache()`, `get_cache()` and
-`set_rate_limit()` go away in 3.12.0; see
+`set_rate_limit()` go away in 3.13.0; see
 [Deprecated APIs](../../docs/PLUGIN_API_REFERENCE.md#deprecated-apis).
 
 ### bdf_font
