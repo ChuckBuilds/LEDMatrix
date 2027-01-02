@@ -164,6 +164,7 @@ hyphens and underscores, starting with a letter or digit, and not `panels`. It s
 | `width`, `height` | int | Its size in pixels, all its panels together. With both types together, a `width` left out is that of the panels here |
 | `fps` | int, `100` | Frames sent per second while something moves, 1–120. Takes the place of `limit_refresh_rate_hz` in scroll speeds; with several displays, the highest one does |
 | `brightness` | int, `100` | 1–100, in percent of `display.hardware.brightness` or, while it dims, `dim_schedule.dim_brightness`. Applied while running |
+| `pitch_mm` | number, not set | Distance from one LED to the next in millimetres, 1–20. With one for every display of a `chain`, the ticker covers the same distance on all |
 | `device` | string, `""` | The device with the panels, from `src/frame_stream/devices.py`. Only the Display tab uses it, to suggest settings |
 | `panel` | list, not set | Width and height of one panel, such as `[64, 32]`. For correcting a [WLED](WLED.md) display's settings, and for the power supply the Display tab suggests |
 

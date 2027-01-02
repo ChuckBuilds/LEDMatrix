@@ -12,16 +12,19 @@ from src import display_layout
 from src.copies import follower, leader
 from src.copies.identity import COPY_ENV
 from src.display_geometry import physical_size
+from src.display_layout import Row
 from src.display_manager import DisplayManager
 from src.frame_stream import network_matrix, status
 from src.frame_stream.ddp import FrameAssembler, status_query
 from src.frame_stream.settings import (
-    is_joined, joined_size, network_fps, network_output, other_sizes)
+    is_joined, joined_rows, joined_size, network_fps, network_output, other_sizes)
 from src.vegas_mode import joined
 from src.vegas_mode.config import VegasModeConfig
 from src.vegas_mode.joined import JoinedTicker, stack
+from src.vegas_mode.render_pipeline import RenderPipeline
 
 RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
+BANDS = [Row("64x32", 32, 1), Row("64x48", 48, 1)]
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +88,7 @@ def image(width, height, colour=RED):
 
 def test_each_item_starts_at_the_same_place_at_every_height():
     found = stack([[image(10, 32), image(30, 32)], [image(25, 48, GREEN), image(20, 48, GREEN)]],
-                  [32, 48], VegasModeConfig())
+                  BANDS, VegasModeConfig())
     assert [one.size for one in found] == [(25, 80), (30, 80)]
     first = found[0]
     assert first.getpixel((9, 31)) == RED and first.getpixel((10, 31)) == (0, 0, 0)
@@ -93,13 +96,13 @@ def test_each_item_starts_at_the_same_place_at_every_height():
 
 
 def test_different_numbers_of_items_count_as_one():
-    found = stack([[image(10, 32)] * 3, [image(25, 48, GREEN)]], [32, 48], VegasModeConfig())
+    found = stack([[image(10, 32)] * 3, [image(25, 48, GREEN)]], BANDS, VegasModeConfig())
     assert len(found) == 1 and found[0].width > 30
     assert found[0].getpixel((found[0].width - 1, 0)) == RED
 
 
 def test_a_height_without_an_answer_stays_black():
-    found = stack([[image(10, 32)], None], [32, 48], VegasModeConfig())
+    found = stack([[image(10, 32)], None], BANDS, VegasModeConfig())
     assert [one.size for one in found] == [(10, 80)]
     assert found[0].crop((0, 32, 10, 80)).getbbox() is None
 
@@ -112,7 +115,7 @@ def test_the_others_are_asked_before_this_process_draws():
         order.append(f"ask {plugin_id}")
         return lambda wanted=True: order.append("wait" if wanted else "forget") or {
             "64x48": [image(20, 48, GREEN)]}
-    ticker = JoinedTicker(["64x32", "64x48"], (128, 80), manager, ask, set, lambda: order.append("started"))
+    ticker = JoinedTicker(BANDS, (128, 80), manager, ask, set, lambda: order.append("started"))
     found = ticker.content("news", VegasModeConfig(), lambda: order.append("draw") or [image(9, 32)])
     assert order == ["ask news", "draw", "wait"] and found[0].size == (20, 80)
     del order[:]
@@ -132,7 +135,7 @@ def test_the_others_are_asked_before_this_process_draws():
 def test_the_strip_begins_again_when_another_size_comes_up(monkeypatch):
     up, clock = set(), [0.0]
     monkeypatch.setattr(joined.time, "monotonic", lambda: clock[0])
-    ticker = JoinedTicker(["64x32", "64x48"], (128, 80), None, None, lambda: set(up), None)
+    ticker = JoinedTicker(BANDS, (128, 80), None, None, lambda: set(up), None)
 
     def lacks():
         clock[0] += 1
@@ -147,6 +150,67 @@ def test_the_strip_begins_again_when_another_size_comes_up(monkeypatch):
     assert not lacks()  # it ended
     up.add("64x48")
     assert lacks()  # and was started again
+
+
+# -- LEDs further apart ------------------------------------------------------------
+
+def spaced(*displays):
+    """``displays`` as (width, height, LED spacing)."""
+    cfg = config(*((w, h, 50, 5001 + n) for n, (w, h, _) in enumerate(displays)))
+    for entry, (_, _, pitch) in zip(cfg["displays"].values(), displays):
+        if pitch:
+            entry["pitch_mm"] = pitch
+    return cfg
+
+
+@pytest.mark.parametrize("pitches, steps", [
+    ((4, 2.5, 2.5), (8, 5, 5)), ((2, 4, 6), (1, 2, 3)), ((2.5, 2.5, 2.5), (1, 1, 1)),
+    ((4, None, 2.5), (1, 1, 1)), ((1.86, 2.5, 1.86), (3, 4, 3)), ((1, 20, 10), (1, 20, 10))])
+def test_a_pixel_is_as_many_columns_as_its_leds_are_apart(pitches, steps):
+    cfg = spaced(*((64, 32, pitch) for pitch in pitches))
+    places = [place for picture in display_layout.pictures(display_layout.read_screen(cfg))
+              for place in picture.places]
+    assert tuple(place.step for place in sorted(places, key=lambda p: p.display.port)) == steps
+    assert is_joined(cfg) == (len(set(steps)) > 1)
+
+
+def test_displays_with_other_spacing_in_the_strip():
+    cfg = spaced((128, 32, 4), (96, 48, 2.5), (128, 32, 2.5))
+    assert joined_rows(cfg) == (Row("128x32", 32, 8), Row("128x32", 32, 5), Row("96x48", 48, 5))
+    assert joined_size(cfg) == (128 * 8 + 96 * 5 + 128 * 5, 112)
+    ours = network_output(cfg)
+    # One process draws the two of the same size, and both are its own.
+    assert [(d.port, d.wide, d.wide_step) for d in ours.displays] == [(5001, (0, 0), 8), (5003, (1504, 32), 5)]
+    assert [(d.port, d.wide, d.wide_step) for d in ours.others] == [(5002, (1024, 64), 5)]
+    assert other_sizes(cfg) == ["96x48"]
+
+
+def test_every_display_shows_its_own_pixels_wherever_the_ticker_is():
+    import random
+    noise = [Image.frombytes("RGB", (200, h), random.Random(h).randbytes(200 * h * 3)) for h in (32, 48)]
+    bands = [Row("64x32", 32, 8), Row("64x48", 48, 5)]
+    strip, = stack([[one] for one in noise], bands, VegasModeConfig())
+    assert strip.size == (1600, 80)
+    for at in range(0, 300, 7):
+        for original, band, top in zip(noise, bands, (0, 32)):
+            box = (at, top, at + 64 * band.step, top + band.height)
+            seen = network_matrix.part_of(strip, box, (64, band.height))
+            first = (at + band.step // 2) // band.step  # never more than half a pixel off
+            assert seen.tobytes() == original.crop((first, 0, first + 64, band.height)).tobytes(), at
+
+
+def test_speed_and_gaps_are_those_of_the_closest_leds():
+    made = {}
+    for step in (1, 5):
+        ticker = JoinedTicker([Row("64x32", 32, 8), Row("64x48", 48, step)], (640, 80), None, None, set, None)
+        manager = SimpleNamespace(width=64, height=32, refresh_hz=50, max_scroll_step=None)
+        made[step] = RenderPipeline(VegasModeConfig(scroll_speed=50), manager, None, joined=ticker)
+    one, five = made[1], made[5]
+    assert five.scroll_helper.fixed_pixels_per_frame == 5 * one.scroll_helper.fixed_pixels_per_frame == 5
+    assert five.scroll_helper.scroll_speed == 5 * one.scroll_helper.scroll_speed
+    assert five.config.separator_width == 5 * one.config.separator_width
+    five.update_config(VegasModeConfig(scroll_speed=100, separator_width=10))
+    assert five.config.separator_width == 50 and five.scroll_helper.fixed_pixels_per_frame == 10
 
 
 # -- sending ------------------------------------------------------------------------

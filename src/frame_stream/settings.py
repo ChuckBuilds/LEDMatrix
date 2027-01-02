@@ -11,8 +11,8 @@ from typing import Any, List, Mapping, NamedTuple, Optional, Tuple, Sequence
 from src.copies.identity import copy_size
 from src.display_geometry import hardware_size
 from src.display_layout import (
-    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, Screen, picture_here, pictures,
-    read_screen, whole_number)
+    CHAIN, DEFAULT_FPS, MAX_WIDTH, Display, LayoutError, Row, Screen, picture_here,
+    pictures, read_screen, rows, whole_number)
 from src.frame_stream.ddp import DDP_PORT
 
 MAX_SCROLL_STEP = 6
@@ -32,10 +32,11 @@ class NetworkOutput(NamedTuple):
     side_by_side: bool = False
     height: Optional[int] = None
     left: Optional[int] = None  # where its part starts; None: after the one before it
-    #: A chain of several heights, whose ticker one process sends to all displays
+    #: A chain of several heights or LED spacings, whose ticker one process sends to all displays
     #: (src/vegas_mode/joined.py): left and top of its part there. ``others`` are the
     #: displays that get nothing else from that process.
     wide: Optional[Tuple[int, int]] = None
+    wide_step: int = 1  # columns there for each of its pixels (display_layout.Row)
     others: Tuple['NetworkOutput', ...] = ()
     drawn_fps: Optional[int] = None  # unless it is what the fastest display gets
     brightness: int = 100  # percent of that of the whole picture
@@ -144,8 +145,8 @@ def network_output(config: Any) -> Optional[NetworkOutput]:
         double_sided = config['display'].get('double_sided')
         if (isinstance(double_sided, Mapping) and double_sided.get('enabled')
                 and is_joined(config)):
-            raise LayoutError("One wide picture across displays of different heights doesn't "
-                              "work with the double-sided display. Turn one of them off.")
+            raise LayoutError("One wide picture across displays of different heights or "
+                              "LED spacings doesn't work with the double-sided display. Turn one of them off.")
         return _sent_from_here(screen)
     if chained:
         displays = _beside_panels(config, displays)
@@ -161,17 +162,19 @@ def _sent_from_here(screen: Screen) -> NetworkOutput:
     """All that this process sends. Raises like pictures()."""
     every, here = pictures(screen), picture_here(screen)
     chained = screen.arrangement == CHAIN
-    joined = chained and len(every) > 1 and here == every[0]
-    groups, top = [], 0
+    bands = rows(screen)
+    joined = chained and len(bands) > 1 and here == every[0]
+    tops = {band[::2]: sum(one.height for one in bands[:n]) for n, band in enumerate(bands)}
+    groups = []
     for picture in every:
         if picture == here or joined:
             groups.append([
                 NetworkOutput(
                     d.address, d.port, d.fps, d.width if chained else None, d.name, height=d.height,
                     brightness=d.brightness,
-                    left=left if chained else None, wide=(wide_left, top) if joined else None)
-                for d, left, wide_left in picture.places])
-        top += picture.height
+                    left=left if chained else None, wide_step=step,
+                    wide=(wide_left, tops[picture.size, step]) if joined else None)
+                for d, left, wide_left, step in picture.places])
     (first, *more), *others = groups
     return first._replace(
         more=tuple(more), side_by_side=chained, others=tuple(one for group in others for one in group),
@@ -179,25 +182,32 @@ def _sent_from_here(screen: Screen) -> NetworkOutput:
 
 
 def is_joined(config: Any) -> bool:
-    """Whether there is a chain of several heights, whose ticker one process draws.
+    """Whether there is a chain of several heights or LED spacings, whose ticker one
+    process draws.
     Never raises."""
     if not is_network(config):
         return False
     try:
         screen = read_screen(config)
-        return screen.arrangement == CHAIN and len(pictures(screen)) > 1
+        return screen.arrangement == CHAIN and len(rows(screen)) > 1
     except ValueError:
         return False
 
 
+def joined_rows(config: Any) -> Tuple[Row, ...]:
+    """The bands of the ticker that this process draws for a whole chain, from the top;
+    none without one. Never raises."""
+    return () if copy_size() or not is_joined(config) else rows(read_screen(config))
+
+
 def joined_size(config: Any) -> Optional[Tuple[int, int]]:
-    """Width and height of the ticker that this process draws for a chain of several
-    heights, one above the other; None without one. Never raises."""
-    if copy_size() or not is_joined(config):
+    """Width and height of that ticker, or None. Never raises."""
+    bands = joined_rows(config)
+    if not bands:
         return None
-    screen = read_screen(config)
-    every = pictures(screen)
-    return sum(d.width or 0 for d in screen.displays), sum(one.height for one in every)
+    return (sum((place.display.width or 0) * place.step
+                for picture in pictures(read_screen(config)) for place in picture.places),
+            sum(band.height for band in bands))
 
 
 def other_sizes(config: Any) -> List[str]:

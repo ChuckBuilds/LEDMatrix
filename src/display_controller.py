@@ -52,7 +52,7 @@ from src.display_manager import DisplayManager
 from src.config_manager import ConfigManager
 from src.copies.identity import copy_size
 from src.copies.leader import Copies
-from src.frame_stream.settings import joined_size, other_sizes
+from src.frame_stream.settings import joined_rows, joined_size, other_sizes
 from src.config_service import ConfigService
 from src.cache_manager import CacheManager
 from src.font_manager import FontManager
@@ -3801,9 +3801,8 @@ class DisplayController:
         size = joined_size(self.config)
         if size is None or not getattr(self.display_manager, '_network', False):
             return None
-        here = f'{self.display_manager.width}x{self.display_manager.height}'
         self._joined = JoinedTicker(
-            [here, *other_sizes(self.config)], size, self.display_manager,
+            joined_rows(self.config), size, self.display_manager,
             ask=lambda plugin_id: self._copies.content(plugin_id) if self._copies
             else lambda wanted=True: {},
             ready=lambda: self._copies.ready() if self._copies else set(),

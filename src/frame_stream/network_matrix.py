@@ -35,6 +35,15 @@ LOOKUP_RETRY_SECONDS = 5.0
 PACKED_SECONDS = 20.0
 
 
+def part_of(image: Image.Image, box: Tuple[int, int, int, int],
+            size: Tuple[int, int]) -> Image.Image:
+    """``box`` of ``image`` as a picture of ``size``. Where the box is wider, by a whole
+    number, it has every column as often: one of each is taken."""
+    if (box[2] - box[0], box[3] - box[1]) != size:
+        return image.resize(size, Image.Resampling.NEAREST, box=box)
+    return image if box == (0, 0, *image.size) else image.crop(box)
+
+
 @lru_cache(maxsize=64)
 def _dimmed(level: int) -> List[int]:
     """For Image.point(): every colour at ``level`` of 10,000."""
@@ -81,7 +90,7 @@ class _Display:
         self.wide_box = box
         if output.wide is not None:
             left, top = output.wide
-            self.wide_box = (left, top, left + self.size[0], top + self.size[1])
+            self.wide_box = (left, top, left + self.size[0] * output.wide_step, top + self.size[1])
         self.packetizer = Packetizer(*self.size)
         self.packer = packed.Packer(*self.size)
         self.packed_until = 0.0  # time.monotonic()
@@ -168,6 +177,7 @@ class NetworkMatrix:
         self.height = height
         pace = pace or output.pace
         self._period = 1.0 / pace
+        self.wide_step = output.wide_step  # of the picture drawn here, in a wide one
         self._displays = [
             _Display(display, pace, (left, 0, left + part, height),
                      not output.side_by_side)
@@ -337,8 +347,7 @@ class NetworkMatrix:
             box = (level, wide is not None, *part)
             if box not in pictures:
                 image = self._front.image if wide is None else wide
-                if part != (0, 0, *image.size):
-                    image = image.crop(part)
+                image = part_of(image, part, display.size)
                 pictures[box] = (image if level == 10_000 else image.point(_dimmed(level))).tobytes()
             if now < display.packed_until:
                 if box not in smaller:

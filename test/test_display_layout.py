@@ -66,9 +66,19 @@ def test_brightness_of_one_display():
     assert network_output(both).brightness == 40
 
 
+def test_led_spacing():
+    cfg = config({**ESP32, "pitch_mm": "4"}, {**PI, "pitch_mm": 2.5}, arrangement=CHAIN)
+    assert [d["pitch_mm"] for d in for_form(cfg)["displays"]] == [4.0, 2.5]
+    for wrong in (0, 0.5, 21, "wide", True, float("nan"), [4]):
+        with pytest.raises(ValueError, match="LED spacing"):
+            config({**ESP32, "pitch_mm": wrong})
+    save_form(cfg, [{**d, "pitch_mm": ""} for d in for_form(cfg)["displays"]], CHAIN)  # emptied
+    assert all("pitch_mm" not in d for d in cfg["displays"].values())
+
+
 def test_moving_a_display_changes_its_place_only():
     cfg = config(ESP32, PI, arrangement=CHAIN)
-    cfg["displays"]["desk"]["pitch_mm"] = 2.5  # not on the form
+    cfg["displays"]["desk"]["note"] = "x"  # not on the form
     before = copy.deepcopy(cfg["displays"])
     form = for_form(cfg)
     assert [d["id"] for d in form["displays"]] == ["shelf", "desk"]

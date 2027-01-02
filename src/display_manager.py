@@ -56,7 +56,7 @@ from src.display_geometry import (
 )
 from src.copies.identity import own_path
 from src.display_layout import read_screen
-from src.frame_stream.network_matrix import NetworkMatrix
+from src.frame_stream.network_matrix import NetworkMatrix, part_of
 from src.frame_stream.settings import (
     added_width, network_fps, network_output, network_scroll_step, wants_panels)
 from src.matrix_support import (
@@ -533,7 +533,8 @@ class DisplayManager:
         network = self._network_matrix
         if network is None:
             return
-        self.image = frame.crop((0, 0, network.width, network.height))
+        size = network.width, network.height
+        self.image = part_of(frame, (0, 0, size[0] * network.wide_step, size[1]), size).copy()
         network.show_wide(frame)
         self.update_display()
 
