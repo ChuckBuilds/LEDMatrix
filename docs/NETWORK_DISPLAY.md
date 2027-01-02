@@ -333,6 +333,11 @@ below. The server's status line says how often the Pi's panels refresh. On the P
    smear or ghost. One **PWM Bit** fewer helps too, but costs shades of colour.
 3. Or send fewer frames per second, so that two or three times as many fit.
 
+On a [display-only Pi](#a-pi-that-only-shows-the-picture), which has no web interface, these
+are `limit_refresh_rate_hz`, `pwm_lsb_nanoseconds` and `pwm_bits` under `display.hardware` in
+`config/config.json` ([all settings](CONFIG_REFERENCE.md)). Then restart it with
+`sudo systemctl restart ledmatrix`.
+
 On a 512x64 display with a Pi 4, going from 130 to 80 raised 87 refreshes to a steady 100,
 and the jumps were gone.
 

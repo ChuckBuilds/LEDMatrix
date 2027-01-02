@@ -263,16 +263,18 @@ def save_form(config: Dict[str, Any], displays: Any, arrangement: Any) -> None:
             output.pop(key, None)
 
 
-def set_brightness(config: Dict[str, Any], key: Any, value: Any) -> None:
-    """Change only the brightness of the display with the id ``key``. Raises ValueError."""
+def set_brightness(config: Dict[str, Any], key: Any, value: Any) -> Optional[str]:
+    """Change only the brightness of the display with the id ``key``. Returns a sentence
+    for the user when that can't be done."""
     displays = config.get('displays')
     entry = displays.get(key) if isinstance(displays, dict) and isinstance(key, str) else None
     if not isinstance(entry, dict):
-        raise ValueError("That display isn't in the saved settings. Save first.")
+        return "That display isn't in the saved settings. Save first."
     brightness = whole_number(value, 1, 100)
     if brightness is None:
-        raise ValueError("The brightness has to be a whole number from 1 to 100.")
+        return "The brightness has to be a whole number from 1 to 100."
     entry['brightness'] = brightness
+    return None
 
 
 def _new_id(name: Any, taken: Any) -> str:

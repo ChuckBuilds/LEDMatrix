@@ -108,7 +108,10 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     if (url === '/api/v3/plugins/installed') return respond(200, { status: 'success', data: { plugins } });
     if (url.startsWith('/api/v3/config/scroll-speed-advice?')) return respond(200, advice);
     if (url === '/api/v3/config/refresh-rate') return respond(200, refreshAnswer);
-    if (url === '/api/v3/display/network/brightness') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success' }); }
+    if (url === '/api/v3/display/network/brightness') {
+      posted.push(JSON.parse(init.body));
+      return new Promise(done => setTimeout(done, 30)).then(() => respond(200, { status: 'success' }));
+    }
     if (url === '/api/v3/display/wled') {
       if (init.method === 'POST') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success', message: 'done' }); }
       return respond(200, { status: 'success', data: { displays: wledDisplays } });
@@ -315,6 +318,11 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   await tick(20);
   ok('a saved one takes it over at once', JSON.stringify(posted.slice(before)) === '[{"id":"kept","brightness":40}]'
      && listed()[0].brightness === 40 && /40%/.test(rows()[0].textContent), posted.slice(before));
+  set(rows()[0], 'brightness', '50'); set(rows()[0], 'brightness', '60');
+  const meanwhile = posted.length - before;
+  await tick(100);
+  ok('...one value at a time, the newest last', meanwhile === 1
+     && posted.slice(before).map(p => p.brightness).join() === '40,60', posted.slice(before));
   posted.length = before;
   const arrow = (row, way) => row.querySelector(`[data-move="${way}"]`);
   ok('the ends of the list go no further', arrow(rows()[0], 'up').disabled && arrow(rows()[1], 'down').disabled

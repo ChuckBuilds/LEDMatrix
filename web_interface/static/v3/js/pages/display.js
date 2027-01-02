@@ -634,9 +634,17 @@ function addDisplay(root, d) {
 function sendBrightness(slider, ctx) {
     const row = slider.closest('li');
     if (!row.dataset.id) return;  // new: saved with the rest
+    // One at a time, or an older value could be saved last.
+    if (slider.dataset.sending) return;
+    const value = slider.value;
+    slider.dataset.sending = value;
     ctx.api.post('/api/v3/display/network/brightness',
-        { id: row.dataset.id, brightness: Number(slider.value) }, { signal: ctx.signal })
-        .catch(function(error) { if (!quiet(error)) ctx.notify(error.message, 'error'); });
+        { id: row.dataset.id, brightness: Number(value) }, { signal: ctx.signal })
+        .catch(function(error) { if (!quiet(error)) ctx.notify(error.message, 'error'); })
+        .then(function() {
+            delete slider.dataset.sending;
+            if (slider.value !== value && !ctx.signal.aborted) sendBrightness(slider, ctx);
+        });
 }
 
 function startDisplayList(root, ctx, on) {

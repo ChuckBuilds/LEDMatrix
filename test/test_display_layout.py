@@ -52,13 +52,12 @@ def test_brightness_of_one_display():
     cfg = config({**ESP32, "brightness": 40}, PI, arrangement=CHAIN)
     assert [d.brightness for d in network_output(cfg).displays] == [40, 100]
     before = copy.deepcopy(cfg)
-    set_brightness(cfg, "desk", "70")
+    assert set_brightness(cfg, "desk", "70") is None
     assert [d["brightness"] for d in for_form(cfg)["displays"]] == [40, 70]
     before["displays"]["desk"]["brightness"] = 70
     assert cfg == before
     for key, value in (("desk", 0), ("desk", 101), ("desk", None), ("gone", 50), (["desk"], 50)):
-        with pytest.raises(ValueError):
-            set_brightness(cfg, key, value)
+        assert set_brightness(cfg, key, value)
     assert cfg == before
     # A chain of several heights, and network displays beside panels.
     tall = config({**ESP32, "brightness": 40}, {**PI, "height": 64, "brightness": 30}, arrangement=CHAIN)
