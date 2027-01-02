@@ -5,7 +5,7 @@ import json
 import pytest
 
 from src.display_geometry import logical_size, physical_size
-from src.display_layout import CHAIN, MIRROR, for_form, pictures, read_screen, save_form
+from src.display_layout import CHAIN, MIRROR, for_form, pictures, read_screen, save_form, set_brightness
 from src.frame_stream.settings import BOTH, check_layout, network_fps, network_output
 
 ESP32 = {"name": "Shelf", "address": "10.0.0.1", "width": 128, "height": 32, "fps": 21,
@@ -46,6 +46,24 @@ def test_the_size_is_that_of_the_displays_not_of_panels_here(monkeypatch):
     cfg["display"]["output"]["type"] = "network"
     monkeypatch.setenv("EMULATOR", "true")  # it shows display.hardware
     assert physical_size(cfg) == (128, 32)
+
+
+def test_brightness_of_one_display():
+    cfg = config({**ESP32, "brightness": 40}, PI, arrangement=CHAIN)
+    assert [d.brightness for d in network_output(cfg).displays] == [40, 100]
+    before = copy.deepcopy(cfg)
+    assert set_brightness(cfg, "desk", "70") is None
+    assert [d["brightness"] for d in for_form(cfg)["displays"]] == [40, 70]
+    before["displays"]["desk"]["brightness"] = 70
+    assert cfg == before
+    for key, value in (("desk", 0), ("desk", 101), ("desk", None), ("gone", 50), (["desk"], 50)):
+        assert set_brightness(cfg, key, value)
+    assert cfg == before
+    # A chain of several heights, and network displays beside panels.
+    tall = config({**ESP32, "brightness": 40}, {**PI, "height": 64, "brightness": 30}, arrangement=CHAIN)
+    assert [d.brightness for d in (*network_output(tall).displays, *network_output(tall).others)] == [40, 30]
+    both = config({**ESP32, "brightness": 40}, kind=BOTH)
+    assert network_output(both).brightness == 40
 
 
 def test_moving_a_display_changes_its_place_only():

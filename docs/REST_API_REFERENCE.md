@@ -2516,6 +2516,18 @@ several displays it has a line for each, and `state` is the worst of them.
 `sizes` is optional: `address`, `port`, `width` and `height` of each display that says it has
 another size than the one entered for it.
 
+### Set a network display's brightness
+
+**POST** `/api/v3/display/network/brightness`
+
+Saves `brightness` (1-100, percent of the server's) for the network display with this `id`
+in [`displays`](CONFIG_REFERENCE.md#displays-and-screens). The running display takes it over
+within seconds.
+
+```json
+{"id": "shelf", "brightness": 60}
+```
+
 ### WLED Displays
 
 **GET** `/api/v3/display/wled`

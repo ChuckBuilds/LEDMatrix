@@ -201,6 +201,29 @@ def test_brightness_scales_the_picture(display, make_matrix):
     assert display.frame() == (255, 100, 0)
 
 
+def test_each_display_has_its_own_brightness(display):
+    first, second = display, Display()
+    matrix = NetworkMatrix(64, 32, NetworkOutput(
+        "127.0.0.1", first.port, 60, brightness=50,
+        more=(NetworkOutput("127.0.0.1", second.port, 60),)), brightness=80)
+    try:
+        ready(first), ready(second)
+        canvas = matrix.CreateFrameCanvas()
+        canvas.SetImage(picture((200, 100, 0)))
+        matrix.SwapOnVSync(canvas)
+        assert first.frame() == (80, 40, 0) and second.frame() == (160, 80, 0)
+        # Changed while the picture stands still: only that display gets it, at once.
+        start = time.monotonic()
+        matrix.set_display_brightness({("127.0.0.1", second.port): 25, ("gone", 1): 5})
+        assert second.frame() == (40, 20, 0) and time.monotonic() - start < 0.5
+        assert first.frame(timeout=0.2) is None
+        matrix.brightness = 40  # the dim schedule
+        assert first.frame() == (40, 20, 0) and second.frame() == (20, 10, 0)
+    finally:
+        matrix.close()
+        second.sock.close()
+
+
 def test_a_still_picture_is_resent(display, make_matrix, monkeypatch):
     monkeypatch.setattr(network_matrix, "RESEND_SECONDS", 0.1)
     matrix = make_matrix()

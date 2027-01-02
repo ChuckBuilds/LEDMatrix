@@ -108,6 +108,10 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
     if (url === '/api/v3/plugins/installed') return respond(200, { status: 'success', data: { plugins } });
     if (url.startsWith('/api/v3/config/scroll-speed-advice?')) return respond(200, advice);
     if (url === '/api/v3/config/refresh-rate') return respond(200, refreshAnswer);
+    if (url === '/api/v3/display/network/brightness') {
+      posted.push(JSON.parse(init.body));
+      return new Promise(done => setTimeout(done, 30)).then(() => respond(200, { status: 'success' }));
+    }
     if (url === '/api/v3/display/wled') {
       if (init.method === 'POST') { posted.push(JSON.parse(init.body)); return respond(200, { status: 'success', message: 'done' }); }
       return respond(200, { status: 'success', data: { displays: wledDisplays } });
@@ -307,6 +311,19 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
   ok('...which can need less', /30 A/.test(guessed) && /5 V, 15 A/.test(powerOf(rows()[0])), guessed);
   set(rows()[0], 'height', '32'); set(rows()[0], 'panel', '64x32');
   ok('its own fields are not posted besides', ![...$('display_list').querySelectorAll('input, select')].some(el => el.name));
+  const before = posted.length;
+  set(rows()[1], 'brightness', '60');
+  ok('a new display keeps its brightness for the save', posted.length === before && listed()[1].brightness === 60);
+  set(rows()[0], 'brightness', '40');
+  await tick(20);
+  ok('a saved one takes it over at once', JSON.stringify(posted.slice(before)) === '[{"id":"kept","brightness":40}]'
+     && listed()[0].brightness === 40 && /40%/.test(rows()[0].textContent), posted.slice(before));
+  set(rows()[0], 'brightness', '50'); set(rows()[0], 'brightness', '60');
+  const meanwhile = posted.length - before;
+  await tick(100);
+  ok('...one value at a time, the newest last', meanwhile === 1
+     && posted.slice(before).map(p => p.brightness).join() === '40,60', posted.slice(before));
+  posted.length = before;
   const arrow = (row, way) => row.querySelector(`[data-move="${way}"]`);
   ok('the ends of the list go no further', arrow(rows()[0], 'up').disabled && arrow(rows()[1], 'down').disabled
      && !arrow(rows()[0], 'down').disabled);
@@ -562,7 +579,14 @@ const ok = (l, c, x) => c ? (pass++, console.log('  ok   ' + l))
      !$('sync_status_bar').classList.contains('hidden') && syncPolls() === polls + 1, syncPolls() - polls);
 
   // ── swapped out ─────────────────────────────────────────────────────────
+  if (!rows().length) $('add_display').click();
+  rows()[0].dataset.id = 'left';
+  const beforeLeaving = posted.length;
+  set(rows()[0], 'brightness', '30'); set(rows()[0], 'brightness', '70');
   await swap('<p>another tab</p>');
+  await tick(100);
+  ok('the newest brightness is saved also when the page is left meanwhile',
+     posted.slice(beforeLeaving).map(p => p.brightness).join() === '30,70', posted.slice(beforeLeaving));
   ok('nothing left mounted', registry.list().length === 0, registry.list().length);
   ok('no interval left running', intervals.size === 0, intervals.size);
   polls = syncPolls();

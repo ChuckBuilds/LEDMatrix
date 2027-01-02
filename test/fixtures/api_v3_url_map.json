@@ -281,6 +281,14 @@
     ]
   ],
   [
+    "/api/v3/display/network/brightness",
+    "api_v3.set_network_display_brightness",
+    [
+      "OPTIONS",
+      "POST"
+    ]
+  ],
+  [
     "/api/v3/display/on-demand/start",
     "api_v3.start_on_demand_display",
     [

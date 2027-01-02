@@ -19,6 +19,12 @@ accepts both, but the store flags the old spelling as deprecated
 
 ## Unreleased
 
+### Added
+- **A brightness slider for each network display**, to match displays side by side. See
+  [docs/NETWORK_DISPLAY.md](docs/NETWORK_DISPLAY.md#settings).
+- The guide to network displays says what to do when scrolling jumps every few seconds: the
+  panels refresh slightly too slowly for the frame rate.
+
 ## 3.12.0
 
 One server for displays of every size (#855, #858), and steady scrolling on unreliable

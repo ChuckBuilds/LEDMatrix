@@ -4905,6 +4905,8 @@ class DisplayController:
             self.config.get('display', {}).get('hardware', {}).get('brightness', 90)
         )
         self._scroll_speed = self._vegas_scroll_speed(self.config)
+        if getattr(self, 'display_manager', None) is not None:
+            self.display_manager.refresh_display_brightness(new_config)
         # Force the timezone to be re-derived from the new config on next schedule check
         self._tz = None
         # Invalidate minute-gates so the new schedule/dim times take effect immediately

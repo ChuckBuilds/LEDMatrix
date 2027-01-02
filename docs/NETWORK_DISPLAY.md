@@ -321,6 +321,26 @@ suit it. For a Pi other than a Zero, set frames per second to 100, or to the ref
 shown in the status line. Then run the [stream test](#the-stream-test) to see
 whether the network is the cause. A cable to the Pi is the surest cure.
 
+**Scrolling jumps ahead by a pixel or two, every second or every few seconds.** The panels
+refresh a little too slowly for the pictures. Motion is even when every picture stays up
+for the same number of refreshes: 50 frames per second need 100 refreshes a second, and at
+98 a picture is cut short again and again. Long chains and 64-row panels are often just
+below. The server's status line says how often the Pi's panels refresh. On the Pi:
+
+1. Set **Limit Refresh Rate** to twice the frames per second, such as 100 for 50.
+2. If the panels don't reach that, lower **PWM LSB Nanoseconds** in small steps, such as
+   from 130 to 100 to 80, and restart the display each time. Go a step back if dark colours
+   smear or ghost. One **PWM Bit** fewer helps too, but costs shades of colour.
+3. Or send fewer frames per second, so that two or three times as many fit.
+
+On a [display-only Pi](#a-pi-that-only-shows-the-picture), which has no web interface, these
+are `limit_refresh_rate_hz`, `pwm_lsb_nanoseconds` and `pwm_bits` under `display.hardware` in
+`config/config.json` ([all settings](CONFIG_REFERENCE.md)). Then restart it with
+`sudo systemctl restart ledmatrix`.
+
+On a 512x64 display with a Pi 4, going from 130 to 80 raised 87 refreshes to a steady 100,
+and the jumps were gone.
+
 Update both ends: LEDMatrix 3.12.0 and newer evens out Wi-Fi pauses of up to about
 0.4 seconds by itself, see [Wi-Fi that stalls](#wi-fi-that-stalls).
 
@@ -376,8 +396,16 @@ one; the others skip frames, so text moves further each time there. Give display
 that should show tickers the same rate. A Pi that also uses its own panels keeps
 to their refresh rate, and has no such setting. A picture that isn't changing is sent once a second.
 
-**Brightness.** The dim schedule on the server also dims the display. The Pi's
-own schedules are not used while it shows the server's picture.
+**Brightness.** Each display has a slider in its entry on the Display tab, to match
+displays that look different side by side. It is a share of the server's **Brightness**:
+with 90 there and 50 here, the display shows 45 percent. Moving it takes effect within a few
+seconds, without a restart. It darkens the picture before it is sent, so at low values
+dark shades get lost; for a big difference, turn down the display's own brightness
+first (the Pi's Display tab, or WLED's slider).
+
+**Schedules.** The server's on and off hours and its dim schedule count for all
+its network displays at once. The Pi's own schedules are not used while it shows the
+server's picture.
 
 **Network use.** A moving 192x48 picture at 100 frames per second is about 23
 Mbit/s; it grows with the number of pixels and the frame rate.

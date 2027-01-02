@@ -663,6 +663,7 @@ def save_dim_schedule_config():
             status_code=500, details=describe_exception(e)
         )
 @api_v3.route('/config/main', methods=['POST'])
+@_pkg.changes_config
 def save_main_config():
     """Save main configuration"""
     try:
@@ -1443,7 +1444,9 @@ def save_main_config():
         # flag. Brightness, mode durations and plugin settings are applied by
         # the running display (LIVE_CONFIG_PATHS), so a save that changed
         # only those -- or nothing -- does not ask for one.
-        live_paths = LIVE_CONFIG_PATHS + tuple((plugin_id,) for plugin_id in plugin_keys_to_remove)
+        live_paths = (LIVE_CONFIG_PATHS + tuple((plugin_id,) for plugin_id in plugin_keys_to_remove)
+                      + tuple(('displays', key, 'brightness')
+                              for key in current_config.get('displays') or {}))
         extra = {'restart_required': restart_needed(stored_config, current_config, live_paths)}
         if data.get('network_displays') is not None:
             # The page gives them to its new rows, or saving again would make other ids.

@@ -19,6 +19,7 @@ auto-update setup like the General form does, and both schedule POSTs accept
 the per-day shape their GETs return.
 """
 
+import threading
 import time
 import copy
 import json
@@ -545,6 +546,55 @@ class TestNetworkDisplay:
     def test_wled_displays_without_a_network_display(self, api_v3_client, api_v3_module):
         api_v3_module.api_v3.config_manager.load_config.side_effect = dict
         assert api_v3_client.get('/api/v3/display/wled').get_json()['data'] == {'displays': []}
+
+    def test_brightness_of_a_network_display(self, api_v3_client, api_v3_module, monkeypatch):
+        config = {'displays': {'desk': {'address': 'a', 'width': 64, 'height': 32}},
+                  'screens': [{'id': 'main', 'displays': ['desk']}]}
+        api_v3_module.api_v3.config_manager.load_config.side_effect = lambda: json.loads(json.dumps(config))
+        saved = []
+        monkeypatch.setattr(api_v3_module, '_save_config_atomic',
+                            lambda _manager, data, create_backup=True: (saved.append(data), (True, None))[1])
+
+        def post(**body):
+            return api_v3_client.post('/api/v3/display/network/brightness', json=body).status_code
+        assert post(id='desk', brightness=35) == 200
+        config['displays']['desk']['brightness'] = 35
+        assert saved == [config]
+        for body in ({}, {'id': 'gone', 'brightness': 35}, {'id': 'desk'}, {'id': 'desk', 'brightness': 0}):
+            assert post(**body) == 400, body
+        assert len(saved) == 1
+
+    def test_two_brightnesses_at_once_are_both_saved(self, api_v3_client, api_v3_module, monkeypatch):
+        stored = {'displays': {key: {'address': key, 'width': 64, 'height': 32} for key in 'ab'}}
+        app, both = api_v3_client.application, threading.Barrier(2)
+
+        def load():
+            found = json.loads(json.dumps(stored))
+            time.sleep(0.1)  # long enough for the other request to read the same
+            return found
+        api_v3_module.api_v3.config_manager.load_config.side_effect = load
+        monkeypatch.setattr(api_v3_module, '_save_config_atomic',
+                            lambda _manager, data, create_backup=True: (stored.update(data), (True, None))[1])
+
+        def post(key, value):
+            both.wait()
+            app.test_client().post('/api/v3/display/network/brightness', json={'id': key, 'brightness': value})
+        threads = [threading.Thread(target=post, args=args) for args in (('a', 40), ('b', 60))]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert [stored['displays'][key].get('brightness') for key in 'ab'] == [40, 60]
+
+    def test_the_save_button_waits_for_a_slider(self, api_v3_client, api_v3_module):
+        found = []
+        app = api_v3_client.application
+        with api_v3_module._changing_config:
+            save = threading.Thread(target=lambda: found.append(
+                app.test_client().post('/api/v3/config/main', json={}).status_code))
+            save.start()
+            save.join(0.2)
+            assert not found
+        save.join(5)
+        assert found == [400]
 
     def test_changing_a_wled_display(self, api_v3_client, boards):
         def post(**body):
